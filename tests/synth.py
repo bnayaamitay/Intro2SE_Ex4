@@ -147,3 +147,22 @@ def make_bev(params, *, style="dark", center_cm=lambda f: 0.0, width_cm=30.0, da
         _draw_road(img, cv, colors, lambda f: center(f) + neighbor_offset_cm, width,
                    edges=("left", "right"), edge_until=None, dashes=True, extras=(), **common)
     return img
+
+
+def render_frame(bev_img: np.ndarray, birdseye) -> np.ndarray:
+    """A 640x360 camera frame showing a synthetic BEV scene: each frame pixel looks up
+    the floor point it sees; pixels above the floor area show a gray "room"."""
+    from core.controls import FRAME_HEIGHT, FRAME_WIDTH
+    m = birdseye._img_to_bev
+    xs, ys = np.meshgrid(np.arange(FRAME_WIDTH, dtype=np.float64), np.arange(FRAME_HEIGHT, dtype=np.float64))
+    pts = np.stack([xs, ys, np.ones_like(xs)], axis=-1) @ m.T
+    w = pts[..., 2]
+    ok = w > 1e-9
+    safe = np.where(ok, w, 1.0)
+    u, v = pts[..., 0] / safe, pts[..., 1] / safe
+    h_px, w_px = bev_img.shape[:2]
+    inside = ok & (u >= 0) & (u <= w_px - 1) & (v >= 0) & (v <= h_px - 1)
+    map_x = np.where(inside, u, -1).astype(np.float32)
+    map_y = np.where(inside, v, -1).astype(np.float32)
+    return cv2.remap(bev_img, map_x, map_y, cv2.INTER_LINEAR,
+                     borderMode=cv2.BORDER_CONSTANT, borderValue=(150, 150, 150))

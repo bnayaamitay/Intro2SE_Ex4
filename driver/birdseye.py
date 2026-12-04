@@ -31,9 +31,16 @@ class BirdsEye:
         far = self.forward_cm_to_row(calibration.a4_near_cm + A4_LENGTH_CM)
         src = np.float32(calibration.image_points)
         dst = np.float32([(cx - half, near), (cx + half, near), (cx + half, far), (cx - half, far)])
-        self._img_to_bev = cv2.getPerspectiveTransform(src, dst)
-        self._bev_to_img = cv2.getPerspectiveTransform(dst, src)
+        # A homography is only defined up to sign. Fix the sign so that w > 0
+        # means "in front of the camera": the A4 sheet certainly is.
+        self._img_to_bev = self._positive_at(cv2.getPerspectiveTransform(src, dst), src.mean(axis=0))
+        self._bev_to_img = self._positive_at(cv2.getPerspectiveTransform(dst, src), dst.mean(axis=0))
         self._build_maps()
+
+    @staticmethod
+    def _positive_at(matrix: np.ndarray, point: np.ndarray) -> np.ndarray:
+        w = matrix[2] @ np.array([point[0], point[1], 1.0])
+        return matrix if w > 0 else -matrix
 
     def _build_maps(self) -> None:
         """Precompute, for every BEV pixel, which frame pixel it comes from."""

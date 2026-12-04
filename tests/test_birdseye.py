@@ -47,3 +47,13 @@ def test_points_behind_the_camera_are_invalid():
     bev, valid = b.warp(np.full((360, 640, 3), 200, np.uint8))
     assert not valid[w <= 0].any()
     assert (bev[w <= 0] == 0).all()
+
+
+def test_both_directions_put_the_a4_sheet_in_front_of_the_camera():
+    # A homography is defined only up to sign; "in front" (w > 0) must hold at the sheet.
+    b = be()
+    img_center = np.mean(np.array(CAL.image_points, float), axis=0)
+    bev_center = b.image_to_bev(img_center[None])[0]
+    w_img2bev = b._img_to_bev[2] @ np.array([*img_center, 1.0])
+    w_bev2img = b._bev_to_img[2] @ np.array([*bev_center, 1.0])
+    assert w_img2bev > 0 and w_bev2img > 0
