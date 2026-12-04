@@ -6,7 +6,9 @@ A computer watches the live video from a small FPV RC car, finds the middle of t
 and steers the car by itself. The goal is to drive as many laps of the track as possible
 in 1 minute without leaving the lane. Nobody touches the controls while it drives.
 
-![The FPV car](https://github.com/naomital/my-car-control/raw/master/assets/fpv_car_toy.jpg)
+<p align="center">
+  <img src="assets/fpv_car.jpg" alt="The FPV car" width="220">
+</p>
 
 ## Problem
 

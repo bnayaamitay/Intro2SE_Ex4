@@ -44,7 +44,8 @@ run this exact same driving code, so the driver cannot depend on where frames co
   sections side by side, and both tracks show other parts of the track in the frame).
 - Treating chevrons (">>>"), the checkered start line, crossing stripes or the parking "P"
   area as the center dashes.
-- Depending on line color (white vs black), or on tuning per track.
+- Depending on line color (white vs black), on fixed track sizes (road width, dash
+  length), or on tuning per track.
 - Code a non-CS student cannot follow (assignment: KISS).
 
 ## Constraints and what the reference videos show
@@ -101,15 +102,21 @@ What they show:
    Because the mat is wavy and the lens is wide, the warp is only approximate; the rest of
    the pipeline must tolerate that.
    - *Fixed scale (Claude's call):* calibrate on an A4 sheet (21 × 29.7 cm) on the floor and
-     warp to a fixed number of pixels per cm. All distances in the parameters (dash size,
-     look-ahead, tracking window, road width) are therefore in cm and stay valid when the
+     warp to a fixed number of pixels per cm. Distances that depend on the *car and camera*
+     (look-ahead distances, steering geometry) are therefore in cm and stay valid when the
      car is recalibrated, including values the training step tuned.
    - *Several cameras (Claude's call):* `4.mp4` (848×478) may come from a different camera
      than the dark-mat videos (1920×1080). The parameters file holds named calibrations and
      the runner picks one with a flag (default: the one marked default). Until we have a car,
      defaults are estimated by eye from the reference videos.
-   - Real track sizes (road width, dash length and gap) are not known yet; defaults are
-     estimated from the videos and should be replaced by measurements when we can.
+   - **Track sizes are unknown and not uniform (user's decision).** Road width, dash length,
+     gap and line thickness differ between tracks, and on a hand-drawn track even along the
+     same track; the track may change. So nothing about the track is a fixed number:
+     road width is measured on the fly (running estimate from rows where both edges are
+     seen, updated continuously), and every track-dependent limit (dash size, line
+     thickness, tracking window width, center band) is a *fraction of the current measured
+     road width*, with wide ranges. Until a width is measured, start-up uses loose limits
+     and accepts only lines near the bottom of the image.
 3. **Color-independent line detection.** Estimate the road surface color from a patch just
    in front of the car (robust to the dashed line passing through it, e.g. a median).
    Pixels that differ strongly from the surface are "line candidates". This works for white
@@ -120,8 +127,8 @@ What they show:
    position in the row below. This keeps the driver on its own section of road and ignores
    lines that appear far from where the tracked lines were.
 5. **Dash filtering.** A dash candidate counts only if it is dash-sized and dash-shaped
-   (in cm, thanks to the fixed scale) **and** lies inside the *expected center band* for its
-   row. Chevrons, checkered lines, crossing stripes and the "P" area fail one of these.
+   (relative to the current road width, see step 2) **and** lies inside the *expected
+   center band* for its row. Chevrons, checkered lines, crossing stripes and the "P" area fail one of these.
    The band is (Claude's call):
    - both edges seen in that row → near the middle between them;
    - one edge seen → around that edge ± half the running road width;
@@ -222,8 +229,10 @@ A command-line runner for non-CS students, e.g. `python drive.py --video 4.mp4`:
 - **Unit tests on synthetic images** (drawn in the test, no video files needed): straight
   and curved lanes in both color styles; a missing edge; missing dashes; chevrons and a
   checkered line on the road; a second parallel road beside the real one; and the last
-  two again with the edges missing (the turn case). Each asserts the center found (within
-  a tolerance) and the confidence level.
+  two again with the edges missing (the turn case); a road whose width and dash size change
+  along it (hand-drawn track); and the same scene drawn at two different road widths, which
+  must both work with the same parameters. Each asserts the center found (within a
+  tolerance) and the confidence level.
 - **Controller tests** with no images: straight center → wheel 90; center to the right →
   wheel > 90; high curvature → lower speed; speed rises at most the rate limit per frame and
   drops at once; lane lost → memory mode, then `Command.stop()` after the timeout.
