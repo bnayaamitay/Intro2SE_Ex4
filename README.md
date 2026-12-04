@@ -1,0 +1,115 @@
+# The Amazing Race: Autonomous Control of a Mini RC Car
+
+Intro to Software Engineering, Ex4.
+
+A computer watches the live video from a small FPV RC car, finds the middle of the lane,
+and steers the car by itself. The goal is to drive as many laps of the track as possible
+in 1 minute without leaving the lane. Nobody touches the controls while it drives.
+
+![The FPV car](https://github.com/naomital/my-car-control/raw/master/assets/fpv_car_toy.jpg)
+
+## Problem
+
+- **Input:** a live FPV video stream from the car (RTSP over the car's WiFi).
+- **Output:** a steering value (`wheel`) and a speed value (`speed`) for every frame,
+  sent to the car over UDP. No reverse.
+- **Minimum to pass:** one full lap of the given track in under 1 minute, staying in the lane.
+- **Target:** as many laps as possible in 1 minute.
+
+## Scope
+
+| # | Deliverable | Status |
+|---|---|---|
+| 1 | README: problem and scope | in progress |
+| 2 | SRS (Software Requirements Spec) | todo |
+| 3 | Short technical review of FPV car simulations | todo |
+| 4 | A simulation as close as possible to the real car and video | todo |
+| 5 | Control loop that drives the car in the simulation | todo |
+| 6 | Overlay on real FPV video: lane center (yellow) + `Wheel %` / `Speed %` | todo |
+| 7 | Training mechanism and benchmark (simulation and real video) | todo |
+| 8 | Testing strategy | todo |
+| 9 | Recorded races: original video, overlay video, CSV `time, frame, wheel, speed` at the original frame rate | todo |
+| 10 | Live demo in class | todo |
+| 11 | Summary of results | todo |
+
+**Before we get a car** we have to show items 4–6: the yellow lane-center overlay with
+the controls printed on a real FPV video, and the same controller driving in a simulation.
+
+**Out of scope:** reverse driving, obstacle avoidance, other cars on the track.
+
+## How it will work (plan)
+
+```
+camera frame ──► find lane lines ──► lane center ──► controller ──► wheel, speed ──► UDP packet to car
+                                          │                              │
+                                          └──────── overlay + CSV log ◄──┘
+```
+
+1. **Perception:** detect the white lane edges / dashed middle line in each frame and
+   compute the lane center a short distance ahead of the car.
+2. **Control:** steer by how far that center is from the middle of the image
+   (a simple PID controller), and slow down in sharp turns.
+3. **Output:** draw the center line in yellow plus `Wheel: 55%  Speed: 60%` on the frame,
+   log one CSV row per frame, and send the command to the car.
+
+Requirement from the course: keep it simple (KISS), so any student, not only CS students,
+can run it.
+
+## Repository layout
+
+```
+starter/beginner_car_control.py   # course starting point: connect to the car and drive it with the keyboard
+requirements.txt
+```
+
+## Quick start: drive the car manually
+
+The course provided a starter script that already connects to the car and drives it.
+It is copied unchanged into [starter/beginner_car_control.py](starter/beginner_car_control.py)
+(source: [naomital/my-car-control](https://github.com/naomital/my-car-control/tree/master)).
+
+1. Turn on the car and connect your computer to the car's WiFi network.
+2. Check the video in VLC first: `Media > Open Network Stream` → `rtsp://172.16.11.1/live/ch00_1`.
+3. Install and run:
+
+   ```bash
+   pip install -r requirements.txt
+   python starter/beginner_car_control.py
+   ```
+
+4. Click the video window and set the keyboard to English.
+
+| Key | Action |
+|---|---|
+| `A` / `D` | steer left / right |
+| `C` | center the steering |
+| `W` / `S` | forward / backward |
+| `SPACE` | stop the throttle |
+| `X` | full stop + center |
+| `P` | save a screenshot to `starter/assets/` |
+| `Q` / `ESC` | quit (stops the car first) |
+
+### Car protocol (from the starter script)
+
+| | Value |
+|---|---|
+| Car IP | `172.16.11.1` |
+| Video | RTSP, `rtsp://172.16.11.1/live/ch00_1` |
+| Control | UDP port `23458`, 16-byte packet, resent about 20 times per second |
+| Steering | byte 9, `0x80` = straight, range used `0x40`–`0xC0` |
+| Throttle | byte 10, `0x80` = stopped, above = forward |
+| Checksum | byte 14 = XOR of bytes 9, 10, 11 |
+
+Our autonomous controller will reuse this same packet format; only the source of the
+`steering` / `throttle` values changes from the keyboard to the lane-following code.
+
+## Resources
+
+- Course starter code: <https://github.com/naomital/my-car-control/tree/master>
+- FPV videos from the car (the two Google Drive links in the assignment):
+  [folder 1](https://drive.google.com/drive/folders/1jj92klRiupMEFItmWtfEUqrbJhAcGD6k),
+  [folder 2](https://drive.google.com/drive/folders/1zMIV-rVv_wuREcIlwvaJFOS4YzLVBvpX?usp=sharing)
+
+## License
+
+Apache 2.0, see [LICENSE](LICENSE).

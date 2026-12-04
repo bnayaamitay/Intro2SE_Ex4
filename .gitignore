@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+
+# large recordings (keep them out of git)
+*.mp4
+*.avi
+output/
