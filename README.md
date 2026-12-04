@@ -174,11 +174,26 @@ It is copied unchanged into [starter/beginner_car_control.py](starter/beginner_c
 | Video | RTSP, `rtsp://172.16.11.1/live/ch00_1` |
 | Control | UDP port `23458`, 16-byte packet, resent about 20 times per second |
 | Steering | byte 9, `0x80` = straight, range used `0x40`–`0xC0` |
-| Throttle | byte 10, `0x80` = stopped, above = forward |
+| Throttle | byte 10, `0x80` = stopped, above = forward, below = reverse (starter uses `0x76`) |
 | Checksum | byte 14 = XOR of bytes 9, 10, 11 |
 
 Our autonomous controller will reuse this same packet format; only the source of the
 `steering` / `throttle` values changes from the keyboard to the lane-following code.
+It never sends reverse: `speed` is 0–100 and `speed_to_byte` never goes below `0x80`.
+
+## Open questions for calibration day (when we get the car)
+
+- [ ] `STEERING_REVERSED`: does wheel > 90 really turn right?
+- [ ] `SPEED_MAX_BYTE`: the fastest throttle byte that is still controllable on the track.
+- [ ] Camera: height above the floor, and an A4 sheet on the floor to replace the estimated
+      calibrations in `driver/params.py`.
+- [ ] Is steering proportional, or only left / straight / right?
+- [ ] **Braking with reverse.** The car can drive backward (throttle below `0x80`). When the
+      controller lowers the speed before a hairpin, the real car keeps rolling. Check whether
+      a short reverse pulse works as a brake, whether the car needs a sequence first
+      (brake → stop → reverse, as some RC controllers do), and how fast it slows down. If it
+      works, add braking to the controller as a separate action, without changing the
+      0–100 speed range (the assignment needs no reverse driving).
 
 ## Resources
 
