@@ -207,6 +207,7 @@ class LaneFinder:
         left = right = None
         carried = {"left": 0, "right": 0}
         frame_width = width if known_width else None
+        acquiring = self.prev_coeffs is None
         startup_rows = h - h / 4
         steer_row = self._row_of(p.steer_lookahead_cm, h)
         # rows beyond the speed look-ahead are never used, so do not scan them
@@ -220,14 +221,16 @@ class LaneFinder:
 
             for side in ("left", "right"):
                 prev = left if side == "left" else right
-                if frame_width is None:
-                    pos = None
-                    if y >= startup_rows:
-                        pos = self._startup_edge(runs, side, center, 0.05 * w, 0.5 * w)
-                    was_carried = False
-                else:
-                    predicted = prev if prev is not None else (
-                        center - W / 2 if side == "left" else center + W / 2)
+                pos, was_carried = None, False
+                if prev is not None:
+                    # follow the edge from where it was in the row below
+                    pos, was_carried = self._pick_edge(runs, side, prev, win, center)
+                elif acquiring and y >= startup_rows:
+                    # no previous curve (start, or after a lost frame): search wide
+                    pos = self._startup_edge(runs, side, center, 0.05 * w, 0.5 * w)
+                elif frame_width is not None:
+                    # edge reappears: only where the road width says it should be
+                    predicted = center - W / 2 if side == "left" else center + W / 2
                     pos, was_carried = self._pick_edge(runs, side, predicted, win, center)
                 if was_carried:
                     carried[side] += 1
@@ -318,6 +321,16 @@ class LaneFinder:
         confidence = min(q.rule for q in steering)
         if any(q.insane for q in steering):
             confidence = max(Confidence.ONE_EDGE, Confidence(confidence - 1))
+
+        # smooth over frames; a sharp jump is not followed (likely a wrong lock)
+        if self.prev_coeffs is not None:
+            jump = abs(np.polyval(coeffs, steer_row) - np.polyval(self.prev_coeffs, steer_row))
+            jump_limit = p.max_jump_frac * (self.width_px or width)
+            if jump > jump_limit:
+                coeffs = self.prev_coeffs
+                confidence = max(Confidence.ONE_EDGE, Confidence(confidence - 1))
+            else:
+                coeffs = p.curve_smoothing * self.prev_coeffs + (1 - p.curve_smoothing) * coeffs
 
         self.prev_coeffs = coeffs
         return self._estimate(coeffs, ys, confidence, width_cm, h, w)
