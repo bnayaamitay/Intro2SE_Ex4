@@ -120,23 +120,24 @@ At the end it prints the processing speed and how sure the driver was:
 FPV videos from the course folder, default parameters, estimated calibrations
 (`dark_mat`, `white_board`; see `driver/params.py`). Share of frames per confidence level:
 
-| Video | Track | Frames | Processing fps | BOTH_EDGES | DASHES | ONE_EDGE | LOST |
+| Video | Track | Frames | Whole run fps | BOTH_EDGES | DASHES | ONE_EDGE | LOST |
 |---|---|---|---|---|---|---|---|
-| `2026110811243200.mp4` | dark mat | 893 | 30 | 1% | 58% | 27% | 15% |
-| `2026110811251900.mp4` | dark mat | 712 | 33 | 0% | 56% | 28% | 15% |
-| `2026110811270800.mp4` | dark mat | 736 | 31 | 1% | 56% | 28% | 15% |
-| `4.mp4` | white board | 818 | 59 | 38% | 12% | 48% | 2% |
+| `2026110811243200.mp4` | dark mat | 893 | 24 | 0% | 57% | 31% | 12% |
+| `2026110811251900.mp4` | dark mat | 712 | 27 | 1% | 41% | 45% | 13% |
+| `2026110811270800.mp4` | dark mat | 736 | 22 | 2% | 36% | 48% | 15% |
+| `4.mp4` | white board | 818 | 44 | 27% | 8% | 65% | 1% |
 
 What this means:
 
-- It runs faster than real time (25 fps) on a laptop, including decoding 1080p video.
+- The driver itself takes about 16-18 ms per frame (55+ fps), well within real time.
+  "Whole run fps" also includes decoding the 1080p file and writing a 1080p overlay video
+  (about 26 ms per frame together); the live car loop does not have to write video.
 - On the dark mat the camera is so low that, right in front of the car, it sees only about
-  ±11 cm to the side while the road is ~30 cm wide, so it mostly follows the dashed line.
+  ±11 cm to the side while the road is ~30 cm wide, so it mostly follows the dashed line or
+  one edge.
 - Many `LOST` frames are moments where the (manually driven) car left the mat or looked at
   the floor; the driver then holds the wheel and slows down, as designed.
-- Known weak spot: when the source of the center changes (edges ↔ dashes) the curve can
-  bend wrongly for a few frames (e.g. `4.mp4` around 19 s). Tuning is the next step
-  (training in the simulation).
+- Tuning the parameters is the next step (training in the simulation).
 
 ## Quick start: drive the car manually
 

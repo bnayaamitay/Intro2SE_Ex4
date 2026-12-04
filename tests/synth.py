@@ -54,7 +54,7 @@ def _to_px(cv, pts_cm):
 
 
 def _draw_road(img, cv, colors, center, width, *, dash_len, dash_gap, line_cm, edges,
-               edge_until, dashes, extras, f0, f1, extras_from=30.0):
+               edge_until, dashes, extras, f0, f1, extras_from=30.0, dash_offset=0.0):
     surface, line, _outside = colors
     fs, pts, normal, half, tangent = _road_geometry(cv, center, width, f0, f1)
     left = pts - normal * half[:, None]
@@ -79,6 +79,7 @@ def _draw_road(img, cv, colors, center, width, *, dash_len, dash_gap, line_cm, e
             cv2.polylines(img, [_to_px(cv, line_pts[a:b + 1])], False, line, cv.thick(line_cm))
 
     if dashes:
+        pts = pts + normal * dash_offset            # a hand-drawn line need not be centered
         seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
         s = np.concatenate([[0.0], np.cumsum(seg)])
         on = (s % (dash_len + dash_gap)) < dash_len
@@ -131,7 +132,8 @@ def _draw_extra(img, cv, kind, center, width, line, line_cm, f_lo=30.0):
 
 def make_bev(params, *, style="dark", center_cm=lambda f: 0.0, width_cm=30.0, dash_len_cm=6.0,
              dash_gap_cm=6.0, line_cm=1.5, edges=("left", "right"), edge_until_cm=None,
-             dashes=True, extras=(), neighbor_offset_cm=None, extras_from_cm=30.0) -> np.ndarray:
+             dashes=True, extras=(), neighbor_offset_cm=None, extras_from_cm=30.0,
+             dash_offset_cm=0.0) -> np.ndarray:
     """A BEV-sized BGR image of a road (see module docstring for coordinates)."""
     cv = _Canvas(params)
     colors = STYLES[style]
@@ -141,7 +143,8 @@ def make_bev(params, *, style="dark", center_cm=lambda f: 0.0, width_cm=30.0, da
     f0, f1 = cv.near - 2.0, cv.near + params.bev_length_cm + 2.0
     common = dict(dash_len=dash_len_cm, dash_gap=dash_gap_cm, line_cm=line_cm, f0=f0, f1=f1)
     _draw_road(img, cv, colors, center, width, edges=edges, edge_until=edge_until_cm,
-               dashes=dashes, extras=extras, extras_from=extras_from_cm, **common)
+               dashes=dashes, extras=extras, extras_from=extras_from_cm,
+               dash_offset=dash_offset_cm, **common)
     if neighbor_offset_cm is not None:
         _draw_road(img, cv, colors, lambda f: center(f) + neighbor_offset_cm, width,
                    edges=("left", "right"), edge_until=None, dashes=True, extras=(), **common)

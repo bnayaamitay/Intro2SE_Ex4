@@ -34,3 +34,19 @@ def test_calibration_lookup():
     assert p.calibration() is p.calibrations[p.default_camera]
     with pytest.raises(KeyError, match="dark_mat"):
         p.calibration("nope")
+
+
+@pytest.mark.parametrize("text,key", [
+    ('{"steer_gain": NaN}', "steer_gain"),
+    ('{"lost_speed": Infinity}', "lost_speed"),
+    ('{"row_step_px": 0}', "row_step_px"),
+    ('{"bev_px_per_cm": 0}', "bev_px_per_cm"),
+    ('{"poly_degree": 0}', "poly_degree"),
+    ('{"speed_table": [[0.06, 35], [0.0, 70]]}', "speed_table"),
+    ('{"speed_table": [[0.0, NaN]]}', "speed_table"),
+])
+def test_unusable_values_are_errors(tmp_path, text, key):
+    # Review finding: these were accepted and crashed (or misbehaved) mid-video.
+    (tmp_path / "p.json").write_text(text)
+    with pytest.raises(ValueError, match=key):
+        load_params(tmp_path / "p.json")

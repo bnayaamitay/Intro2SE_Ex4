@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Union
@@ -88,7 +89,10 @@ class Params:
     # --- checks and smoothing ---
     sanity_max_frac: float = 0.2
     max_jump_frac: float = 0.25
+    max_rejected_frames: int = 3       # after this many rejected jumps, believe the new lane
     width_smoothing: float = 0.2
+    width_max_change_frac: float = 0.4  # a width this far off the running value is ignored...
+    width_reset_frames: int = 10       # ...unless it keeps coming back this many frames in a row
     curve_smoothing: float = 0.5
     poly_degree: int = 2
     min_center_points: int = 5
@@ -134,7 +138,17 @@ class Params:
 # --- JSON ---------------------------------------------------------------------
 
 def _is_number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    """A real, finite number (not a bool, not NaN, not infinity)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+# values that must be > 0 (sizes, steps, distances, counts)
+_POSITIVE = {
+    "bev_px_per_cm", "bev_width_cm", "bev_length_cm", "row_step_px", "line_diff_threshold",
+    "surface_patch_frac", "steer_lookahead_cm", "speed_lookahead_cm", "wheelbase_cm", "max_steer_deg",
+    "poly_degree", "min_center_points", "recover_frames", "edge_min_len_frac", "dash_max_len_frac",
+    "dash_max_thick_frac", "startup_width_frac_of_bev",
+}
 
 
 def _check(name: str, value, default):
@@ -145,7 +159,7 @@ def _check(name: str, value, default):
         return value
     if isinstance(default, float):
         if not _is_number(value):
-            raise ValueError(f"{name} must be a number, got {value!r}")
+            raise ValueError(f"{name} must be a finite number, got {value!r}")
         return float(value)
     if isinstance(default, int):
         if not (isinstance(value, int) and not isinstance(value, bool)):
@@ -164,6 +178,9 @@ def _speed_table(value) -> List[List[float]]:
     )
     if not ok:
         raise ValueError(f"speed_table must be a list of [curvature, speed] pairs, got {value!r}")
+    curvatures = [k for k, _ in value]
+    if any(b <= a for a, b in zip(curvatures, curvatures[1:])):
+        raise ValueError(f"speed_table must be sorted by curvature (smallest first), got {value!r}")
     return [[float(k), float(s)] for k, s in value]
 
 
@@ -206,6 +223,8 @@ def load_params(path: Optional[Union[str, Path]]) -> Params:
             value = _calibrations(value)
         else:
             value = _check(key, value, getattr(params, key))
+            if key in _POSITIVE and value <= 0:
+                raise ValueError(f"{key} must be greater than 0, got {value!r}")
         setattr(params, key, value)
     if params.default_camera not in params.calibrations:
         raise ValueError(f"default_camera {params.default_camera!r} has no calibration")

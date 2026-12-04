@@ -83,6 +83,8 @@ class LaneFinder:
         """Forget everything learned from earlier frames."""
         self.width_px: Optional[float] = None   # running road width
         self.prev_coeffs: Optional[np.ndarray] = None  # previous center curve x(row)
+        self.rejected_jumps = 0                 # jumps rejected in a row
+        self.odd_widths = 0                     # width measurements ignored in a row
 
     # --- helpers -------------------------------------------------------------
 
@@ -251,8 +253,8 @@ class LaneFinder:
         center = w / 2 if center is None else center
         left = right = None
         carried = {"left": 0, "right": 0}
+        seen = {"left": False, "right": False}
         frame_width = width if known_width else None
-        acquiring = self.prev_coeffs is None
         startup_rows = h - h / 4
         steer_row = self._row_of(p.steer_lookahead_cm, h)
         # rows beyond the speed look-ahead are never used, so do not scan them
@@ -270,8 +272,12 @@ class LaneFinder:
                 if prev is not None:
                     # follow the edge from where it was in the row below
                     pos, was_carried = self._pick_edge(runs, side, prev, win, center)
-                elif acquiring and y >= startup_rows:
-                    # no previous curve (start, or after a lost frame): search wide
+                elif y >= startup_rows and not seen[side]:
+                    # near the car, an edge not seen yet in this frame is searched wide:
+                    # the road may be wider or narrower than we think (edges must be long
+                    # lines, so markings on the road cannot be taken for them). Once an
+                    # edge was followed and lost, it is not searched wide again, so a
+                    # neighboring road's edge cannot take its place.
                     pos = self._startup_edge(runs, side, center, 0.05 * w, 0.5 * w)
                 elif frame_width is not None:
                     # edge reappears: only where the road width says it should be
@@ -284,6 +290,7 @@ class LaneFinder:
                 else:
                     carried[side] = 0
                 setattr(r, side, pos)
+                seen[side] = seen[side] or pos is not None
 
             # In a sharp turn the inner edge folds back and rows stop cutting
             # across the road. If an edge we were following disappears while
@@ -315,18 +322,24 @@ class LaneFinder:
             if not known_width and frame_width is None and band_c is not None:
                 band_half = max(band_half, p.startup_band_frac_of_bev * w)
 
+            nearest_between = None                       # for the sanity check below
             if band_c is not None:
                 best = None
                 for s, e in _runs(dash_px[y]):
                     mid = (s + e) / 2
                     if abs(mid - band_c) <= band_half and (best is None or abs(mid - band_c) < abs(best - band_c)):
                         best = mid
+                    if r.left is not None and r.right is not None and r.left < mid < r.right and (
+                            nearest_between is None or abs(mid - band_c) < abs(nearest_between - band_c)):
+                        nearest_between = mid
                 r.dash = best
 
             # center by priority
             if r.left is not None and r.right is not None:
                 r.center, r.rule = (r.left + r.right) / 2, Confidence.BOTH_EDGES
-                if r.dash is not None and abs(r.center - r.dash) > p.sanity_max_frac * W:
+                # sanity: the dashed line between our edges should be near their middle;
+                # if it is far off, we may be locked onto the wrong piece of road
+                if nearest_between is not None and abs(r.center - nearest_between) > p.sanity_max_frac * W:
                     r.insane = True
             elif r.dash is not None:
                 r.center, r.rule = r.dash, Confidence.DASHES
@@ -345,9 +358,13 @@ class LaneFinder:
         widths = [q.right - q.left for q in rows if q.left is not None and q.right is not None]
         if widths:
             measured = float(np.median(widths))
-            if self.width_px is None:
-                self.width_px = measured
+            odd = self.width_px is not None and abs(measured - self.width_px) > p.width_max_change_frac * self.width_px
+            if self.width_px is None or (odd and self.odd_widths + 1 >= p.width_reset_frames):
+                self.width_px, self.odd_widths = measured, 0      # first value, or a change that lasts
+            elif odd:
+                self.odd_widths += 1                                # one odd frame: ignore it
             else:
+                self.odd_widths = 0
                 self.width_px += p.width_smoothing * (measured - self.width_px)
         width_cm = None if self.width_px is None else self.width_px / self.ppc
 
@@ -375,10 +392,14 @@ class LaneFinder:
         if self.prev_coeffs is not None:
             jump = abs(np.polyval(coeffs, steer_row) - np.polyval(self.prev_coeffs, steer_row))
             jump_limit = p.max_jump_frac * (self.width_px or width)
-            if jump > jump_limit:
-                coeffs = self.prev_coeffs
+            if jump > jump_limit and self.rejected_jumps < p.max_rejected_frames:
+                coeffs = self.prev_coeffs                           # do not follow (yet)
+                self.rejected_jumps += 1
                 confidence = max(Confidence.ONE_EDGE, Confidence(confidence - 1))
+            elif jump > jump_limit:
+                self.rejected_jumps = 0                             # it stayed: believe the new lane
             else:
+                self.rejected_jumps = 0
                 coeffs = p.curve_smoothing * self.prev_coeffs + (1 - p.curve_smoothing) * coeffs
 
         self.prev_coeffs = coeffs

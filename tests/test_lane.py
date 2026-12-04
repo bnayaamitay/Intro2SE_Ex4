@@ -120,3 +120,11 @@ def test_border_of_the_camera_view_is_not_an_edge():
     est = finder().find(img, valid)
     assert est.confidence == Confidence.BOTH_EDGES
     assert est.road_width_cm == pytest.approx(34.0, rel=0.1)
+
+
+def test_dashes_far_from_the_edges_midpoint_lower_confidence():
+    # Review finding: the sanity check could never fire. A dashed line 0.3 W off the
+    # midpoint (a neighbor's dashes, or a badly drawn line) must lower the confidence.
+    est = run(finder(), make_bev(P, dash_offset_cm=9.0))
+    assert est.confidence == Confidence.DASHES
+    assert est.center_offset == pytest.approx(0.0, abs=0.04)       # still the edges' midpoint

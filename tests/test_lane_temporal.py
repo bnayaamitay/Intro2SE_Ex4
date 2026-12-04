@@ -51,3 +51,29 @@ def test_no_stale_blend_after_lost():
     est = lf.find(make_bev(P, center_cm=lambda c: 4.0), V)
     assert est.center_offset == pytest.approx(4.0 * 4.0 / 160, abs=0.03)
 
+
+
+def test_lane_that_really_moved_is_followed_after_a_few_frames():
+    # Review finding: a rejected jump froze the curve until the next LOST frame.
+    from dataclasses import replace
+    q = replace(P, max_jump_frac=0.05)
+    lf = LaneFinder(q, 4.0, q.bev_near_cm)
+    for _ in range(5): lf.find(make_bev(q), V)
+    moved = make_bev(q, center_cm=lambda c: 3.0)
+    offsets = [lf.find(moved, V).center_offset for _ in range(12)]
+    assert offsets[0] == pytest.approx(0.0, abs=0.02)              # first frame: not followed
+    assert offsets[-1] == pytest.approx(3.0 * 4.0 / 160, abs=0.02)  # later: followed
+
+
+def test_one_odd_width_does_not_change_the_road_width():
+    lf = f()
+    for _ in range(5): lf.find(make_bev(P), V)                     # learns ~30 cm
+    lf.find(make_bev(P, width_cm=60.0, dash_len_cm=12.0), V)        # one odd frame
+    assert lf.width_px / 4.0 == pytest.approx(28.5, rel=0.1)
+
+
+def test_road_width_follows_a_change_that_lasts():
+    lf = f()
+    for _ in range(5): lf.find(make_bev(P), V)
+    for _ in range(40): lf.find(make_bev(P, width_cm=50.0, dash_len_cm=10.0), V)
+    assert lf.width_px / 4.0 == pytest.approx(48.5, rel=0.1)
