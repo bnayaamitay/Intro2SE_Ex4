@@ -123,17 +123,34 @@ def _to_byte(value: float) -> int:
     return int(_clamp(round(value), 0, 255))
 
 
-def wheel_to_byte(wheel: float, reversed_: bool = STEERING_REVERSED) -> int:
-    """Wheel 0..180 -> steering byte, linear from STEERING_BYTE_LEFT to STEERING_BYTE_RIGHT."""
-    span = STEERING_BYTE_RIGHT - STEERING_BYTE_LEFT
-    byte = STEERING_BYTE_LEFT + (wheel - WHEEL_MIN) * span / (WHEEL_MAX - WHEEL_MIN)
+def wheel_to_byte(wheel: float, reversed_: Optional[bool] = None) -> int:
+    """Wheel 0..180 -> steering byte.
+
+    Two straight pieces: 0..90 goes LEFT -> CENTER and 90..180 goes CENTER -> RIGHT,
+    so wheel 90 is always exactly STEERING_BYTE_CENTER, even if the calibrated range
+    is not symmetric. Reversed swaps the two ends. reversed_=None uses STEERING_REVERSED.
+    """
+    if reversed_ is None:
+        reversed_ = STEERING_REVERSED
+    wheel = _clamp(wheel, WHEEL_MIN, WHEEL_MAX)
+    left, right = STEERING_BYTE_LEFT, STEERING_BYTE_RIGHT
     if reversed_:
-        byte = 2 * STEERING_BYTE_CENTER - byte
+        left, right = right, left
+    if wheel <= WHEEL_CENTER:
+        byte = left + (wheel - WHEEL_MIN) * (STEERING_BYTE_CENTER - left) / (WHEEL_CENTER - WHEEL_MIN)
+    else:
+        byte = STEERING_BYTE_CENTER + (wheel - WHEEL_CENTER) * (right - STEERING_BYTE_CENTER) / (WHEEL_MAX - WHEEL_CENTER)
     return _to_byte(byte)
 
 
-def speed_to_byte(speed: float, max_byte: int = SPEED_MAX_BYTE) -> int:
-    """Speed 0..100 -> throttle byte, linear from THROTTLE_STOP_BYTE to max_byte."""
+def speed_to_byte(speed: float, max_byte: Optional[int] = None) -> int:
+    """Speed 0..100 -> throttle byte, linear from THROTTLE_STOP_BYTE to max_byte.
+
+    Never goes below THROTTLE_STOP_BYTE (no reverse). max_byte=None uses SPEED_MAX_BYTE.
+    """
+    if max_byte is None:
+        max_byte = SPEED_MAX_BYTE
+    speed = _clamp(speed, SPEED_MIN, SPEED_MAX)
     span = max_byte - THROTTLE_STOP_BYTE
     return _to_byte(THROTTLE_STOP_BYTE + (speed - SPEED_MIN) * span / (SPEED_MAX - SPEED_MIN))
 

@@ -39,3 +39,41 @@ def test_packet_matches_starter_script(cmd):
     starter = _load_starter()  # needs opencv-python installed (it imports cv2)
     expected = starter.build_packet(wheel_to_byte(cmd.wheel), speed_to_byte(cmd.speed))
     assert build_packet(cmd) == bytes(expected)
+
+
+# --- Calibration edits must take effect (final review fixes) ---------------
+import core.controls as controls
+
+
+def test_calibration_constants_are_read_at_call_time(monkeypatch):
+    monkeypatch.setattr(controls, "STEERING_REVERSED", True)
+    monkeypatch.setattr(controls, "SPEED_MAX_BYTE", 0xC0)
+    packet = build_packet(Command(wheel=0, speed=100))
+    assert packet[9] == 0xC0
+    assert packet[10] == 0xC0
+
+
+def test_wheel_90_is_center_even_with_asymmetric_range(monkeypatch):
+    monkeypatch.setattr(controls, "STEERING_BYTE_LEFT", 0x48)
+    assert wheel_to_byte(0) == 0x48
+    assert wheel_to_byte(90) == 0x80
+    assert wheel_to_byte(180) == 0xC0
+    assert wheel_to_byte(0, reversed_=True) == 0xC0
+    assert wheel_to_byte(180, reversed_=True) == 0x48
+
+
+def test_wheel_90_follows_calibrated_center(monkeypatch):
+    monkeypatch.setattr(controls, "STEERING_BYTE_CENTER", 0x84)
+    assert wheel_to_byte(90) == 0x84
+    assert wheel_to_byte(0) == 0x40
+    assert wheel_to_byte(180) == 0xC0
+
+
+@pytest.mark.parametrize("speed,byte", [(-50, 0x80), (500, 0xA0)])
+def test_speed_to_byte_never_reverses_or_exceeds_max(speed, byte):
+    assert speed_to_byte(speed) == byte
+
+
+@pytest.mark.parametrize("wheel,byte", [(-30, 0x40), (500, 0xC0)])
+def test_wheel_to_byte_stays_within_lock(wheel, byte):
+    assert wheel_to_byte(wheel) == byte
