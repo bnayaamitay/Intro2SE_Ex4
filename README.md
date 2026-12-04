@@ -58,9 +58,33 @@ can run it.
 ## Repository layout
 
 ```
+core/controls.py                  # shared control units: wheel, speed, CSV row, car packet
+tests/                            # pytest tests (run: python -m pytest)
 starter/beginner_car_control.py   # course starting point: connect to the car and drive it with the keyboard
+docs/                             # design notes and plans
 requirements.txt
 ```
+
+## Control units
+
+Every part of the project (simulation, controller, overlay, CSV, real car) uses the same
+two numbers, defined in [core/controls.py](core/controls.py):
+
+| | Range | Meaning |
+|---|---|---|
+| `wheel` | 0–180 | 90 = straight, 0 = full left, 180 = full right (higher = more to the right) |
+| `speed` | 0–100 | percent of the calibrated max speed, 0 = stopped, no reverse |
+
+Values outside the range are clamped. The overlay shows the wheel both ways, as in the
+assignment's example: `Wheel: 99° (55%)`, `Speed: 60%`. The `99°` is a scale, not the
+real angle of the wheels.
+
+Each CSV log row is `time, frame, wheel, speed, center_offset`. `center_offset` is where
+the lane center was seen in the image: −1 = left edge, 0 = middle, +1 = right edge,
+empty when no lane was found.
+
+Calibration values for the real car (`STEERING_REVERSED`, `SPEED_MAX_BYTE`) sit at the
+bottom of `core/controls.py` and will be set once we test the car.
 
 ## Quick start: drive the car manually
 

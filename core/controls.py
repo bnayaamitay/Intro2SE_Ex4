@@ -98,3 +98,53 @@ def csv_row(
         center_value = center_offset
     values = (time_s, frame, cmd.wheel, cmd.speed, center_value)
     return dict(zip(CSV_COLUMNS, values))
+
+
+# --- The real car (protocol from starter/beginner_car_control.py) ----------
+#
+# Calibration: fill these in once we test the real car.
+STEERING_BYTE_LEFT = 0x40    # byte sent for wheel = 0
+STEERING_BYTE_CENTER = 0x80  # byte sent for wheel = 90
+STEERING_BYTE_RIGHT = 0xC0   # byte sent for wheel = 180
+STEERING_REVERSED = False    # set True if the car turns the wrong way
+THROTTLE_STOP_BYTE = 0x80    # byte sent for speed = 0
+SPEED_MAX_BYTE = 0xA0        # byte sent for speed = 100 (start low, raise after testing)
+
+# The car expects this 16-byte UDP packet; only steering, throttle and the
+# checksum change from one packet to the next.
+BASE_PACKET = bytes.fromhex("ca 47 d5 00 00 00 00 00 66 80 80 80 00 00 80 99")
+STEERING_BYTE_OFFSET = 9
+THROTTLE_BYTE_OFFSET = 10
+CHECKSUM_BYTE_OFFSET = 14
+CHECKSUM_INPUT_OFFSETS = (9, 10, 11)  # checksum = XOR of these bytes
+
+
+def _to_byte(value: float) -> int:
+    return int(_clamp(round(value), 0, 255))
+
+
+def wheel_to_byte(wheel: float, reversed_: bool = STEERING_REVERSED) -> int:
+    """Wheel 0..180 -> steering byte, linear from STEERING_BYTE_LEFT to STEERING_BYTE_RIGHT."""
+    span = STEERING_BYTE_RIGHT - STEERING_BYTE_LEFT
+    byte = STEERING_BYTE_LEFT + (wheel - WHEEL_MIN) * span / (WHEEL_MAX - WHEEL_MIN)
+    if reversed_:
+        byte = 2 * STEERING_BYTE_CENTER - byte
+    return _to_byte(byte)
+
+
+def speed_to_byte(speed: float, max_byte: int = SPEED_MAX_BYTE) -> int:
+    """Speed 0..100 -> throttle byte, linear from THROTTLE_STOP_BYTE to max_byte."""
+    span = max_byte - THROTTLE_STOP_BYTE
+    return _to_byte(THROTTLE_STOP_BYTE + (speed - SPEED_MIN) * span / (SPEED_MAX - SPEED_MIN))
+
+
+def build_packet(cmd: Command) -> bytes:
+    """The 16-byte UDP packet that tells the real car to do `cmd`."""
+    packet = bytearray(BASE_PACKET)
+    packet[STEERING_BYTE_OFFSET] = wheel_to_byte(cmd.wheel)
+    packet[THROTTLE_BYTE_OFFSET] = speed_to_byte(cmd.speed)
+    checksum = 0
+    for offset in CHECKSUM_INPUT_OFFSETS:
+        checksum ^= packet[offset]
+    packet[CHECKSUM_BYTE_OFFSET] = checksum
+    return bytes(packet)
