@@ -1,4 +1,4 @@
-import math, numpy as np, pytest
+import math, cv2, numpy as np, pytest
 from driver.params import Params
 from driver.lane import LaneFinder, Confidence
 from tests.synth import make_bev
@@ -87,3 +87,36 @@ def test_everything_is_a_line_is_lost():
     img = np.full((400, 320, 3), 60, np.uint8); img[-40:, :] = (60, 50, 45)
     img[:-40, :] = 235                                # all rows above the patch differ
     assert run(finder(), img).confidence == Confidence.LOST
+
+
+def camera_view(f_per_px=370.0):
+    """Valid mask like the real camera: near the car it sees only a narrow strip."""
+    h, w = 400, 320
+    rows = np.arange(h)
+    forward = P.bev_near_cm + (h - rows) / PPC
+    half = forward * 320.0 / f_per_px * PPC          # visible half-width in BEV px
+    cols = np.abs(np.arange(w) - w / 2)
+    return cols[None, :] <= half[:, None]
+
+
+@pytest.mark.parametrize("extra", ["chevrons", "checkered"])
+def test_startup_ignores_markings_in_front_when_edges_are_out_of_view(extra):
+    # like the real mat: a 34 cm road, so its edges come into view only ~20 cm ahead,
+    # while markings right in front of the car are already visible
+    img = make_bev(P, width_cm=34.0, extras=(extra,), extras_from_cm=P.bev_near_cm - 2)
+    est = finder().find(img, camera_view())
+    assert est.confidence == Confidence.BOTH_EDGES
+    assert est.road_width_cm == pytest.approx(34.0, rel=0.1)
+
+
+def test_border_of_the_camera_view_is_not_an_edge():
+    # Real warps blend the last pixels inside the view with the black outside.
+    valid = camera_view()
+    img = make_bev(P, width_cm=34.0, extras=("chevrons",), extras_from_cm=P.bev_near_cm - 2)
+    img[~valid] = 0
+    inner = cv2.erode(valid.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    rim = valid & ~inner
+    img[rim] = (img[rim] * 0.4).astype(np.uint8)
+    est = finder().find(img, valid)
+    assert est.confidence == Confidence.BOTH_EDGES
+    assert est.road_width_cm == pytest.approx(34.0, rel=0.1)

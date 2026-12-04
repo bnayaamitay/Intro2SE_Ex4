@@ -9,6 +9,7 @@ lines on a white board both work, and everything past the edge of the board
 
 from __future__ import annotations
 
+import cv2
 import numpy as np
 
 from driver.params import Params
@@ -29,7 +30,11 @@ def surface_color(bev: np.ndarray, valid: np.ndarray, params: Params) -> np.ndar
 
 
 def line_mask(bev: np.ndarray, valid: np.ndarray, params: Params) -> np.ndarray:
-    """True where a valid pixel differs strongly from the road color."""
+    """True where a valid pixel differs strongly from the road color.
+
+    The last pixels at the border of the camera's view are blended with the
+    black outside it, so they are left out (they would look like lines)."""
     surface = surface_color(bev, valid, params)
     diff = np.abs(bev.astype(np.float32) - surface.astype(np.float32)).mean(axis=2)
-    return valid & (diff > params.line_diff_threshold)
+    inner = cv2.erode(valid.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=2).astype(bool)
+    return inner & (diff > params.line_diff_threshold)

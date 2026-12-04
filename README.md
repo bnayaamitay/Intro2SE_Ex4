@@ -115,6 +115,29 @@ At the end it prints the processing speed and how sure the driver was:
 - `ONE_EDGE`: only one edge line, center = edge ± half the road width
 - `LOST`: nothing usable; keeps the last wheel slowly, stops after 0.5 s
 
+### Results on the reference videos (2026-12-04)
+
+FPV videos from the course folder, default parameters, estimated calibrations
+(`dark_mat`, `white_board`; see `driver/params.py`). Share of frames per confidence level:
+
+| Video | Track | Frames | Processing fps | BOTH_EDGES | DASHES | ONE_EDGE | LOST |
+|---|---|---|---|---|---|---|---|
+| `2026110811243200.mp4` | dark mat | 893 | 30 | 1% | 58% | 27% | 15% |
+| `2026110811251900.mp4` | dark mat | 712 | 33 | 0% | 56% | 28% | 15% |
+| `2026110811270800.mp4` | dark mat | 736 | 31 | 1% | 56% | 28% | 15% |
+| `4.mp4` | white board | 818 | 59 | 38% | 12% | 48% | 2% |
+
+What this means:
+
+- It runs faster than real time (25 fps) on a laptop, including decoding 1080p video.
+- On the dark mat the camera is so low that, right in front of the car, it sees only about
+  ±11 cm to the side while the road is ~30 cm wide, so it mostly follows the dashed line.
+- Many `LOST` frames are moments where the (manually driven) car left the mat or looked at
+  the floor; the driver then holds the wheel and slows down, as designed.
+- Known weak spot: when the source of the center changes (edges ↔ dashes) the curve can
+  bend wrongly for a few frames (e.g. `4.mp4` around 19 s). Tuning is the next step
+  (training in the simulation).
+
 ## Quick start: drive the car manually
 
 The course provided a starter script that already connects to the car and drives it.

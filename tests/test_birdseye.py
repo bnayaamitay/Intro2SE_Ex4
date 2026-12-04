@@ -3,9 +3,10 @@ from driver.params import Params, Calibration
 from driver.birdseye import BirdsEye
 
 CAL = Calibration([(220, 250), (420, 250), (400, 200), (240, 200)], 15.0)
+PB = Params(bev_near_cm=8.0)   # these tests were built for this geometry, not the defaults
 
 def be():
-    return BirdsEye(Params(), CAL)
+    return BirdsEye(PB, CAL)
 
 def test_size_from_params():
     b = be()
@@ -40,7 +41,7 @@ def test_points_behind_the_camera_are_invalid():
     # A steep calibration puts part of the BEV "behind" the camera (projective w <= 0).
     # Those pixels must be invalid and black, never a mirrored copy of the frame.
     steep = Calibration([(220, 250), (420, 250), (330, 240), (310, 240)], 15.0)
-    b = BirdsEye(Params(), steep)
+    b = BirdsEye(PB, steep)
     ys, xs = np.mgrid[0:b.height_px, 0:b.width_px]
     w = b._bev_to_img[2, 0] * xs + b._bev_to_img[2, 1] * ys + b._bev_to_img[2, 2]
     assert (w <= 0).any()                                   # the case really occurs

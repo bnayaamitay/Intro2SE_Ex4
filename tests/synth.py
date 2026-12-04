@@ -54,7 +54,7 @@ def _to_px(cv, pts_cm):
 
 
 def _draw_road(img, cv, colors, center, width, *, dash_len, dash_gap, line_cm, edges,
-               edge_until, dashes, extras, f0, f1):
+               edge_until, dashes, extras, f0, f1, extras_from=30.0):
     surface, line, _outside = colors
     fs, pts, normal, half, tangent = _road_geometry(cv, center, width, f0, f1)
     left = pts - normal * half[:, None]
@@ -87,7 +87,7 @@ def _draw_road(img, cv, colors, center, width, *, dash_len, dash_gap, line_cm, e
                 cv2.polylines(img, [_to_px(cv, pts[a:b + 1])], False, line, cv.thick(line_cm))
 
     for extra in extras:
-        _draw_extra(img, cv, extra, center, width, line, line_cm)
+        _draw_extra(img, cv, extra, center, width, line, line_cm, extras_from)
 
 
 def _runs(idx):
@@ -100,10 +100,9 @@ def _runs(idx):
     return list(zip(starts, ends))
 
 
-def _draw_extra(img, cv, kind, center, width, line, line_cm):
-    f_lo, f_hi = 30.0, 50.0
+def _draw_extra(img, cv, kind, center, width, line, line_cm, f_lo=30.0):
     if kind == "chevrons":
-        for f in (32.0, 42.0):
+        for f in (f_lo + 2.0, f_lo + 12.0):
             c, w = center(f), width(f)
             v = [(c - 0.25 * w, f), (c, f + 4.0), (c + 0.25 * w, f)]
             cv2.polylines(img, [_to_px(cv, v)], False, line, cv.thick(line_cm))
@@ -122,7 +121,7 @@ def _draw_extra(img, cv, kind, center, width, line, line_cm):
                 cv2.fillPoly(img, [_to_px(cv, quad)], line)
     elif kind == "crossing":
         for i in range(4):
-            f = 38.0 + i * 2.5
+            f = f_lo + 8.0 + i * 2.5
             c, w = center(f), width(f)
             cv2.line(img, tuple(map(int, cv.px(c - w / 2, f))), tuple(map(int, cv.px(c + w / 2, f))),
                      YELLOW, cv.thick(0.08 * w))
@@ -132,7 +131,7 @@ def _draw_extra(img, cv, kind, center, width, line, line_cm):
 
 def make_bev(params, *, style="dark", center_cm=lambda f: 0.0, width_cm=30.0, dash_len_cm=6.0,
              dash_gap_cm=6.0, line_cm=1.5, edges=("left", "right"), edge_until_cm=None,
-             dashes=True, extras=(), neighbor_offset_cm=None) -> np.ndarray:
+             dashes=True, extras=(), neighbor_offset_cm=None, extras_from_cm=30.0) -> np.ndarray:
     """A BEV-sized BGR image of a road (see module docstring for coordinates)."""
     cv = _Canvas(params)
     colors = STYLES[style]
@@ -142,7 +141,7 @@ def make_bev(params, *, style="dark", center_cm=lambda f: 0.0, width_cm=30.0, da
     f0, f1 = cv.near - 2.0, cv.near + params.bev_length_cm + 2.0
     common = dict(dash_len=dash_len_cm, dash_gap=dash_gap_cm, line_cm=line_cm, f0=f0, f1=f1)
     _draw_road(img, cv, colors, center, width, edges=edges, edge_until=edge_until_cm,
-               dashes=dashes, extras=extras, **common)
+               dashes=dashes, extras=extras, extras_from=extras_from_cm, **common)
     if neighbor_offset_cm is not None:
         _draw_road(img, cv, colors, lambda f: center(f) + neighbor_offset_cm, width,
                    edges=("left", "right"), edge_until=None, dashes=True, extras=(), **common)

@@ -69,6 +69,7 @@ class _Row:
     center: Optional[float] = None
     rule: Optional[Confidence] = None
     insane: bool = False
+    blind: bool = False   # a missing edge is simply outside the camera's view
 
 
 class LaneFinder:
@@ -164,14 +165,58 @@ class LaneFinder:
                 cands.append((gap, float(inner)))
         return min(cands)[1] if cands else None
 
+    def _curvature(self, coeffs, lo_cm: float, hi_cm: float, h: int, w: int) -> float:
+        if hi_cm - lo_cm < 5.0:                          # too short to see a bend
+            y = self._row_of(lo_cm, h)
+            slope = np.polyval(np.polyder(coeffs), y)
+            bend = np.polyval(np.polyder(coeffs, 2), y) * self.ppc
+            return float(abs(bend) / (1 + slope ** 2) ** 1.5)
+        pts = []
+        for f in (lo_cm, (lo_cm + hi_cm) / 2, hi_cm):
+            x_px = np.polyval(coeffs, self._row_of(f, h))
+            pts.append(np.array([(x_px - w / 2) / self.ppc, f]))
+        a, b, c = pts
+        area2 = abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+        sides = np.linalg.norm(b - a) * np.linalg.norm(c - b) * np.linalg.norm(c - a)
+        return float(2 * area2 / sides) if sides > 0 else 0.0
+
     @staticmethod
-    def _center_slope(rows: List[_Row]) -> float:
-        """|dx/drow| of the center over the last few rows that had one."""
-        pts = [(q.y, q.center) for q in rows if q.center is not None][-4:]
-        if len(pts) < 2:
+    def _missing_edges_out_of_view(r: _Row, W: float, valid: np.ndarray) -> bool:
+        """True if every edge this row did not find would be outside the view."""
+        h, w = valid.shape
+        missing = []
+        if r.left is None:
+            missing.append(r.center - W / 2)
+        if r.right is None:
+            missing.append(r.center + W / 2)
+        if not missing:
+            return False
+        # an edge right at the border of the view is cut off, so it counts as out of view
+        margin = max(3, int(round(0.1 * W)))
+        for x in missing:
+            lo, hi = int(round(x)) - margin, int(round(x)) + margin
+            if lo >= 0 and hi < w and valid[r.y, lo] and valid[r.y, hi]:
+                return False
+        return True
+
+    def _center_slope(self, rows: List[_Row]) -> float:
+        """|dx/drow| of the center over the last ~5 cm of rows that had one
+        (0 when there is too little to tell: a few noisy rows are not a turn)."""
+        pts = [(q.y, q.center) for q in rows if q.center is not None][-8:]
+        if len(pts) < 6 or abs(pts[0][0] - pts[-1][0]) < 5 * self.ppc:
             return 0.0
-        (y0, x0), (y1, x1) = pts[0], pts[-1]
-        return abs(x1 - x0) / max(1, abs(y1 - y0))
+        ys = np.array([y for y, _ in pts], float)
+        xs = np.array([x for _, x in pts], float)
+        return float(abs(np.polyfit(ys, xs, 1)[0]))
+
+    @staticmethod
+    def _long_lines(mask: np.ndarray, min_len_px: float) -> np.ndarray:
+        """Keep only blobs that reach far enough forward to be an edge line.
+        Chevrons, checkered squares and crossing bars are short."""
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+        keep = np.zeros(n, bool)
+        keep[1:] = stats[1:, cv2.CC_STAT_HEIGHT] >= min_len_px
+        return keep[labels]
 
     @staticmethod
     def _bridge_dash_gaps(rows: List[_Row], max_gap_px: float) -> None:
@@ -199,7 +244,7 @@ class LaneFinder:
         known_width = self.width_px is not None
         width = self.width_px if known_width else p.startup_width_frac_of_bev * w
         dash_px = self._dash_shapes(mask, width)
-        edge_px = mask & ~dash_px
+        edge_px = self._long_lines(mask & ~dash_px, p.edge_min_len_frac * width)
 
         rows: List[_Row] = []
         center = self._prev_x(h - 1)
@@ -291,6 +336,7 @@ class LaneFinder:
                 r.center, r.rule = r.right - W / 2, Confidence.ONE_EDGE
             if r.center is not None:
                 center = r.center
+                r.blind = self._missing_edges_out_of_view(r, W, valid)
             rows.append(r)
 
         self._bridge_dash_gaps(rows, (frame_width or width) * p.dash_max_len_frac)
@@ -318,7 +364,10 @@ class LaneFinder:
         if len(coeffs) < p.poly_degree + 1:
             coeffs = np.concatenate([np.zeros(p.poly_degree + 1 - len(coeffs)), coeffs])
 
-        confidence = min(q.rule for q in steering)
+        # rows whose missing edge is outside the camera's view do not vote:
+        # not seeing what the camera cannot see is not a sign of trouble
+        voters = [q for q in steering if not q.blind] or steering
+        confidence = min(q.rule for q in voters)
         if any(q.insane for q in steering):
             confidence = max(Confidence.ONE_EDGE, Confidence(confidence - 1))
 
@@ -343,13 +392,10 @@ class LaneFinder:
         steer_y = self._row_of(steer_cm, h)
         x = float(np.polyval(coeffs, steer_y))
 
-        # curvature between the steering point and the speed look-ahead (in cm)
-        d1, d2 = np.polyder(coeffs), np.polyder(coeffs, 2)
+        # curvature ahead (1/cm): the circle through three points of the center
+        # curve, from the steering point to the speed look-ahead
         hi_cm = max(steer_cm, min(p.speed_lookahead_cm, far_cm))
-        sample_y = np.linspace(self._row_of(steer_cm, h), self._row_of(hi_cm, h), 12)
-        slope = np.polyval(d1, sample_y)                    # dx/drow (same as dx/dforward in cm)
-        bend = np.polyval(d2, sample_y) * self.ppc          # d2x/dforward2 in 1/cm
-        curvature = float(np.max(np.abs(bend) / (1 + slope ** 2) ** 1.5))
+        curvature = self._curvature(coeffs, steer_cm, hi_cm, h, w)
 
         sample = np.arange(ys.max(), top - 1, -self.p.row_step_px, dtype=float)
         center_bev = np.stack([np.polyval(coeffs, sample), sample], axis=1)

@@ -34,8 +34,28 @@ class Calibration:
     a4_near_cm: float
 
 
-def _placeholder_calibration() -> Calibration:
-    return Calibration([(220, 250), (420, 250), (400, 200), (240, 200)], 15.0)
+# Default calibrations, estimated from the reference videos until we have a car.
+#
+# Flat floor, camera height h ~ 6 cm, focal length f ~ 370 px (640x360 frame),
+# camera looking straight ahead from column 320. A floor point Z cm ahead and
+# X cm to the side appears at   u = 320 + f*X/Z,   v = horizon + f*h/Z.
+# The horizon row is where the road's edge lines meet (vanishing point).
+# The A4 sheet is placed 20 cm ahead (near edge) to 49.7 cm (far edge).
+#   dark mat videos (2026110811*.mp4):  horizon ~ 177  -> road ~ 32 cm wide
+#   white board video (4.mp4):          horizon ~ 174  -> road ~ 18 cm wide
+# Redo this on the real car by laying an A4 sheet on the floor (or with these
+# formulas once its camera height is measured).
+
+def _estimated_calibration(horizon_row: float, h_cm: float = 6.0, f_px: float = 370.0,
+                           near_cm: float = 20.0) -> Calibration:
+    far_cm = near_cm + A4_LENGTH_CM
+    half = A4_WIDTH_CM / 2
+
+    def at(x_cm, z_cm):
+        return (round(320 + f_px * x_cm / z_cm, 1), round(horizon_row + f_px * h_cm / z_cm, 1))
+
+    return Calibration([at(-half, near_cm), at(half, near_cm), at(half, far_cm), at(-half, far_cm)],
+                       near_cm)
 
 
 @dataclass
@@ -44,7 +64,7 @@ class Params:
     bev_px_per_cm: float = 4.0
     bev_width_cm: float = 80.0
     bev_length_cm: float = 100.0
-    bev_near_cm: float = 8.0  # forward distance of the bottom row from the camera
+    bev_near_cm: float = 13.0  # forward distance of the bottom row from the camera (must be in view)
 
     # --- line detection ---
     line_diff_threshold: float = 60.0  # how different from the road a pixel must be
@@ -53,6 +73,7 @@ class Params:
     # --- tracking (fractions of the road width W) ---
     row_step_px: int = 4
     edge_window_frac: float = 0.15
+    edge_min_len_frac: float = 0.5    # an edge line reaches at least this far forward
     center_band_frac: float = 0.15
     startup_band_frac_of_bev: float = 0.25
     startup_width_frac_of_bev: float = 0.4
@@ -95,8 +116,8 @@ class Params:
     # --- cameras ---
     calibrations: Dict[str, Calibration] = field(
         default_factory=lambda: {
-            "dark_mat": _placeholder_calibration(),
-            "white_board": _placeholder_calibration(),
+            "dark_mat": _estimated_calibration(horizon_row=177.0),
+            "white_board": _estimated_calibration(horizon_row=174.0),
         }
     )
     default_camera: str = "dark_mat"
