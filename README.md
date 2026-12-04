@@ -60,7 +60,9 @@ can run it.
 ## Repository layout
 
 ```
+drive.py                          # run the driver on a video -> overlay video + CSV
 core/controls.py                  # shared control units: wheel, speed, CSV row, car packet
+driver/                           # the lane-following driver (frame in -> wheel, speed out)
 tests/                            # pytest tests (run: python -m pytest)
 starter/beginner_car_control.py   # course starting point: connect to the car and drive it with the keyboard
 docs/                             # design notes and plans
@@ -87,6 +89,31 @@ empty when no lane was found.
 
 Calibration values for the real car (`STEERING_REVERSED`, `SPEED_MAX_BYTE`) sit at the
 bottom of `core/controls.py` and will be set once we test the car.
+
+## Run the driver on a video
+
+```bash
+pip install -r requirements.txt
+python drive.py --video path/to/fpv_video.mp4
+```
+
+It processes every frame and writes three things into `output/`:
+
+| File | What it is |
+|---|---|
+| `<name>_overlay.mp4` | the video with the lane center in yellow and `Wheel` / `Speed` |
+| `<name>.csv` | one row per frame: `time, frame, wheel, speed, center_offset` |
+| `<name>_debug.mp4` | only with `--debug`: the top-down view the driver works in |
+
+Useful options: `--show` (watch live, ESC stops), `--camera white_board` (pick a camera
+calibration), `--params my_params.json` (load tuned parameters).
+
+At the end it prints the processing speed and how sure the driver was:
+
+- `BOTH_EDGES`: both edge lines seen, center is the midpoint (best)
+- `DASHES`: an edge is missing, following the dashed center line
+- `ONE_EDGE`: only one edge line, center = edge ± half the road width
+- `LOST`: nothing usable; keeps the last wheel slowly, stops after 0.5 s
 
 ## Quick start: drive the car manually
 
