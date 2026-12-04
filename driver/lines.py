@@ -15,12 +15,14 @@ from driver.params import Params
 
 
 def surface_color(bev: np.ndarray, valid: np.ndarray, params: Params) -> np.ndarray:
-    """Road color (B, G, R) from the bottom rows, central half of the columns.
-    The median ignores the dashed line that usually runs through this patch."""
+    """Road color (B, G, R) from the bottom rows, central quarter of the columns
+    (narrow, so even a narrow road fills most of it). The median ignores the
+    dashed line that usually runs through this patch."""
     h, w = valid.shape
     rows = max(1, int(round(h * params.surface_patch_frac)))
-    patch = bev[h - rows:, w // 4: w - w // 4]
-    ok = valid[h - rows:, w // 4: w - w // 4]
+    c0, c1 = w * 3 // 8, w - w * 3 // 8
+    patch = bev[h - rows:, c0:c1]
+    ok = valid[h - rows:, c0:c1]
     if not ok.any():
         return np.zeros(3)
     return np.median(patch[ok].reshape(-1, 3), axis=0).astype(np.float64)
