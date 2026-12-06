@@ -172,3 +172,19 @@ def oval_track(sheet_cm=(84.1, 118.9), width_cm: float = 20.0, margin_cm: float 
     a = np.linspace(0, 2 * math.pi, 48, endpoint=False)
     ctrl = np.c_[w / 2 + (w / 2 - inset) * np.cos(a), h / 2 + (h / 2 - inset) * np.sin(a)]
     return Track.from_control_points("oval", ctrl, width_cm, "white_paper", sheet_cm, "tiles")
+
+
+TRACKS_DIR = Path(__file__).parent / "tracks"
+TRACK_NAMES = "dark_mat, white_board, oval, random:<number>"
+
+
+def load_track(name: str) -> Track:
+    """A track by name: "dark_mat", "white_board", "oval" or "random:<seed>"."""
+    if name in ("dark_mat", "white_board"):
+        return Track.from_json(TRACKS_DIR / f"{name}.json")
+    if name == "oval":
+        return oval_track()
+    if name.startswith("random:") and name[len("random:"):].isdigit():
+        from sim.generate import generate_track
+        return generate_track(int(name[len("random:"):]))
+    raise ValueError(f"unknown track {name!r}; use one of: {TRACK_NAMES}")
