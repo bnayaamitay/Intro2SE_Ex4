@@ -212,3 +212,31 @@ def test_trail_follows_the_car():
     s = session()
     ticks(s, 5)
     assert len(s.trail) == 5 and s.trail[-1] == (s.last.state.x, s.last.state.y)
+
+
+def test_menu_keys_do_nothing_while_the_menu_is_closed():
+    s = session()
+    race = s.race
+    for a in (Action.MENU_UP, Action.MENU_SELECT, Action.MENU_DOWN, Action.MENU_SELECT):
+        s.handle(a)
+    assert not s.quit and s.race is race and s.track_name == "dark_mat" and not s.menu_open
+
+
+def test_resume_after_pause_runs_the_race():
+    s = session()
+    s.handle(Action.TOGGLE_PAUSE)
+    s.handle(Action.TOGGLE_MENU)
+    s.handle(Action.MENU_SELECT)                # Resume
+    assert not s.paused and s.tick(Held()) is not None
+
+
+def test_a_new_recording_never_overwrites_the_last_one(tmp_path):
+    s = session(out_dir=str(tmp_path), record=True)
+    ticks(s, 2)
+    s.handle(Action.RESTART)                    # stops the recording
+    s.handle(Action.TOGGLE_RECORD)              # a new one, within the same second
+    ticks(s, 3)
+    s.close()
+    csvs = sorted(tmp_path.glob("*.csv"))
+    rows = sorted(len(list(csv.DictReader(open(p, encoding="utf-8")))) for p in csvs)
+    assert len(csvs) == 2 and rows == [2, 3]

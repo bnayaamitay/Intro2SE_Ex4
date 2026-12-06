@@ -12,6 +12,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, replace
 from enum import Enum, auto
+from pathlib import Path
 from typing import Deque, Optional, Tuple, Union
 
 from core.controls import FRAME_HEIGHT, FRAME_WIDTH, WHEEL_CENTER, WHEEL_MAX, WHEEL_MIN, Command
@@ -176,7 +177,11 @@ class Session:
     # --- recording ------------------------------------------------------------------
 
     def _start_recording(self) -> None:
-        stem = f"{self.track_name.replace(':', '_')}_{self.seed}_{time.strftime('%Y%m%d_%H%M%S')}"
+        base = f"{self.track_name.replace(':', '_')}_{self.seed}_{time.strftime('%Y%m%d_%H%M%S')}"
+        stem, n = base, 1
+        while (Path(self.out_dir) / f"{stem}.csv").exists():   # never overwrite a recording
+            n += 1
+            stem = f"{base}_{n}"
         self._recorder = Recorder(self.out_dir, stem, self.sim.fps, (FRAME_WIDTH, FRAME_HEIGHT), original=True)
 
     def _stop_recording(self) -> None:
@@ -193,6 +198,8 @@ class Session:
     def handle(self, action: Action) -> None:
         if self.menu_open and action not in _MENU_ACTIONS:
             return
+        if not self.menu_open and action in (Action.MENU_UP, Action.MENU_DOWN, Action.MENU_SELECT):
+            return                                  # the menu keys only work in the menu
         if action == Action.TOGGLE_MODE:
             if self.mode == "auto":
                 self.manual.start_from(self.last.result.command if self.last else Command.stop())
@@ -221,7 +228,9 @@ class Session:
         elif action == Action.MENU_SELECT:
             item = MENU_ITEMS[self.menu_index]
             self.menu_open = False
-            if item == "Restart":
+            if item == "Resume":
+                self.paused = False
+            elif item == "Restart":
                 self.handle(Action.RESTART)
             elif item == "Next track":
                 self.handle(Action.NEXT_TRACK)
