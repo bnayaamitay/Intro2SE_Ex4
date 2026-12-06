@@ -1,0 +1,176 @@
+"""
+The simulated FPV camera: what the car's camera sees at a given pose.
+
+The floor is drawn through the same flat-floor pinhole model the driver uses
+(driver.params._estimated_calibration): a pixel in row v (below the horizon)
+and column u sees the floor point
+
+    forward Z = f * h / (v - horizon),   lateral X = (u - 320) * Z / f
+
+from the camera's ground point. Above the horizon is a drawn stadium scene
+(sim/backdrop.py), or with backdrop="hall" a photo of the lecture hall
+(sim/assets/backdrop.jpg, cut from a real FPV frame), turning with the car.
+
+render() adds what makes real frames messy: the camera bounces (smoothly, more
+at speed, not at all when stopped), blurs at speed, the light changes, the corners are darker, and the video is noisy and
+JPEG-compressed. clean() is the same picture without any of that.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Optional, Tuple
+
+import cv2
+import numpy as np
+
+from core.controls import FRAME_HEIGHT, FRAME_WIDTH
+from sim.backdrop import Stadium
+from sim.car import CarState
+from sim.draw import Texture
+from sim.params import SimParams
+
+BACKDROP_PATH = Path(__file__).parent / "assets" / "backdrop.jpg"
+MAX_FORWARD_CM = 600.0
+BLEND_ROWS = 3
+MIP_LEVELS = 6
+NOISE_FRAMES = 8
+
+
+def _load_backdrop() -> np.ndarray:
+    return cv2.imdecode(np.fromfile(str(BACKDROP_PATH), np.uint8), cv2.IMREAD_COLOR)
+
+
+class Camera:
+    def __init__(self, sim: SimParams, texture: Texture, rng: np.random.Generator,
+                 backdrop: Optional[np.ndarray] = None):
+        self.p = sim
+        self.tex = texture
+        self.rng = rng
+        self.prev: Optional[np.ndarray] = None
+        self.pitch = self.roll = 0.0                     # current bounce, degrees
+        self.brightness = float(rng.uniform(1 - sim.brightness_jitter, 1 + sim.brightness_jitter))
+        self._build_floor_rays()
+        self._build_mipmaps()
+        self._build_backdrop(backdrop)
+        self._build_vignette()
+        self._build_noise()
+
+    # --- set-up -----------------------------------------------------------------
+
+    def _build_floor_rays(self) -> None:
+        p = self.p
+        self.first_row = int(math.floor(p.horizon_row + 0.5)) + 1
+        v = np.arange(self.first_row, FRAME_HEIGHT, dtype=np.float64)
+        u = np.arange(FRAME_WIDTH, dtype=np.float64)
+        z = np.minimum(p.focal_px * p.cam_height_cm / (v - p.horizon_row), MAX_FORWARD_CM)
+        self.z = np.repeat(z[:, None], FRAME_WIDTH, axis=1).astype(np.float32)
+        self.x = ((u[None, :] - FRAME_WIDTH / 2) * self.z / p.focal_px).astype(np.float32)
+        # how many texture pixels one frame pixel covers (for choosing a blur level)
+        lateral = z / p.focal_px
+        depth = z ** 2 / (p.focal_px * p.cam_height_cm)
+        footprint = np.sqrt(lateral * depth) * self.tex.ppc
+        self.row_level = np.clip(np.floor(np.log2(np.maximum(footprint, 1.0))), 0, MIP_LEVELS - 1).astype(int)
+
+    def _build_mipmaps(self) -> None:
+        self.mips = [self.tex.image]
+        for _ in range(MIP_LEVELS - 1):
+            self.mips.append(cv2.pyrDown(self.mips[-1]))
+
+    def _build_backdrop(self, tile: Optional[np.ndarray]) -> None:
+        hfov = 2 * math.degrees(math.atan(FRAME_WIDTH / 2 / self.p.focal_px))
+        width = int(round(360 / hfov * FRAME_WIDTH))
+        rows = self.first_row + BLEND_ROWS
+        self.scene = Stadium(width, rows) if tile is None and self.p.backdrop == "stadium" else None
+        if self.scene is not None:
+            self.strip_width = width
+            return
+        tile = cv2.resize(_load_backdrop() if tile is None else tile, (FRAME_WIDTH, rows), interpolation=cv2.INTER_AREA)
+        reps = [tile if k % 2 == 0 else tile[:, ::-1] for k in range(width // FRAME_WIDTH + 2)]
+        self.strip = np.hstack(reps)[:, :width]
+        self.strip_width = width
+
+    def _build_vignette(self) -> None:
+        yy, xx = np.mgrid[0:FRAME_HEIGHT, 0:FRAME_WIDTH].astype(np.float32)
+        r2 = ((xx - FRAME_WIDTH / 2) / (FRAME_WIDTH / 2)) ** 2 + ((yy - FRAME_HEIGHT / 2) / (FRAME_HEIGHT / 2)) ** 2
+        light = (1 - self.p.vignette * r2 / 2) * self.brightness      # darker corners, this race's light
+        self.light = cv2.merge([light, light, light])
+
+    def _build_noise(self) -> None:
+        """A few noise pictures made once from the seeded generator; each frame uses one."""
+        shape = (NOISE_FRAMES, FRAME_HEIGHT, FRAME_WIDTH, 3)
+        self.noise = np.round(self.rng.normal(0, self.p.noise_std, shape)).astype(np.int16)
+
+    # --- drawing ----------------------------------------------------------------
+
+    def clean(self, state: CarState, t: float = 0.0) -> np.ndarray:
+        """The camera picture at this pose (t: race time, for the moving scene), without
+        any realism effects."""
+        p = self.p
+        fwd = np.array([math.cos(state.heading), math.sin(state.heading)])
+        right = np.array([-fwd[1], fwd[0]])
+        cam = np.array([state.x, state.y]) + fwd * p.camera_to_rear_axle_cm
+        ppc = self.tex.ppc
+        c0 = np.float32((cam[0] - self.tex.origin_cm[0]) * ppc)
+        r0 = np.float32((cam[1] - self.tex.origin_cm[1]) * ppc)
+        col = c0 + self.z * np.float32(fwd[0] * ppc) + self.x * np.float32(right[0] * ppc)
+        row = r0 + self.z * np.float32(fwd[1] * ppc) + self.x * np.float32(right[1] * ppc)
+
+        frame = np.empty((FRAME_HEIGHT, FRAME_WIDTH, 3), np.uint8)
+        floor = np.empty((FRAME_HEIGHT - self.first_row, FRAME_WIDTH, 3), np.uint8)
+        for level in np.unique(self.row_level):
+            rows = np.flatnonzero(self.row_level == level)
+            scale = np.float32(1.0 / (2 ** int(level)))
+            floor[rows] = cv2.remap(self.mips[level], col[rows] * scale, row[rows] * scale, cv2.INTER_LINEAR,
+                                    borderMode=cv2.BORDER_CONSTANT, borderValue=self.tex.floor_bgr)
+        frame[self.first_row:] = floor
+
+        shift = int(round(math.degrees(state.heading) / 360 * self.strip_width))
+        cols = (np.arange(FRAME_WIDTH) + shift) % self.strip_width
+        sky = self.scene.view(cols, t) if self.scene is not None else self.strip[:, cols]
+        frame[:self.first_row] = sky[:self.first_row]
+        a = np.linspace(1, 0, BLEND_ROWS + 2)[1:-1, None, None]     # soft horizon
+        band = slice(self.first_row, self.first_row + BLEND_ROWS)
+        frame[band] = (a * sky[band] + (1 - a) * frame[band]).astype(np.uint8)
+        return frame
+
+    def bounce(self, speed_cm_s: float) -> Tuple[float, float]:
+        """Advance the camera bounce by one frame and return (pitch, roll) in degrees.
+
+        Like a camera on a sprung car: each frame moves on smoothly from the last one
+        (time constant bounce_smooth_s), its size grows with the speed, and a car that
+        stands still does not shake."""
+        p = self.p
+        keep = math.exp(-1.0 / (p.fps * p.bounce_smooth_s))
+        size = min(1.0, abs(speed_cm_s) / p.max_speed_cm_s) * math.sqrt(1 - keep * keep)
+        kick = self.rng.normal(0, 1, 2)
+        self.pitch = keep * self.pitch + size * p.bounce_pitch_deg * float(kick[0])
+        self.roll = keep * self.roll + size * p.bounce_roll_deg * float(kick[1])
+        return self.pitch, self.roll
+
+    def render(self, state: CarState, t: float = 0.0) -> np.ndarray:
+        """The camera picture with bounce, blur, light, vignette, noise and JPEG."""
+        frame = self.clean(state, t)
+        p = self.p
+        if not p.effects:
+            return frame
+        speed_frac = min(1.0, abs(state.speed) / p.max_speed_cm_s)
+        pitch, roll = self.bounce(state.speed)
+        m = cv2.getRotationMatrix2D((FRAME_WIDTH / 2, FRAME_HEIGHT / 2), roll, 1.0)
+        m[1, 2] += p.focal_px * math.tan(math.radians(pitch))
+        frame = cv2.warpAffine(frame, m, (FRAME_WIDTH, FRAME_HEIGHT), borderMode=cv2.BORDER_REFLECT)
+
+        if self.prev is not None and p.motion_blur > 0:
+            w = p.motion_blur * speed_frac
+            blurred = cv2.addWeighted(frame, 1 - w, self.prev, w, 0)
+            self.prev = frame
+            frame = blurred
+        else:
+            self.prev = frame
+        out = cv2.multiply(frame, self.light, dtype=cv2.CV_16S)
+        if p.noise_std > 0:
+            out = cv2.add(out, self.noise[int(self.rng.integers(NOISE_FRAMES))], dtype=cv2.CV_16S)
+        out = np.clip(out, 0, 255).astype(np.uint8)
+        ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, p.jpeg_quality])
+        return cv2.imdecode(buf, cv2.IMREAD_COLOR)

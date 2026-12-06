@@ -3,8 +3,8 @@ from driver.params import Params, Calibration, load_params, save_params
 
 def test_defaults_match_spec_examples():
     p = Params()
-    assert p.speed_table[0] == [0.0, 70.0] and p.speed_table[-1][1] == 35.0
-    assert p.cap_one_edge == 30.0 and p.lost_speed == 20.0 and p.memory_timeout_s == 0.5
+    assert p.speed_table[0] == [0.0, 70.0] and p.speed_table[-1][1] == 20.0      # tight-turns spec
+    assert p.cap_one_edge == 15.0 and p.lost_speed == 20.0 and p.memory_timeout_s == 0.5
 
 def test_round_trip(tmp_path):
     p = Params(steer_gain=1.7)

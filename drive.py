@@ -12,7 +12,6 @@ Writes, into output/:
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import math
 import sys
@@ -22,11 +21,11 @@ from pathlib import Path
 
 import cv2
 
-from core.controls import CSV_COLUMNS, csv_row
 from driver.driver import Driver
 from driver.lane import Confidence
-from driver.overlay import draw, draw_debug
+from driver.overlay import draw_debug
 from driver.params import load_params
+from driver.recording import Recorder
 
 FALLBACK_FPS = 25.0
 ESC = 27
@@ -71,23 +70,18 @@ def run(args: argparse.Namespace) -> int:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     h, w = frame.shape[:2]
-    overlay_out = _writer(out_dir / f"{video.stem}_overlay.mp4", fps, (w, h))
     debug_out = None
     counts: Counter = Counter()
     index = 0
     started = time.perf_counter()
 
-    with open(out_dir / f"{video.stem}.csv", "w", newline="", encoding="utf-8") as csv_file:
-        writer = csv.DictWriter(csv_file, fieldnames=CSV_COLUMNS)
-        writer.writeheader()
+    with Recorder(out_dir, video.stem, fps, (w, h)) as recorder:
         try:
             while ok:
                 t = frame_time(index, fps)
                 result = driver.step(frame, t)
                 counts[result.confidence] += 1
-                writer.writerow(csv_row(t, index, result.command, result.center_offset))
-                shown = draw(frame, result)
-                overlay_out.write(shown)
+                shown = recorder.write(frame, result, t, index)
                 if args.debug:
                     dbg = draw_debug(result)
                     if debug_out is None:
@@ -101,7 +95,6 @@ def run(args: argparse.Namespace) -> int:
                 ok, frame = cap.read()
         finally:
             cap.release()
-            overlay_out.release()
             if debug_out is not None:
                 debug_out.release()
             if args.show:

@@ -74,7 +74,8 @@ class Params:
     # --- tracking (fractions of the road width W) ---
     row_step_px: int = 4
     edge_window_frac: float = 0.15
-    edge_min_len_frac: float = 0.5    # an edge line reaches at least this far forward
+    edge_min_len_frac: float = 0.5    # an edge line reaches at least this far forward...
+    edge_min_span_frac: float = 1.0   # ...or is at least this long in any direction
     center_band_frac: float = 0.15
     startup_band_frac_of_bev: float = 0.25
     startup_width_frac_of_bev: float = 0.4
@@ -88,6 +89,10 @@ class Params:
 
     # --- checks and smoothing ---
     sanity_max_frac: float = 0.2
+    center_max_step_frac: float = 0.15 # a sideways jump of the center line this big ends it
+    march_min_tilt: float = 0.5       # follow the road along its direction once |dx/drow| is this...
+    march_max_cm: float = 40.0        # ...for at most this far
+    pair_max_slope_diff: float = 0.25  # two edges whose directions (dx/drow) differ more are not one road
     max_jump_frac: float = 0.25
     max_rejected_frames: int = 3       # after this many rejected jumps, believe the new lane
     width_smoothing: float = 0.2
@@ -98,7 +103,8 @@ class Params:
     min_center_points: int = 5
 
     # --- steering (cm) ---
-    steer_lookahead_cm: float = 25.0
+    steer_lookahead_cm: float = 18.0
+    near_window_cm: float = 25.0      # the lane counts as found only with center points this near
     speed_lookahead_cm: float = 60.0
     wheelbase_cm: float = 7.0
     camera_to_rear_axle_cm: float = 4.0
@@ -108,14 +114,21 @@ class Params:
     # --- speed (%) ---
     # [curvature in 1/cm, speed %] pairs; straight = 0 curvature, hairpin ~ 0.06
     speed_table: List[List[float]] = field(
-        default_factory=lambda: [[0.0, 70.0], [0.02, 50.0], [0.06, 35.0]]
+        default_factory=lambda: [[0.0, 70.0], [0.02, 45.0], [0.06, 20.0]]
     )
-    cap_dashes: float = 40.0
-    cap_one_edge: float = 30.0
+    cap_dashes: float = 25.0
+    cap_one_edge: float = 15.0
     lost_speed: float = 20.0
     speed_rise_per_frame: float = 3.0
     memory_timeout_s: float = 0.5
     recover_frames: int = 3
+
+    # --- turn memory: a hairpin whose exit is out of view ---
+    turn_commit_wheel: float = 30.0   # a turn is "tight" when |wheel - 50| is at least this (radius ~20 cm)
+    turn_commit_drop: float = 12.0    # a sudden change of the wanted wheel by more than this starts it
+    turn_commit_s: float = 0.8        # longest time it lasts
+    turn_commit_ramp: float = 1.5     # wheel units per frame added toward full lock meanwhile
+    turn_commit_speed: float = 20.0   # speed % cap meanwhile
 
     # --- cameras ---
     calibrations: Dict[str, Calibration] = field(
@@ -145,10 +158,13 @@ def _is_number(value) -> bool:
 # values that must be > 0 (sizes, steps, distances, counts)
 _POSITIVE = {
     "bev_px_per_cm", "bev_width_cm", "bev_length_cm", "row_step_px", "line_diff_threshold",
-    "surface_patch_frac", "steer_lookahead_cm", "speed_lookahead_cm", "wheelbase_cm", "max_steer_deg",
+    "surface_patch_frac", "steer_lookahead_cm", "near_window_cm", "speed_lookahead_cm", "wheelbase_cm", "max_steer_deg",
     "poly_degree", "min_center_points", "recover_frames", "edge_min_len_frac", "dash_max_len_frac",
-    "dash_max_thick_frac", "startup_width_frac_of_bev",
+    "dash_max_thick_frac", "startup_width_frac_of_bev", "turn_commit_drop", "turn_commit_s",
+    "turn_commit_speed", "edge_min_span_frac", "center_max_step_frac", "march_max_cm", "pair_max_slope_diff",
 }
+# values that must be >= 0
+_NON_NEGATIVE = {"turn_commit_wheel", "turn_commit_ramp", "march_min_tilt"}
 
 
 def _check(name: str, value, default):
@@ -225,6 +241,8 @@ def load_params(path: Optional[Union[str, Path]]) -> Params:
             value = _check(key, value, getattr(params, key))
             if key in _POSITIVE and value <= 0:
                 raise ValueError(f"{key} must be greater than 0, got {value!r}")
+            if key in _NON_NEGATIVE and value < 0:
+                raise ValueError(f"{key} must be 0 or more, got {value!r}")
         setattr(params, key, value)
     if params.default_camera not in params.calibrations:
         raise ValueError(f"default_camera {params.default_camera!r} has no calibration")

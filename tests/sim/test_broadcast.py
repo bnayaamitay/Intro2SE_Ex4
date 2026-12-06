@@ -1,0 +1,60 @@
+import csv
+import os
+
+import numpy as np
+import pytest
+
+os.environ["SDL_VIDEODRIVER"] = "dummy"          # no screen needed
+pygame = pytest.importorskip("pygame")
+
+from sim.broadcast import Layout, render, run_window   # noqa: E402
+from sim.params import SimParams                       # noqa: E402
+from sim.session import Action, Held, Session          # noqa: E402
+
+FAST = SimParams(effects=False, race_seconds=3.0)
+
+
+def near(arr, rgb, tol=40):
+    return (np.abs(arr.astype(int) - np.array(rgb)) <= tol).all(axis=2)
+
+
+def test_window_runs_in_auto_and_manual():
+    s = Session(sim=FAST)
+    run_window(s, max_frames=30)
+    assert s.race.index > 0
+    m = Session(sim=FAST)
+    m.handle(Action.TOGGLE_MODE)
+    run_window(m, max_frames=30)
+    assert m.race.index > 0 and m.mode == "manual"
+
+
+def test_render_draws_hud_without_green_text():
+    pygame.init()
+    screen = pygame.Surface((1280, 720))
+    s = Session(sim=FAST)
+    for _ in range(5):
+        s.tick(Held())
+    render(screen, s, Layout((1280, 720)))
+    px = pygame.surfarray.array3d(screen).transpose(1, 0, 2)          # (h, w, rgb)
+    chips = px[10:60, 440:840]
+    assert len(np.unique(chips.reshape(-1, 3), axis=0)) > 5
+    assert not near(px[600:720, 980:1280], (80, 230, 80)).any()
+
+
+def test_clicks_hit_the_buttons():
+    pygame.init()
+    s = Session(sim=FAST)
+    layout = Layout((1280, 720))
+    assert layout.click(s, layout.menu_button.center) == Action.TOGGLE_MENU
+    assert layout.click(s, layout.mode_switch.center) == Action.TOGGLE_MODE
+    s.handle(Action.TOGGLE_MENU)
+    assert layout.click(s, layout.menu_items[1].center) == Action.MENU_SELECT and s.menu_index == 1
+    assert layout.click(s, layout.mode_switch.center) is None          # the switch is behind the menu
+
+
+def test_record_flag_writes_files(tmp_path):
+    s = Session(sim=FAST, out_dir=str(tmp_path), record=True)
+    run_window(s, max_frames=10)
+    assert len(list(tmp_path.iterdir())) == 3
+    rows = list(csv.DictReader(open(next(tmp_path.glob("*.csv")), encoding="utf-8")))
+    assert len(rows) == 10

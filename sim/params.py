@@ -1,0 +1,106 @@
+"""
+All the numbers that describe the simulated car, camera and video, in one place.
+
+The car and camera values start equal to what the driver assumes
+(driver/params.py), and are replaced by measurements once we test the real car.
+They can be saved to / loaded from a JSON file, like the driver's parameters.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional, Union
+
+from core.controls import FRAME_HEIGHT
+from driver.params import _check
+
+
+@dataclass
+class SimParams:
+    # --- car (cm, degrees, seconds) ---
+    wheelbase_cm: float = 7.0
+    max_steer_deg: float = 30.0
+    camera_to_rear_axle_cm: float = 4.0
+    steer_rate_deg_s: float = 300.0     # how fast the front wheels can turn
+    steer_offset_max_deg: float = 1.5   # each race: wheels a little off straight at wheel 50
+    max_speed_cm_s: float = 150.0       # speed at "speed 100 %"
+    speed_tau_up_s: float = 0.3         # time constant when speeding up
+    speed_tau_down_s: float = 0.15      # ... and when slowing down
+    speed_noise: float = 0.03           # random part of the speed (fraction)
+    car_length_cm: float = 10.0
+    car_width_cm: float = 5.0
+    reverse_max_pct: float = 30.0       # manual driving only: fastest reverse, % of max_speed_cm_s
+
+    # --- timing ---
+    fps: float = 25.0
+    video_delay_frames: int = 3         # camera -> driver
+    command_delay_frames: int = 1       # driver -> car
+    race_seconds: float = 60.0
+
+    # --- camera (same model as driver.params._estimated_calibration) ---
+    cam_height_cm: float = 6.0
+    focal_px: float = 370.0
+    horizon_row: float = 177.0
+
+    # --- drawing ---
+    texture_px_per_cm: float = 8.0
+
+    # --- scene above the horizon (only for the eye; the driver looks at the floor) ---
+    backdrop: str = "stadium"           # "stadium" (drawn, moving) or "hall" (photo of the lecture hall)
+
+    # --- realism effects ---
+    effects: bool = True
+    bounce_pitch_deg: float = 0.5
+    bounce_roll_deg: float = 0.7
+    bounce_smooth_s: float = 0.1        # how long the bounce takes to change (a sprung car)
+    motion_blur: float = 0.35
+    brightness_jitter: float = 0.15
+    vignette: float = 0.25
+    jpeg_quality: int = 60
+    noise_std: float = 3.0
+
+
+BACKDROPS = ("stadium", "hall")
+
+# values that may be 0 (everything else that is a number must be > 0)
+_MAY_BE_ZERO = {
+    "steer_offset_max_deg", "speed_noise", "bounce_pitch_deg", "bounce_roll_deg", "motion_blur",
+    "brightness_jitter", "vignette", "noise_std", "video_delay_frames", "command_delay_frames",
+}
+
+
+def load_sim_params(path: Optional[Union[str, Path]]) -> SimParams:
+    """Load from a JSON file. None = all defaults; missing keys keep defaults.
+    Unknown keys and bad values raise ValueError naming the key."""
+    params = SimParams()
+    if path is None:
+        return params
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("the simulator parameters file must contain a JSON object")
+    known = {f.name for f in dataclasses.fields(SimParams)}
+    for key, value in data.items():
+        if key not in known:
+            raise ValueError(f"unknown simulator parameter {key!r}")
+        value = _check(key, value, getattr(params, key))
+        if not isinstance(value, (bool, str)):
+            if key in _MAY_BE_ZERO and value < 0:
+                raise ValueError(f"{key} must be 0 or more, got {value!r}")
+            if key not in _MAY_BE_ZERO and value <= 0:
+                raise ValueError(f"{key} must be greater than 0, got {value!r}")
+        if key == "backdrop" and value not in BACKDROPS:
+            raise ValueError(f"backdrop must be one of {', '.join(BACKDROPS)}, got {value!r}")
+        if key == "jpeg_quality" and value > 100:
+            raise ValueError(f"jpeg_quality must be 1..100, got {value!r}")
+        if key == "horizon_row" and value >= FRAME_HEIGHT - 2:
+            raise ValueError(f"horizon_row must be inside the frame (0..{FRAME_HEIGHT - 2}), got {value!r}")
+        setattr(params, key, value)
+    return params
+
+
+def save_sim_params(params: SimParams, path: Union[str, Path]) -> None:
+    """Write all simulator parameters to a JSON file (readable, indented)."""
+    Path(path).write_text(json.dumps(dataclasses.asdict(params), indent=2), encoding="utf-8")
