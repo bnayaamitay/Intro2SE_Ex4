@@ -1,0 +1,207 @@
+"""
+One race: the simulated camera feeds the real driver, the driver's command
+moves the simulated car, and the race keeps score.
+
+Each step is one video frame (1/25 s):
+  1. the camera takes a picture of where the car is now;
+  2. the driver gets the picture from a few frames ago (video delay);
+  3. its command reaches the car a frame later (command delay);
+  4. the car moves; the race updates progress, laps and off-track.
+
+Modes: "headless" ends the race at the first off-track (laps only count while
+you stay on the track). "marshal" puts the car back on the road and keeps
+going, for watching and manual driving.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import Counter, deque
+from dataclasses import dataclass, field, replace
+from typing import Callable, Dict, List, Optional
+
+import numpy as np
+
+from core.controls import Command
+from driver.driver import DriveResult, Driver
+from driver.lane import Confidence
+from driver.params import Params
+from driver.recording import Recorder
+from sim.camera import Camera
+from sim.car import Car, CarState
+from sim.draw import render_texture
+from sim.params import SimParams
+from sim.track import Track
+
+DRIVER_CAMERA = "dark_mat"      # one camera for every track (see the design doc)
+LOCATE_WINDOW_CM = 40.0
+
+
+@dataclass
+class StepInfo:
+    index: int
+    t: float
+    frame: np.ndarray           # what the driver received (delayed)
+    result: DriveResult
+    command: Command            # what reached the car this step
+    state: CarState
+    progress_cm: float
+    laps: int
+    off_track: bool
+
+
+@dataclass
+class RaceResult:
+    laps: int
+    progress_laps: float
+    lap_times: List[float]
+    best_lap: Optional[float]
+    off_track: bool
+    off_track_time: Optional[float]
+    off_track_count: int
+    frames: int
+    confidence_shares: Dict[str, float]
+    mean_abs_offset: Optional[float]
+
+
+class Race:
+    def __init__(self, track: Track, sim: Optional[SimParams] = None, params: Optional[Params] = None,
+                 seed: int = 0, mode: str = "headless",
+                 control: Optional[Callable[[DriveResult], Command]] = None):
+        if mode not in ("headless", "marshal"):
+            raise ValueError(f"mode must be 'headless' or 'marshal', got {mode!r}")
+        self.track = track
+        self.sim = sim or SimParams()
+        self.params = params or Params()
+        self.mode = mode
+        self.control = control
+        rng = np.random.default_rng(seed)
+        self.camera = Camera(self.sim, render_texture(track, self.sim.texture_px_per_cm, seed), rng)
+        x, y, h = track.pose_at(0.0)
+        self.car = Car(self.sim, CarState(x, y, h), rng)
+        self.driver = Driver(self.params, DRIVER_CAMERA)
+
+        self.index = 0
+        self._frames: deque = deque()
+        self._commands: deque = deque([Command.stop()] * self.sim.command_delay_frames)
+        self._hint, self._last_s, _ = self._locate(np.array([x, y]), None)
+        self._progress = 0.0
+        self._stop_after: Optional[int] = None
+        self.laps = 0
+        self.lap_times: List[float] = []
+        self._lap_started = 0.0
+        self.off_track = False
+        self.off_track_time: Optional[float] = None
+        self.off_track_count = 0
+        self._confidence: Counter = Counter()
+        self._offsets: List[float] = []
+
+    # --- helpers ----------------------------------------------------------------
+
+    def _locate(self, point, hint):
+        i, s, lat = self.track.locate(point, hint=hint, window_cm=LOCATE_WINDOW_CM)
+        return i, s, lat
+
+    def place(self, x: float, y: float, heading: float, progress_cm: Optional[float] = None) -> None:
+        """Put the car at a pose, stopped and with straight wheels. With progress_cm,
+        also set how far it has driven (used by tests)."""
+        self.car.state = CarState(x, y, heading)
+        self._hint = None
+        if progress_cm is not None:
+            self._progress = progress_cm
+            self._hint, self._last_s, _ = self._locate(np.array([x, y]), None)
+
+    def _update_progress(self, t: float) -> None:
+        s_state = self.car.state
+        self._hint, s, _ = self._locate(np.array([s_state.x, s_state.y]), self._hint)
+        length = self.track.length
+        delta = (s - self._last_s + length / 2) % length - length / 2
+        self._last_s = s
+        self._progress += delta
+        done = int(math.floor(self._progress / length))
+        if done > self.laps:
+            self.lap_times.append(t - self._lap_started)
+            self._lap_started = t
+            self.laps = done
+
+    def _is_off_track(self) -> bool:
+        for corner in self.car.footprint():
+            i, _, lat = self._locate(corner, self._hint)
+            if abs(lat) > self.track.half_width_at(i) + self.track.line_cm / 2:
+                return True
+        return False
+
+    def _marshal(self) -> None:
+        """Put the car back on the center line where it left the road."""
+        s_state = self.car.state
+        _, s, _ = self._locate(np.array([s_state.x, s_state.y]), self._hint)
+        x, y, h = self.track.pose_at(s)
+        self.place(x, y, h)
+        self._hint, self._last_s, _ = self._locate(np.array([x, y]), None)
+
+    # --- the race ---------------------------------------------------------------
+
+    @property
+    def finished(self) -> bool:
+        if self.index >= round(self.sim.race_seconds * self.sim.fps):
+            return True
+        if self.mode == "headless" and self.off_track:
+            return True
+        return self._stop_after is not None and self.laps >= self._stop_after
+
+    def step(self) -> StepInfo:
+        """One frame of the race."""
+        dt = 1.0 / self.sim.fps
+        t = self.index / self.sim.fps
+        self._frames.append(self.camera.render(self.car.state))
+        if len(self._frames) > self.sim.video_delay_frames + 1:
+            self._frames.popleft()
+        seen = self._frames[0]
+
+        result = self.driver.step(seen, t)
+        self._confidence[result.confidence] += 1
+        if result.center_offset is not None:
+            self._offsets.append(abs(result.center_offset))
+        wanted = self.control(result) if self.control is not None else result.command
+        self._commands.append(wanted)
+        applied = self._commands.popleft()
+
+        self.car.step(applied, dt)
+        self._update_progress(t + dt)
+        off = self._is_off_track()
+        if off:
+            self.off_track_count += 1
+            if self.mode == "headless":
+                self.off_track = True
+                self.off_track_time = t + dt
+            else:
+                self._marshal()
+        info = StepInfo(self.index, t, seen, result, applied, replace(self.car.state),
+                        self._progress, self.laps, off)
+        self.index += 1
+        return info
+
+    def run(self, recorder: Optional[Recorder] = None, stop_after_laps: Optional[int] = None) -> RaceResult:
+        """Drive until the race is over; optionally record every frame."""
+        self._stop_after = stop_after_laps
+        while not self.finished:
+            info = self.step()
+            if recorder is not None:
+                recorder.write(info.frame, info.result, info.t, info.index)
+        return self.result()
+
+    def result(self) -> RaceResult:
+        frames = max(self.index, 1)
+        shares = {c.name: self._confidence[c] / frames for c in Confidence}
+        return RaceResult(
+            laps=self.laps,
+            progress_laps=max(self._progress, 0.0) / self.track.length,
+            lap_times=list(self.lap_times),
+            best_lap=min(self.lap_times) if self.lap_times else None,
+            off_track=self.off_track,
+            off_track_time=self.off_track_time,
+            off_track_count=self.off_track_count,
+            frames=self.index,
+            confidence_shares=shares,
+            mean_abs_offset=float(np.mean(self._offsets)) if self._offsets else None,
+        )
