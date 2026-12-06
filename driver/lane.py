@@ -432,6 +432,18 @@ class LaneFinder:
         self.prev_coeffs = coeffs
         return self._estimate(coeffs, ys, confidence, width_cm, h, w)
 
+    def _target(self, coeffs, ys, h, w) -> Tuple[float, float]:
+        """The steering point: walking the center curve outward from the car, the first
+        point at least steer_lookahead_cm away from the camera (pure pursuit). If the
+        curve we have data for is shorter, its farthest point; never an extrapolation."""
+        rows = np.arange(ys.max(), ys.min() - 1, -1.0)
+        lateral = (np.polyval(coeffs, rows) - w / 2) / self.ppc
+        forward = np.array([self._forward_of(r, h) for r in rows])
+        dist = np.hypot(lateral, forward)
+        far_enough = np.flatnonzero(dist >= self.p.steer_lookahead_cm)
+        k = int(far_enough[0]) if len(far_enough) else int(np.argmax(dist))
+        return float(lateral[k]), float(forward[k])
+
     def _estimate(self, coeffs, ys, confidence, width_cm, h, w) -> LaneEstimate:
         p = self.p
         top = ys.min()                                    # farthest row with a point
@@ -447,11 +459,12 @@ class LaneFinder:
 
         sample = np.arange(ys.max(), top - 1, -self.p.row_step_px, dtype=float)
         center_bev = np.stack([np.polyval(coeffs, sample), sample], axis=1)
+        target = self._target(coeffs, ys, h, w)
         return LaneEstimate(
             center_bev=center_bev,
             confidence=Confidence(confidence),
             center_offset=(x - w / 2) / (w / 2),
-            target_cm=((x - w / 2) / self.ppc, steer_cm),
+            target_cm=target,
             curvature=curvature,
             road_width_cm=width_cm,
         )
