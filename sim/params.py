@@ -32,6 +32,7 @@ class SimParams:
     speed_noise: float = 0.03           # random part of the speed (fraction)
     car_length_cm: float = 10.0
     car_width_cm: float = 5.0
+    reverse_max_pct: float = 30.0       # manual driving only: fastest reverse, % of max_speed_cm_s
 
     # --- timing ---
     fps: float = 25.0
@@ -47,16 +48,22 @@ class SimParams:
     # --- drawing ---
     texture_px_per_cm: float = 8.0
 
+    # --- scene above the horizon (only for the eye; the driver looks at the floor) ---
+    backdrop: str = "stadium"           # "stadium" (drawn, moving) or "hall" (photo of the lecture hall)
+
     # --- realism effects ---
     effects: bool = True
     bounce_pitch_deg: float = 0.5
     bounce_roll_deg: float = 0.7
+    bounce_smooth_s: float = 0.1        # how long the bounce takes to change (a sprung car)
     motion_blur: float = 0.35
     brightness_jitter: float = 0.15
     vignette: float = 0.25
     jpeg_quality: int = 60
     noise_std: float = 3.0
 
+
+BACKDROPS = ("stadium", "hall")
 
 # values that may be 0 (everything else that is a number must be > 0)
 _MAY_BE_ZERO = {
@@ -79,11 +86,13 @@ def load_sim_params(path: Optional[Union[str, Path]]) -> SimParams:
         if key not in known:
             raise ValueError(f"unknown simulator parameter {key!r}")
         value = _check(key, value, getattr(params, key))
-        if not isinstance(value, bool):
+        if not isinstance(value, (bool, str)):
             if key in _MAY_BE_ZERO and value < 0:
                 raise ValueError(f"{key} must be 0 or more, got {value!r}")
             if key not in _MAY_BE_ZERO and value <= 0:
                 raise ValueError(f"{key} must be greater than 0, got {value!r}")
+        if key == "backdrop" and value not in BACKDROPS:
+            raise ValueError(f"backdrop must be one of {', '.join(BACKDROPS)}, got {value!r}")
         if key == "jpeg_quality" and value > 100:
             raise ValueError(f"jpeg_quality must be 1..100, got {value!r}")
         if key == "horizon_row" and value >= FRAME_HEIGHT - 2:

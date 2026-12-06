@@ -21,6 +21,7 @@ def test_round_trip(tmp_path):
     ('{"max_speed_cm_s": 0}', "max_speed_cm_s"),
     ('{"video_delay_frames": -1}', "video_delay_frames"),
     ('{"jpeg_quality": 101}', "jpeg_quality"),
+    ('{"reverse_max_pct": 0}', "reverse_max_pct"),
 ])
 def test_bad_values_name_the_key(tmp_path, text, word):
     (tmp_path / "s.json").write_text(text)
@@ -35,3 +36,7 @@ def test_horizon_must_be_inside_the_frame(tmp_path, value):
     (tmp_path / "s.json").write_text('{"horizon_row": %s}' % value)
     with pytest.raises(ValueError, match="horizon_row"):
         load_sim_params(tmp_path / "s.json")
+
+def test_reverse_limit_loads(tmp_path):
+    (tmp_path / "s.json").write_text('{"reverse_max_pct": 25}')
+    assert load_sim_params(tmp_path / "s.json").reverse_max_pct == 25.0

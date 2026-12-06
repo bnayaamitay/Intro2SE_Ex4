@@ -87,14 +87,14 @@ def test_hairpin_steering_point_is_on_the_road_at_the_lookahead(side):
 
 
 def test_march_follows_a_road_that_turns_away_from_the_rows():
-    # the rows ended 17 cm ahead in a right turn; the march goes on along the road
+    # the rows ended 15 cm ahead in a right turn; the march goes on along the road
     c, r, w = (20.0, 13.0), 20.0, 18.0
     edges = np.zeros((H, W_IMG, 3), np.uint8)
     arc(edges, c, r - w / 2, 20, 185, color=(255, 255, 255))
     arc(edges, c, r + w / 2, 20, 185, color=(255, 255, 255))
     edge_px = edges[..., 0] > 0
     start = np.array([px(c[0] + r * math.cos(math.radians(a)), c[1] + r * math.sin(math.radians(a)))
-                      for a in np.arange(180, 167, -2)], float)
+                      for a in np.arange(180, 173, -2)], float)
     p = Params(march_min_tilt=0.0)                                 # here: the stepping itself
     lf = LaneFinder(p, PPC, p.bev_near_cm)
     lf.width_px = w * PPC

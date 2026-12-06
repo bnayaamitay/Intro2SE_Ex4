@@ -18,7 +18,7 @@ from __future__ import annotations
 import math
 from collections import Counter, deque
 from dataclasses import dataclass, field, replace
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Union
 
 import numpy as np
 
@@ -28,7 +28,7 @@ from driver.lane import Confidence
 from driver.params import Params
 from driver.recording import Recorder
 from sim.camera import Camera
-from sim.car import Car, CarState
+from sim.car import Car, CarState, ManualCommand
 from sim.draw import render_texture
 from sim.params import SimParams
 from sim.track import Track
@@ -67,7 +67,7 @@ class RaceResult:
 class Race:
     def __init__(self, track: Track, sim: Optional[SimParams] = None, params: Optional[Params] = None,
                  seed: int = 0, mode: str = "headless",
-                 control: Optional[Callable[[DriveResult], Command]] = None):
+                 control: Optional[Callable[[DriveResult], Union[Command, ManualCommand]]] = None):
         if mode not in ("headless", "marshal"):
             raise ValueError(f"mode must be 'headless' or 'marshal', got {mode!r}")
         self.track = track
@@ -153,7 +153,7 @@ class Race:
         """One frame of the race."""
         dt = 1.0 / self.sim.fps
         t = self.index / self.sim.fps
-        self._frames.append(self.camera.render(self.car.state))
+        self._frames.append(self.camera.render(self.car.state, t))
         if len(self._frames) > self.sim.video_delay_frames + 1:
             self._frames.popleft()
         seen = self._frames[0]

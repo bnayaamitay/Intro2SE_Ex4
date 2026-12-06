@@ -37,7 +37,8 @@ in 1 minute without leaving the lane. Nobody touches the controls while it drive
 **Before we get a car** we have to show items 4–6: the yellow lane-center overlay with
 the controls printed on a real FPV video, and the same controller driving in a simulation.
 
-**Out of scope:** reverse driving, obstacle avoidance, other cars on the track.
+**Out of scope:** reverse driving by the driver (manual driving in the simulator may
+reverse), obstacle avoidance, other cars on the track.
 
 ## How it will work (plan)
 
@@ -61,6 +62,7 @@ can run it.
 
 ```
 drive.py                          # run the driver on a video -> overlay video + CSV
+simulate.py                       # the race broadcast window (watch the driver, or drive)
 core/controls.py                  # shared control units: wheel, speed, CSV row, car packet
 driver/                           # the lane-following driver (frame in -> wheel, speed out)
 sim/                              # the race simulator: tracks, car, camera, race (python -m sim.run)
@@ -122,10 +124,10 @@ FPV videos from the course folder, default parameters, estimated calibrations
 
 | Video | Track | Frames | Whole run fps | BOTH_EDGES | DASHES | ONE_EDGE | LOST |
 |---|---|---|---|---|---|---|---|
-| `2026110811243200.mp4` | dark mat | 893 | 31 | 0% | 56% | 33% | 11% |
-| `2026110811251900.mp4` | dark mat | 712 | 39 | 0% | 47% | 40% | 12% |
-| `2026110811270800.mp4` | dark mat | 736 | 39 | 0% | 55% | 35% | 10% |
-| `4.mp4` | white board | 818 | 73 | 46% | 7% | 46% | 0% |
+| `2026110811243200.mp4` | dark mat | 893 | 28 | 0% | 58% | 31% | 11% |
+| `2026110811251900.mp4` | dark mat | 712 | 28 | 0% | 55% | 34% | 11% |
+| `2026110811270800.mp4` | dark mat | 736 | 28 | 1% | 57% | 32% | 10% |
+| `4.mp4` | white board | 818 | 51 | 47% | 8% | 44% | 0% |
 
 What this means:
 
@@ -164,7 +166,7 @@ same track). A race ends at the first time the car leaves the track, as in the r
 The result line, for example on `wide_oval` (tightest turn about 31 cm radius):
 
 ```
-laps 5 (5.97), best lap 9.7 s, off-track no, LOST 0% ONE_EDGE 39% DASHES 26% BOTH_EDGES 35%, 1500 frames in 23.6 s
+laps 6 (6.34), best lap 8.6 s, off-track no, LOST 0% ONE_EDGE 35% DASHES 28% BOTH_EDGES 37%, 1500 frames in 31.4 s
 ```
 
 `laps` counts full laps (the number in brackets includes the part of the current lap),
@@ -176,28 +178,32 @@ each side at 13 cm ahead, and in a 180° turn the road after the turn is out of 
 driver handles this as follows:
 
 - with one edge seen, the center is half a road width along the edge's normal, not sideways;
-- it steers toward the point of the center line 20 cm *away* (not 20 cm straight ahead);
+- it steers toward the point of the center line 18 cm *away* (not 18 cm straight ahead;
+  a short look-ahead cuts tight turns less);
   where the rows of the top-down view stop cutting across the road, it follows the road
   along its own direction to find that point;
 - the road width is measured across the road and only from parallel edges, edge pairs that
   are not parallel are ignored, and the center line is cut where it jumps sideways (a sign
   that the scan switched to another piece of road);
-- turn memory: when the lane suddenly jumps toward straight in the middle of a hairpin, it
-  keeps turning the same way, slowly, for up to 0.8 s until the lane agrees again.
+- turn memory: when the lane suddenly jumps toward straight in the middle of a hairpin (a
+  wheel of 80 or more for a few frames), it keeps turning the same way, slowly, for up to
+  0.8 s until the lane agrees again.
 
 Results in the simulator (60 s, default parameters):
 
 | Track | Tightest turn | Result |
 |---|---|---|
-| `wide_oval` | ~31 cm | 5 laps, best lap 9.7 s, never off the track |
-| `oval` (A0) | ~16 cm | 6 laps, best lap 8.6 s, never off the track |
-| `dark_mat` | ~14 cm | 1 lap (1.67), best lap 36.1 s, never off the track |
-| `white_board` | ~13 cm | 1 lap (1.52), best lap 12.0 s, off the track at 17.8 s |
+| `wide_oval` | ~31 cm | 6 laps, best lap 8.6 s, never off the track |
+| `oval` (A0) | ~16 cm | 7 laps, best lap 7.9 s, never off the track |
+| `dark_mat` | ~14 cm | 1 lap (1.75), best lap 30.6 s, off the track at 57.4 s |
+| `white_board` | ~13 cm | no lap (0.53), off the track at 6.6 s |
 
-Over 10 random seeds per track (drawing details, steering offset, noise), one lap without
-leaving the track succeeds 10/10 on both ovals, 9/10 on the dark mat and 6/10 on the white
-board. The white board failures are in the S of a hairpin into a 13 cm one and at a corner
-where the car looks past the edge of the sheet; there pure pursuit has almost no room left.
+A single run depends a lot on chance (drawing details, steering offset, noise), so the
+driver is judged over 20 seeds per track: one lap without leaving the track succeeds 20/20
+on both ovals, 18/20 on the dark mat and 11/20 on the white board. The white board failures
+are in the S of a hairpin into a 13 cm one and at a corner where the car looks past the edge
+of the sheet; there pure pursuit has almost no room left (issue #10). The camera shake
+matches the reference videos: smooth, growing with speed, none when the car stands still.
 Turn speeds are still low, so the lap times are slow; the tuner (the next part of the
 simulator) is meant to raise them. Details:
 [docs/superpowers/specs/2026-12-06-tight-turns-design.md](docs/superpowers/specs/2026-12-06-tight-turns-design.md).
@@ -205,6 +211,40 @@ simulator) is meant to raise them. Details:
 The sizes of the traced tracks come from the estimated camera height (6 cm), while the
 car's turning circle and the look-ahead are fixed in cm. So the real camera height, measured
 on the car, decides how tight these turns really are.
+
+## Simulator: broadcast window
+
+```bash
+python simulate.py                                  # dark mat, the driver drives
+python simulate.py --track white_board --params my_params.json
+python simulate.py --track random:7 --record        # also save videos + CSV in output/
+```
+
+The simulated camera fills the window, with the yellow lane center the driver found. On top:
+the lap, best lap, race clock and the driver's confidence; a map of the track with the car
+and its trail; a speed gauge and a steering wheel (both in percent, `R` for reverse).
+Leaving the road shows "OFF TRACK" and puts the car back on the center line, stopped, so
+the race goes on. Needs `pygame` (in `requirements.txt`).
+
+<p align="center">
+  <img src="docs/images/broadcast.png" alt="The broadcast window on the dark mat" width="640">
+</p>
+
+| Key | Action |
+|---|---|
+| `M` | switch Auto (the driver) / Manual (you) |
+| `W` / `S` | manual: speed up / slow down while held; below 0 the car reverses (up to 30 %) |
+| `A` / `D` | manual: steer left / right while held; back to straight when released |
+| `R` | restart the race on the same track |
+| `T` | next track: dark mat, white board, then `random:1`, `random:2`, ... |
+| `V` | start / stop recording (same files as `python -m sim.run --record`) |
+| `P` | quick pause |
+| `ESC` | menu: Resume, Restart, Next track, Quit, and this list of keys |
+
+The `≡` button and the Auto / Manual switch can also be clicked. Manual commands go through
+the same delays and car model as the driver's, so driving by hand feels like the real car;
+in Manual the driver keeps running, so the yellow line still shows what it sees. Design:
+[docs/superpowers/specs/2026-12-06-broadcast-window-design.md](docs/superpowers/specs/2026-12-06-broadcast-window-design.md).
 
 ## Quick start: drive the car manually
 

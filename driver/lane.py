@@ -564,7 +564,8 @@ class LaneFinder:
 
         # rows whose missing edge is outside the camera's view do not vote:
         # not seeing what the camera cannot see is not a sign of trouble
-        voters = [q for q in steering if not q.blind] or steering
+        voters = ([q for q in steering if not q.blind] or [q for q in near if not q.blind]
+                  or steering)                    # all blind up to the steering point: look a bit farther
         confidence = min(q.rule for q in voters)
         if any(q.insane for q in steering):
             confidence = max(Confidence.ONE_EDGE, Confidence(confidence - 1))
