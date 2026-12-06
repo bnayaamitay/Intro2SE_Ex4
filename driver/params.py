@@ -117,6 +117,13 @@ class Params:
     memory_timeout_s: float = 0.5
     recover_frames: int = 3
 
+    # --- turn memory: a hairpin whose exit is out of view ---
+    turn_commit_wheel: float = 15.0   # a turn is "tight" when |wheel - 50| is at least this
+    turn_commit_drop: float = 12.0    # a sudden change of the wanted wheel by more than this starts it
+    turn_commit_s: float = 0.6        # longest time it lasts
+    turn_commit_ramp: float = 3.0     # wheel units per frame added toward full lock meanwhile
+    turn_commit_speed: float = 20.0   # speed % cap meanwhile
+
     # --- cameras ---
     calibrations: Dict[str, Calibration] = field(
         default_factory=lambda: {
@@ -147,8 +154,11 @@ _POSITIVE = {
     "bev_px_per_cm", "bev_width_cm", "bev_length_cm", "row_step_px", "line_diff_threshold",
     "surface_patch_frac", "steer_lookahead_cm", "speed_lookahead_cm", "wheelbase_cm", "max_steer_deg",
     "poly_degree", "min_center_points", "recover_frames", "edge_min_len_frac", "dash_max_len_frac",
-    "dash_max_thick_frac", "startup_width_frac_of_bev",
+    "dash_max_thick_frac", "startup_width_frac_of_bev", "turn_commit_drop", "turn_commit_s",
+    "turn_commit_speed",
 }
+# values that must be >= 0
+_NON_NEGATIVE = {"turn_commit_wheel", "turn_commit_ramp"}
 
 
 def _check(name: str, value, default):
@@ -225,6 +235,8 @@ def load_params(path: Optional[Union[str, Path]]) -> Params:
             value = _check(key, value, getattr(params, key))
             if key in _POSITIVE and value <= 0:
                 raise ValueError(f"{key} must be greater than 0, got {value!r}")
+            if key in _NON_NEGATIVE and value < 0:
+                raise ValueError(f"{key} must be 0 or more, got {value!r}")
         setattr(params, key, value)
     if params.default_camera not in params.calibrations:
         raise ValueError(f"default_camera {params.default_camera!r} has no calibration")
