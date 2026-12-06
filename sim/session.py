@@ -8,15 +8,27 @@ session and draws what it holds, so all of this can be tested without a screen.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import time
+from collections import deque
+from dataclasses import dataclass, replace
+from enum import Enum, auto
+from typing import Deque, Optional, Tuple, Union
 
-from core.controls import WHEEL_CENTER, WHEEL_MAX, WHEEL_MIN, Command
+from core.controls import FRAME_HEIGHT, FRAME_WIDTH, WHEEL_CENTER, WHEEL_MAX, WHEEL_MIN, Command
+from driver.driver import DriveResult
+from driver.params import Params
+from driver.recording import Recorder
 from sim.car import ManualCommand
 from sim.params import SimParams
+from sim.race import Race, StepInfo
+from sim.track import load_track
 
 SPEED_STEP = 2.0        # % per frame while W / S is held
 WHEEL_STEP = 4.0        # wheel units per frame while A / D is held, and back to straight
 FIRST_TRACK = "dark_mat"
+MENU_ITEMS = ("Resume", "Restart", "Next track", "Quit")
+OFF_TRACK_BANNER_S = 1.0
+TRAIL_FRAMES = 75
 
 
 @dataclass
@@ -67,3 +79,154 @@ def track_after(name: str) -> str:
     if name.startswith("random:") and name[len("random:"):].isdigit():
         return f"random:{int(name[len('random:'):]) + 1}"
     return "random:1"
+
+
+class Action(Enum):
+    TOGGLE_MODE = auto()
+    RESTART = auto()
+    NEXT_TRACK = auto()
+    TOGGLE_RECORD = auto()
+    TOGGLE_PAUSE = auto()
+    TOGGLE_MENU = auto()
+    MENU_UP = auto()
+    MENU_DOWN = auto()
+    MENU_SELECT = auto()
+    QUIT = auto()
+
+
+# what still works while the menu is open
+_MENU_ACTIONS = {Action.TOGGLE_MENU, Action.MENU_UP, Action.MENU_DOWN, Action.MENU_SELECT, Action.QUIT}
+
+
+class Session:
+    """One window's worth of racing: the current race (marshal mode, so leaving the
+    road puts the car back), Auto or Manual, the menu, pause and recording."""
+
+    def __init__(self, track: str = FIRST_TRACK, sim: Optional[SimParams] = None,
+                 params: Optional[Params] = None, seed: int = 0, out_dir: str = "output",
+                 record: bool = False):
+        self.sim = sim or SimParams()
+        self.params = params or Params()
+        self.seed = seed
+        self.out_dir = out_dir
+        self.mode = "auto"
+        self.paused = False
+        self.menu_open = False
+        self.menu_index = 0
+        self.quit = False
+        self._recorder: Optional[Recorder] = None
+        self._new_race(track)
+        if record:
+            self._start_recording()
+
+    # --- state read by the window ---------------------------------------------
+
+    @property
+    def recording(self) -> bool:
+        return self._recorder is not None
+
+    @property
+    def race_over(self) -> bool:
+        return self.race.finished
+
+    @property
+    def clock(self) -> float:
+        """Race time in seconds."""
+        return self.race.index / self.sim.fps
+
+    @property
+    def best_lap(self) -> Optional[float]:
+        return min(self.race.lap_times) if self.race.lap_times else None
+
+    # --- the race -----------------------------------------------------------------
+
+    def _new_race(self, track: str) -> None:
+        self._stop_recording()
+        self.track_name = track
+        self.race = Race(load_track(track), self.sim, self.params, seed=self.seed,
+                         mode="marshal", control=self._control)
+        self.manual = ManualControl(self.sim)
+        self.last: Optional[StepInfo] = None
+        self.wanted: Union[Command, ManualCommand] = Command.stop()
+        self.trail: Deque[Tuple[float, float]] = deque(maxlen=TRAIL_FRAMES)
+        self.off_track_until = -1.0
+        self.paused = self.menu_open = False
+        self._held = Held()
+
+    def _control(self, result: DriveResult) -> Union[Command, ManualCommand]:
+        self.wanted = self.manual.update(self._held) if self.mode == "manual" else result.command
+        return self.wanted
+
+    def tick(self, held: Held) -> Optional[StepInfo]:
+        """One race frame, unless paused, in the menu or the race is over."""
+        if self.paused or self.menu_open or self.race_over:
+            return None
+        self._held = held
+        info = self.race.step()
+        self.last = info
+        self.trail.append((info.state.x, info.state.y))
+        if info.off_track:
+            self.off_track_until = self.clock + OFF_TRACK_BANNER_S
+            if self.mode == "manual":
+                self.manual.stop()              # the marshal put the car back, stopped
+        if self._recorder is not None:
+            self._recorder.write(info.frame, replace(info.result, command=self.wanted), info.t, info.index)
+        return info
+
+    # --- recording ------------------------------------------------------------------
+
+    def _start_recording(self) -> None:
+        stem = f"{self.track_name.replace(':', '_')}_{self.seed}_{time.strftime('%Y%m%d_%H%M%S')}"
+        self._recorder = Recorder(self.out_dir, stem, self.sim.fps, (FRAME_WIDTH, FRAME_HEIGHT), original=True)
+
+    def _stop_recording(self) -> None:
+        if self._recorder is not None:
+            self._recorder.close()
+            self._recorder = None
+
+    def close(self) -> None:
+        """Before the window goes away: finish a running recording."""
+        self._stop_recording()
+
+    # --- actions ---------------------------------------------------------------------
+
+    def handle(self, action: Action) -> None:
+        if self.menu_open and action not in _MENU_ACTIONS:
+            return
+        if action == Action.TOGGLE_MODE:
+            if self.mode == "auto":
+                self.manual.start_from(self.last.result.command if self.last else Command.stop())
+                self.mode = "manual"
+            else:
+                self.mode = "auto"
+        elif action == Action.RESTART:
+            self._new_race(self.track_name)
+        elif action == Action.NEXT_TRACK:
+            self._new_race(track_after(self.track_name))
+        elif action == Action.TOGGLE_RECORD:
+            if self.recording:
+                self._stop_recording()
+            else:
+                self._start_recording()
+        elif action == Action.TOGGLE_PAUSE:
+            if not self.race_over:
+                self.paused = not self.paused
+        elif action == Action.TOGGLE_MENU:
+            self.menu_open = not self.menu_open
+            self.menu_index = 0
+        elif action == Action.MENU_UP:
+            self.menu_index = (self.menu_index - 1) % len(MENU_ITEMS)
+        elif action == Action.MENU_DOWN:
+            self.menu_index = (self.menu_index + 1) % len(MENU_ITEMS)
+        elif action == Action.MENU_SELECT:
+            item = MENU_ITEMS[self.menu_index]
+            self.menu_open = False
+            if item == "Restart":
+                self.handle(Action.RESTART)
+            elif item == "Next track":
+                self.handle(Action.NEXT_TRACK)
+            elif item == "Quit":
+                self.handle(Action.QUIT)
+        elif action == Action.QUIT:
+            self.quit = True
+            self._stop_recording()

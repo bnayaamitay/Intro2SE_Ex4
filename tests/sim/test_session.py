@@ -1,8 +1,12 @@
+import csv
+
+import cv2
 import pytest
 
 from core.controls import Command
+from sim.car import ManualCommand
 from sim.params import SimParams
-from sim.session import Held, ManualControl, track_after
+from sim.session import MENU_ITEMS, Action, Held, ManualControl, Session, track_after
 
 
 def test_speed_rises_while_held_and_stays_when_released():
@@ -65,3 +69,146 @@ def test_stop_keeps_the_wheel():
                                        ("oval", "random:1")])
 def test_track_order(name, nxt):
     assert track_after(name) == nxt
+
+
+# --- the session -------------------------------------------------------------------
+
+FAST = SimParams(effects=False, race_seconds=2.0)
+
+
+def session(**kw):
+    return Session(sim=kw.pop("sim", FAST), **kw)
+
+
+def ticks(s, n, held=None):
+    for _ in range(n):
+        s.tick(held or Held())
+
+
+def test_auto_drives_with_the_driver_command():
+    s = session()
+    ticks(s, 10)
+    assert s.mode == "auto" and s.wanted == s.last.result.command
+
+
+def test_manual_takes_over_from_the_driver():
+    s = session()
+    ticks(s, 10)
+    driver_wheel = s.last.result.command.wheel
+    s.handle(Action.TOGGLE_MODE)
+    s.tick(Held(right=True))
+    assert s.mode == "manual" and isinstance(s.wanted, ManualCommand)
+    assert s.wanted.wheel == pytest.approx(min(100.0, driver_wheel + 4.0))
+
+
+def test_pause_and_menu_stop_the_race():
+    s = session()
+    ticks(s, 3)
+    s.handle(Action.TOGGLE_PAUSE)
+    assert s.tick(Held()) is None and s.race.index == 3
+    s.handle(Action.TOGGLE_PAUSE)
+    s.handle(Action.TOGGLE_MENU)
+    assert s.tick(Held()) is None and s.race.index == 3
+
+
+def test_keys_do_nothing_while_the_menu_is_open(tmp_path):
+    s = session(out_dir=str(tmp_path))
+    ticks(s, 2)
+    race = s.race
+    s.handle(Action.TOGGLE_MENU)
+    for a in (Action.TOGGLE_MODE, Action.RESTART, Action.NEXT_TRACK, Action.TOGGLE_RECORD, Action.TOGGLE_PAUSE):
+        s.handle(a)
+    assert (s.mode, s.track_name, s.race, s.recording, s.paused) == ("auto", "dark_mat", race, False, False)
+    assert s.menu_open
+
+
+def test_menu_navigation_wraps_and_selects():
+    s = session()
+    s.handle(Action.TOGGLE_MENU)
+    s.handle(Action.MENU_UP)
+    assert MENU_ITEMS[s.menu_index] == "Quit"
+    s.handle(Action.MENU_DOWN)
+    assert s.menu_index == 0
+    s.handle(Action.MENU_DOWN)
+    s.handle(Action.MENU_DOWN)
+    assert MENU_ITEMS[s.menu_index] == "Next track"
+    s.handle(Action.MENU_SELECT)
+    assert s.track_name == "white_board" and not s.menu_open
+
+
+def test_resume_closes_the_menu():
+    s = session()
+    s.handle(Action.TOGGLE_MENU)
+    s.handle(Action.MENU_SELECT)                # Resume is the first item
+    assert not s.menu_open and s.tick(Held()) is not None
+
+
+def test_restart_and_next_track_start_running():
+    s = session()
+    s.handle(Action.TOGGLE_MODE)
+    ticks(s, 3)
+    s.handle(Action.TOGGLE_PAUSE)
+    s.handle(Action.RESTART)
+    assert not s.paused and s.race.index == 0 and s.mode == "manual" and s.track_name == "dark_mat"
+    ticks(s, 60)
+    assert s.race_over
+    s.handle(Action.NEXT_TRACK)
+    assert s.track_name == "white_board" and not s.race_over and s.tick(Held()) is not None
+
+
+def test_pause_ignored_in_menu_and_after_the_race():
+    s = session()
+    s.handle(Action.TOGGLE_MENU)
+    s.handle(Action.TOGGLE_PAUSE)
+    s.handle(Action.TOGGLE_MENU)
+    assert not s.paused
+    ticks(s, 60)
+    s.handle(Action.TOGGLE_PAUSE)
+    assert not s.paused
+
+
+def test_race_over_stops_ticking():
+    s = session()
+    ticks(s, 60)
+    assert s.race_over and s.tick(Held()) is None and s.clock == pytest.approx(2.0)
+
+
+def test_off_track_in_manual_resets_the_throttle():
+    s = session(sim=SimParams(effects=False, race_seconds=6.0))
+    s.handle(Action.TOGGLE_MODE)
+    s.manual.speed = 60.0
+    for _ in range(150):
+        s.tick(Held(right=True))
+        if s.last.off_track:
+            break
+    assert s.last.off_track and s.manual.speed == 0.0 and s.off_track_until > s.clock
+
+
+def test_recording_writes_closed_files_with_the_manual_speed(tmp_path):
+    s = session(out_dir=str(tmp_path))
+    s.handle(Action.TOGGLE_MODE)
+    ticks(s, 3, Held(slower=True))
+    s.handle(Action.TOGGLE_RECORD)
+    ticks(s, 5, Held(slower=True))
+    s.handle(Action.QUIT)
+    assert s.quit and not s.recording
+    names = sorted(p.name for p in tmp_path.iterdir())
+    assert len(names) == 3 and any(n.endswith("_original.mp4") for n in names)
+    rows = list(csv.DictReader(open(next(tmp_path.glob("*.csv")), encoding="utf-8")))
+    assert len(rows) == 5 and float(rows[-1]["speed"]) < 0
+    cap = cv2.VideoCapture(str(next(tmp_path.glob("*_overlay.mp4"))))
+    assert int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) == 5
+
+
+def test_close_stops_recording(tmp_path):
+    s = session(out_dir=str(tmp_path), record=True)
+    ticks(s, 3)
+    s.close()
+    rows = list(csv.DictReader(open(next(tmp_path.glob("*.csv")), encoding="utf-8")))
+    assert len(rows) == 3 and not s.recording
+
+
+def test_trail_follows_the_car():
+    s = session()
+    ticks(s, 5)
+    assert len(s.trail) == 5 and s.trail[-1] == (s.last.state.x, s.last.state.y)
