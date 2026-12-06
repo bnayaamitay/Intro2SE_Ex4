@@ -21,7 +21,7 @@
 - Camera model (pixel → floor), the inverse of `driver.params._estimated_calibration`: for row v > horizon, forward `Z = f·h / (v − horizon)`, lateral `X = (u − 320)·Z / f`.
 - One camera for every track: the driver always runs with `camera="dark_mat"`; `SimParams` camera defaults equal that calibration (h 6 cm, f 370 px, horizon 177).
 - Wheel → steering angle: `δ = (wheel − 50)/50 · max_steer_deg` (+ the race's steering offset); positive = right.
-- Track widths: dark mat 32 cm, white board 18 cm, random A0 15–30 cm with up to ±15 % smooth variation. A0 sheet = 84.1 × 118.9 cm. Minimum centerline turn radius for generated tracks 20 cm. Random style: white paper 80 %, dark mat 20 %.
+- Track widths: dark mat 32 cm, white board 18 cm, random A0 15–30 cm with up to ±15 % smooth variation. A0 sheet = 84.1 × 118.9 cm. Minimum centerline turn radius for generated tracks 15 cm (was 20; see ledger ruling, Task 3). Random style: white paper 80 %, dark mat 20 %.
 - Off-track: any corner of the car footprint farther from the centerline than half the road width + half the edge line width. Headless mode: the race ends at the first off-track. Marshal mode: car is put back on the centerline at the nearest point, stopped, counter +1.
 - Every random choice comes from a seeded `numpy.random.Generator`; same seed + params ⇒ same result.
 - Read images with `cv2.imdecode(np.fromfile(path, np.uint8), ...)`, never `cv2.imread` (Hebrew repo path). Write images with `cv2.imencode(...)[1].tofile(path)`.
