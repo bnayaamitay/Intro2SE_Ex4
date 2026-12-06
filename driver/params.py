@@ -1,0 +1,239 @@
+"""
+All the numbers you can tune, in one place.
+
+Distances that belong to the car and camera are in cm. Everything that depends
+on the track (dash size, tracking windows, ...) is a fraction of the road width
+measured while driving, because tracks differ and can be hand-drawn.
+
+Parameters can be saved to / loaded from a JSON file, so the training step can
+write better values without touching the code.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple, Union
+
+A4_WIDTH_CM = 21.0
+A4_LENGTH_CM = 29.7
+
+
+@dataclass
+class Calibration:
+    """Where an A4 sheet, lying portrait and centered in front of the car, appears
+    in the 640x360 frame.
+
+    image_points: 4 (x, y) points in the order near-left, near-right, far-right, far-left.
+    a4_near_cm: forward distance from the camera's ground point to the sheet's near edge.
+    """
+
+    image_points: List[Tuple[float, float]]
+    a4_near_cm: float
+
+
+# Default calibrations, estimated from the reference videos until we have a car.
+#
+# Flat floor, camera height h ~ 6 cm, focal length f ~ 370 px (640x360 frame),
+# camera looking straight ahead from column 320. A floor point Z cm ahead and
+# X cm to the side appears at   u = 320 + f*X/Z,   v = horizon + f*h/Z.
+# The horizon row is where the road's edge lines meet (vanishing point).
+# The A4 sheet is placed 20 cm ahead (near edge) to 49.7 cm (far edge).
+#   dark mat videos (2026110811*.mp4):  horizon ~ 177  -> road ~ 32 cm wide
+#   white board video (4.mp4):          horizon ~ 174  -> road ~ 18 cm wide
+# Redo this on the real car by laying an A4 sheet on the floor (or with these
+# formulas once its camera height is measured).
+
+def _estimated_calibration(horizon_row: float, h_cm: float = 6.0, f_px: float = 370.0,
+                           near_cm: float = 20.0) -> Calibration:
+    far_cm = near_cm + A4_LENGTH_CM
+    half = A4_WIDTH_CM / 2
+
+    def at(x_cm, z_cm):
+        return (round(320 + f_px * x_cm / z_cm, 1), round(horizon_row + f_px * h_cm / z_cm, 1))
+
+    return Calibration([at(-half, near_cm), at(half, near_cm), at(half, far_cm), at(-half, far_cm)],
+                       near_cm)
+
+
+@dataclass
+class Params:
+    # --- bird's-eye view (top-down picture of the floor in front of the car) ---
+    bev_px_per_cm: float = 4.0
+    bev_width_cm: float = 80.0
+    bev_length_cm: float = 100.0
+    bev_near_cm: float = 13.0  # forward distance of the bottom row from the camera (must be in view)
+
+    # --- line detection ---
+    line_diff_threshold: float = 60.0  # how different from the road a pixel must be
+    surface_patch_frac: float = 0.1    # bottom part of the view used to measure the road color
+
+    # --- tracking (fractions of the road width W) ---
+    row_step_px: int = 4
+    edge_window_frac: float = 0.15
+    edge_min_len_frac: float = 0.5    # an edge line reaches at least this far forward
+    center_band_frac: float = 0.15
+    startup_band_frac_of_bev: float = 0.25
+    startup_width_frac_of_bev: float = 0.4
+
+    # --- dashes (fractions of the road width W) ---
+    dash_min_len_frac: float = 0.05
+    dash_max_len_frac: float = 0.8
+    dash_max_thick_frac: float = 0.15
+    dash_min_aspect: float = 2.0
+    dash_max_angle_deg: float = 35.0
+
+    # --- checks and smoothing ---
+    sanity_max_frac: float = 0.2
+    max_jump_frac: float = 0.25
+    max_rejected_frames: int = 3       # after this many rejected jumps, believe the new lane
+    width_smoothing: float = 0.2
+    width_max_change_frac: float = 0.4  # a width this far off the running value is ignored...
+    width_reset_frames: int = 10       # ...unless it keeps coming back this many frames in a row
+    curve_smoothing: float = 0.5
+    poly_degree: int = 2
+    min_center_points: int = 5
+
+    # --- steering (cm) ---
+    steer_lookahead_cm: float = 25.0
+    speed_lookahead_cm: float = 60.0
+    wheelbase_cm: float = 7.0
+    camera_to_rear_axle_cm: float = 4.0
+    max_steer_deg: float = 30.0
+    steer_gain: float = 1.0
+
+    # --- speed (%) ---
+    # [curvature in 1/cm, speed %] pairs; straight = 0 curvature, hairpin ~ 0.06
+    speed_table: List[List[float]] = field(
+        default_factory=lambda: [[0.0, 70.0], [0.02, 50.0], [0.06, 35.0]]
+    )
+    cap_dashes: float = 40.0
+    cap_one_edge: float = 30.0
+    lost_speed: float = 20.0
+    speed_rise_per_frame: float = 3.0
+    memory_timeout_s: float = 0.5
+    recover_frames: int = 3
+
+    # --- cameras ---
+    calibrations: Dict[str, Calibration] = field(
+        default_factory=lambda: {
+            "dark_mat": _estimated_calibration(horizon_row=177.0),
+            "white_board": _estimated_calibration(horizon_row=174.0),
+        }
+    )
+    default_camera: str = "dark_mat"
+
+    def calibration(self, name: Optional[str] = None) -> Calibration:
+        """The named camera calibration (None = the default camera)."""
+        key = self.default_camera if name is None else name
+        if key not in self.calibrations:
+            known = ", ".join(sorted(self.calibrations))
+            raise KeyError(f"unknown camera {key!r}; known cameras: {known}")
+        return self.calibrations[key]
+
+
+# --- JSON ---------------------------------------------------------------------
+
+def _is_number(value) -> bool:
+    """A real, finite number (not a bool, not NaN, not infinity)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+# values that must be > 0 (sizes, steps, distances, counts)
+_POSITIVE = {
+    "bev_px_per_cm", "bev_width_cm", "bev_length_cm", "row_step_px", "line_diff_threshold",
+    "surface_patch_frac", "steer_lookahead_cm", "speed_lookahead_cm", "wheelbase_cm", "max_steer_deg",
+    "poly_degree", "min_center_points", "recover_frames", "edge_min_len_frac", "dash_max_len_frac",
+    "dash_max_thick_frac", "startup_width_frac_of_bev",
+}
+
+
+def _check(name: str, value, default):
+    """Return `value` converted to the type of `default`, or raise ValueError."""
+    if isinstance(default, bool):
+        if not isinstance(value, bool):
+            raise ValueError(f"{name} must be true/false, got {value!r}")
+        return value
+    if isinstance(default, float):
+        if not _is_number(value):
+            raise ValueError(f"{name} must be a finite number, got {value!r}")
+        return float(value)
+    if isinstance(default, int):
+        if not (isinstance(value, int) and not isinstance(value, bool)):
+            raise ValueError(f"{name} must be a whole number, got {value!r}")
+        return value
+    if isinstance(default, str):
+        if not isinstance(value, str):
+            raise ValueError(f"{name} must be text, got {value!r}")
+        return value
+    raise ValueError(f"{name}: unsupported type")
+
+
+def _speed_table(value) -> List[List[float]]:
+    ok = isinstance(value, list) and value and all(
+        isinstance(p, list) and len(p) == 2 and all(_is_number(v) for v in p) for p in value
+    )
+    if not ok:
+        raise ValueError(f"speed_table must be a list of [curvature, speed] pairs, got {value!r}")
+    curvatures = [k for k, _ in value]
+    if any(b <= a for a, b in zip(curvatures, curvatures[1:])):
+        raise ValueError(f"speed_table must be sorted by curvature (smallest first), got {value!r}")
+    return [[float(k), float(s)] for k, s in value]
+
+
+def _calibrations(value) -> Dict[str, Calibration]:
+    if not isinstance(value, dict):
+        raise ValueError(f"calibrations must be an object of named cameras, got {value!r}")
+    out = {}
+    for cam, cal in value.items():
+        where = f"calibrations.{cam}"
+        if not isinstance(cal, dict) or set(cal) != {"image_points", "a4_near_cm"}:
+            raise ValueError(f"{where} must have exactly image_points and a4_near_cm")
+        pts = cal["image_points"]
+        if not (isinstance(pts, list) and len(pts) == 4 and all(
+            isinstance(p, list) and len(p) == 2 and all(_is_number(v) for v in p) for p in pts
+        )):
+            raise ValueError(f"{where}.image_points must be 4 [x, y] points")
+        out[cam] = Calibration(
+            [(float(x), float(y)) for x, y in pts],
+            _check(f"{where}.a4_near_cm", cal["a4_near_cm"], 0.0),
+        )
+    return out
+
+
+def load_params(path: Optional[Union[str, Path]]) -> Params:
+    """Load parameters from a JSON file. None = all defaults; missing keys keep defaults.
+    Unknown keys and wrong types raise ValueError naming the key."""
+    params = Params()
+    if path is None:
+        return params
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("the parameters file must contain a JSON object")
+    known = {f.name for f in dataclasses.fields(Params)}
+    for key, value in data.items():
+        if key not in known:
+            raise ValueError(f"unknown parameter {key!r}")
+        if key == "speed_table":
+            value = _speed_table(value)
+        elif key == "calibrations":
+            value = _calibrations(value)
+        else:
+            value = _check(key, value, getattr(params, key))
+            if key in _POSITIVE and value <= 0:
+                raise ValueError(f"{key} must be greater than 0, got {value!r}")
+        setattr(params, key, value)
+    if params.default_camera not in params.calibrations:
+        raise ValueError(f"default_camera {params.default_camera!r} has no calibration")
+    return params
+
+
+def save_params(params: Params, path: Union[str, Path]) -> None:
+    """Write all parameters to a JSON file (readable, indented)."""
+    data = dataclasses.asdict(params)
+    for cal in data["calibrations"].values():
+        cal["image_points"] = [list(p) for p in cal["image_points"]]
+    Path(path).write_text(json.dumps(data, indent=2), encoding="utf-8")

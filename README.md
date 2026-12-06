@@ -1,0 +1,206 @@
+# The Amazing Race: Autonomous Control of a Mini RC Car
+
+Intro to Software Engineering, Ex4.
+
+A computer watches the live video from a small FPV RC car, finds the middle of the lane,
+and steers the car by itself. The goal is to drive as many laps of the track as possible
+in 1 minute without leaving the lane. Nobody touches the controls while it drives.
+
+<p align="center">
+  <img src="assets/fpv_car.jpg" alt="The FPV car" width="220">
+</p>
+
+## Problem
+
+- **Input:** a live FPV video stream from the car (RTSP over the car's WiFi).
+- **Output:** a steering value (`wheel`) and a speed value (`speed`) for every frame,
+  sent to the car over UDP. No reverse.
+- **Minimum to pass:** one full lap of the given track in under 1 minute, staying in the lane.
+- **Target:** as many laps as possible in 1 minute.
+
+## Scope
+
+| # | Deliverable | Status |
+|---|---|---|
+| 1 | README: problem and scope | in progress |
+| 2 | SRS (Software Requirements Spec) | todo |
+| 3 | Short technical review of FPV car simulations | todo |
+| 4 | A simulation as close as possible to the real car and video | todo |
+| 5 | Control loop that drives the car in the simulation | todo |
+| 6 | Overlay on real FPV video: lane center (yellow) + `Wheel %` / `Speed %` | todo |
+| 7 | Training mechanism and benchmark (simulation and real video) | todo |
+| 8 | Testing strategy | todo |
+| 9 | Recorded races: original video, overlay video, CSV `time, frame, wheel, speed` at the original frame rate | todo |
+| 10 | Live demo in class | todo |
+| 11 | Summary of results | todo |
+
+**Before we get a car** we have to show items 4–6: the yellow lane-center overlay with
+the controls printed on a real FPV video, and the same controller driving in a simulation.
+
+**Out of scope:** reverse driving, obstacle avoidance, other cars on the track.
+
+## How it will work (plan)
+
+```
+camera frame ──► find lane lines ──► lane center ──► controller ──► wheel, speed ──► UDP packet to car
+                                          │                              │
+                                          └──────── overlay + CSV log ◄──┘
+```
+
+1. **Perception:** detect the white lane edges / dashed middle line in each frame and
+   compute the lane center a short distance ahead of the car.
+2. **Control:** steer by how far that center is from the middle of the image
+   (a simple PID controller), and slow down in sharp turns.
+3. **Output:** draw the center line in yellow plus `Wheel: 55%  Speed: 60%` on the frame,
+   log one CSV row per frame, and send the command to the car.
+
+Requirement from the course: keep it simple (KISS), so any student, not only CS students,
+can run it.
+
+## Repository layout
+
+```
+drive.py                          # run the driver on a video -> overlay video + CSV
+core/controls.py                  # shared control units: wheel, speed, CSV row, car packet
+driver/                           # the lane-following driver (frame in -> wheel, speed out)
+tests/                            # pytest tests (run: python -m pytest)
+starter/beginner_car_control.py   # course starting point: connect to the car and drive it with the keyboard
+docs/                             # design notes and plans
+requirements.txt
+```
+
+## Control units
+
+Every part of the project (simulation, controller, overlay, CSV, real car) uses the same
+two numbers, defined in [core/controls.py](core/controls.py):
+
+| | Range | Meaning |
+|---|---|---|
+| `wheel` | 0–100 | 50 = straight, above 50 = right, below 50 = left (0 = full left, 100 = full right) |
+| `speed` | 0–100 | percent of the calibrated max speed, 0 = stopped, no reverse |
+
+Values outside the range are clamped. The overlay shows them as in the assignment's
+example: `Wheel: 55%` (a bit right of straight), `Speed: 60%`.
+
+Each CSV log row is `time, frame, wheel, speed, center_offset`. `center_offset` is where
+the lane center was seen in the image: −1 = left edge, 0 = middle, +1 = right edge,
+empty when no lane was found.
+
+Calibration values for the real car (`STEERING_REVERSED`, `SPEED_MAX_BYTE`) sit at the
+bottom of `core/controls.py` and will be set once we test the car.
+
+## Run the driver on a video
+
+```bash
+pip install -r requirements.txt
+python drive.py --video path/to/fpv_video.mp4
+```
+
+It processes every frame and writes three things into `output/`:
+
+| File | What it is |
+|---|---|
+| `<name>_overlay.mp4` | the video with the lane center in yellow and `Wheel` / `Speed` |
+| `<name>.csv` | one row per frame: `time, frame, wheel, speed, center_offset` |
+| `<name>_debug.mp4` | only with `--debug`: the top-down view the driver works in |
+
+Useful options: `--show` (watch live, ESC stops), `--camera white_board` (pick a camera
+calibration), `--params my_params.json` (load tuned parameters).
+
+At the end it prints the processing speed and how sure the driver was:
+
+- `BOTH_EDGES`: both edge lines seen, center is the midpoint (best)
+- `DASHES`: an edge is missing, following the dashed center line
+- `ONE_EDGE`: only one edge line, center = edge ± half the road width
+- `LOST`: nothing usable; keeps the last wheel slowly, stops after 0.5 s
+
+### Results on the reference videos (2026-12-04)
+
+FPV videos from the course folder, default parameters, estimated calibrations
+(`dark_mat`, `white_board`; see `driver/params.py`). Share of frames per confidence level:
+
+| Video | Track | Frames | Whole run fps | BOTH_EDGES | DASHES | ONE_EDGE | LOST |
+|---|---|---|---|---|---|---|---|
+| `2026110811243200.mp4` | dark mat | 893 | 24 | 0% | 57% | 31% | 12% |
+| `2026110811251900.mp4` | dark mat | 712 | 27 | 1% | 41% | 45% | 13% |
+| `2026110811270800.mp4` | dark mat | 736 | 22 | 2% | 36% | 48% | 15% |
+| `4.mp4` | white board | 818 | 44 | 27% | 8% | 65% | 1% |
+
+What this means:
+
+- The driver itself takes about 16-18 ms per frame (55+ fps), well within real time.
+  "Whole run fps" also includes decoding the 1080p file and writing a 1080p overlay video
+  (about 26 ms per frame together); the live car loop does not have to write video.
+- On the dark mat the camera is so low that, right in front of the car, it sees only about
+  ±11 cm to the side while the road is ~30 cm wide, so it mostly follows the dashed line or
+  one edge.
+- Many `LOST` frames are moments where the (manually driven) car left the mat or looked at
+  the floor; the driver then holds the wheel and slows down, as designed.
+- Tuning the parameters is the next step (training in the simulation).
+
+## Quick start: drive the car manually
+
+The course provided a starter script that already connects to the car and drives it.
+It is copied unchanged into [starter/beginner_car_control.py](starter/beginner_car_control.py)
+(source: [naomital/my-car-control](https://github.com/naomital/my-car-control/tree/master)).
+
+1. Turn on the car and connect your computer to the car's WiFi network.
+2. Check the video in VLC first: `Media > Open Network Stream` → `rtsp://172.16.11.1/live/ch00_1`.
+3. Install and run:
+
+   ```bash
+   pip install -r requirements.txt
+   python starter/beginner_car_control.py
+   ```
+
+4. Click the video window and set the keyboard to English.
+
+| Key | Action |
+|---|---|
+| `A` / `D` | steer left / right |
+| `C` | center the steering |
+| `W` / `S` | forward / backward |
+| `SPACE` | stop the throttle |
+| `X` | full stop + center |
+| `P` | save a screenshot to `starter/assets/` |
+| `Q` / `ESC` | quit (stops the car first) |
+
+### Car protocol (from the starter script)
+
+| | Value |
+|---|---|
+| Car IP | `172.16.11.1` |
+| Video | RTSP, `rtsp://172.16.11.1/live/ch00_1` |
+| Control | UDP port `23458`, 16-byte packet, resent about 20 times per second |
+| Steering | byte 9, `0x80` = straight, range used `0x40`–`0xC0` |
+| Throttle | byte 10, `0x80` = stopped, above = forward, below = reverse (starter uses `0x76`) |
+| Checksum | byte 14 = XOR of bytes 9, 10, 11 |
+
+Our autonomous controller will reuse this same packet format; only the source of the
+`steering` / `throttle` values changes from the keyboard to the lane-following code.
+It never sends reverse: `speed` is 0–100 and `speed_to_byte` never goes below `0x80`.
+
+## Open questions for calibration day (when we get the car)
+
+- [ ] `STEERING_REVERSED`: does wheel > 90 really turn right?
+- [ ] `SPEED_MAX_BYTE`: the fastest throttle byte that is still controllable on the track.
+- [ ] Camera: height above the floor, and an A4 sheet on the floor to replace the estimated
+      calibrations in `driver/params.py`.
+- [ ] Is steering proportional, or only left / straight / right?
+- [ ] **Braking with reverse.** The car can drive backward (throttle below `0x80`). When the
+      controller lowers the speed before a hairpin, the real car keeps rolling. Check whether
+      a short reverse pulse works as a brake, whether the car needs a sequence first
+      (brake → stop → reverse, as some RC controllers do), and how fast it slows down. If it
+      works, add braking to the controller as a separate action, without changing the
+      0–100 speed range (the assignment needs no reverse driving).
+
+## Resources
+
+- Course starter code: <https://github.com/naomital/my-car-control/tree/master>
+- FPV videos from the car (the two Google Drive links in the assignment):
+  [folder 1](https://drive.google.com/drive/folders/1jj92klRiupMEFItmWtfEUqrbJhAcGD6k),
+  [folder 2](https://drive.google.com/drive/folders/1zMIV-rVv_wuREcIlwvaJFOS4YzLVBvpX?usp=sharing)
+
+## License
+
+Apache 2.0, see [LICENSE](LICENSE).

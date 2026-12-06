@@ -1,0 +1,130 @@
+import math, cv2, numpy as np, pytest
+from driver.params import Params
+from driver.lane import LaneFinder, Confidence
+from tests.synth import make_bev
+
+P = Params()
+W_PX, PPC = 320, 4.0
+
+def finder():
+    return LaneFinder(P, PPC, P.bev_near_cm)
+
+def run(f, img, times=1):
+    valid = np.ones(img.shape[:2], bool)
+    for _ in range(times):
+        est = f.find(img, valid)
+    return est
+
+def offset_for(center_cm):            # expected center_offset for a lateral center in cm
+    return center_cm * PPC / (W_PX / 2)
+
+@pytest.mark.parametrize("style", ["dark", "white"])
+def test_straight_road_both_styles(style):
+    est = run(finder(), make_bev(P, style=style))
+    assert est.confidence == Confidence.BOTH_EDGES
+    assert est.center_offset == pytest.approx(0.0, abs=0.03)
+    assert est.road_width_cm == pytest.approx(30.0, rel=0.1)
+
+def test_shifted_road():
+    est = run(finder(), make_bev(P, center_cm=lambda f: 6.0))
+    assert est.center_offset == pytest.approx(offset_for(6.0), abs=0.03)
+
+def test_right_curve_bends_right_and_has_curvature():
+    R = 50.0                                          # radius in cm, curving right
+    est = run(finder(), make_bev(P, center_cm=lambda f: R - math.sqrt(max(R * R - (f - 8) ** 2, 0))))
+    assert est.center_offset > 0.02 and est.curvature == pytest.approx(1 / R, rel=0.4)
+
+def test_missing_left_edge_uses_dashes():
+    est = run(finder(), make_bev(P, edges=("right",)))
+    assert est.confidence == Confidence.DASHES
+    assert est.center_offset == pytest.approx(0.0, abs=0.04)
+
+def test_one_edge_no_dashes_uses_learned_width():
+    f = finder()
+    run(f, make_bev(P), times=5)                      # learn the width first
+    est = run(f, make_bev(P, edges=("right",), dashes=False))
+    assert est.confidence == Confidence.ONE_EDGE
+    assert est.center_offset == pytest.approx(0.0, abs=0.05)
+
+@pytest.mark.parametrize("extra", ["chevrons", "checkered", "crossing"])
+def test_road_markings_are_not_dashes(extra):
+    est = run(finder(), make_bev(P, extras=(extra,)))
+    assert est.center_offset == pytest.approx(0.0, abs=0.04)
+    assert est.confidence == Confidence.BOTH_EDGES
+
+def test_neighbor_road_is_ignored():
+    est = run(finder(), make_bev(P, neighbor_offset_cm=40.0))
+    assert est.center_offset == pytest.approx(0.0, abs=0.04)
+
+@pytest.mark.parametrize("extra", [None, "chevrons"])
+def test_turn_case_edges_leave_frame(extra):
+    f = finder()
+    run(f, make_bev(P, neighbor_offset_cm=40.0), times=3)
+    img = make_bev(P, neighbor_offset_cm=40.0, edge_until_cm=20.0, extras=(extra,) if extra else ())
+    est = run(f, img)
+    assert est.center_offset == pytest.approx(0.0, abs=0.05)
+
+def test_width_and_dash_size_change_along_the_road():
+    img = make_bev(P, width_cm=lambda f: 24.0 + 0.2 * f, dash_len_cm=4.0)
+    est = run(finder(), img)
+    assert est.confidence == Confidence.BOTH_EDGES
+    assert est.center_offset == pytest.approx(0.0, abs=0.04)
+
+@pytest.mark.parametrize("width", [18.0, 40.0])
+def test_same_params_work_for_narrow_and_wide_roads(width):
+    est = run(finder(), make_bev(P, width_cm=width, dash_len_cm=width / 5, line_cm=width / 20))
+    assert est.confidence == Confidence.BOTH_EDGES
+    assert est.road_width_cm == pytest.approx(width, rel=0.15)
+
+@pytest.mark.parametrize("fill", [0, 128, 255])
+def test_no_road_is_lost_without_errors(fill):
+    img = np.full((400, 320, 3), fill, np.uint8)
+    est = run(finder(), img)
+    assert est.confidence == Confidence.LOST and est.center_offset is None
+    assert est.center_bev.shape == (0, 2) and est.curvature == 0.0
+
+def test_everything_is_a_line_is_lost():
+    img = np.full((400, 320, 3), 60, np.uint8); img[-40:, :] = (60, 50, 45)
+    img[:-40, :] = 235                                # all rows above the patch differ
+    assert run(finder(), img).confidence == Confidence.LOST
+
+
+def camera_view(f_per_px=370.0):
+    """Valid mask like the real camera: near the car it sees only a narrow strip."""
+    h, w = 400, 320
+    rows = np.arange(h)
+    forward = P.bev_near_cm + (h - rows) / PPC
+    half = forward * 320.0 / f_per_px * PPC          # visible half-width in BEV px
+    cols = np.abs(np.arange(w) - w / 2)
+    return cols[None, :] <= half[:, None]
+
+
+@pytest.mark.parametrize("extra", ["chevrons", "checkered"])
+def test_startup_ignores_markings_in_front_when_edges_are_out_of_view(extra):
+    # like the real mat: a 34 cm road, so its edges come into view only ~20 cm ahead,
+    # while markings right in front of the car are already visible
+    img = make_bev(P, width_cm=34.0, extras=(extra,), extras_from_cm=P.bev_near_cm - 2)
+    est = finder().find(img, camera_view())
+    assert est.confidence == Confidence.BOTH_EDGES
+    assert est.road_width_cm == pytest.approx(34.0, rel=0.1)
+
+
+def test_border_of_the_camera_view_is_not_an_edge():
+    # Real warps blend the last pixels inside the view with the black outside.
+    valid = camera_view()
+    img = make_bev(P, width_cm=34.0, extras=("chevrons",), extras_from_cm=P.bev_near_cm - 2)
+    img[~valid] = 0
+    inner = cv2.erode(valid.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    rim = valid & ~inner
+    img[rim] = (img[rim] * 0.4).astype(np.uint8)
+    est = finder().find(img, valid)
+    assert est.confidence == Confidence.BOTH_EDGES
+    assert est.road_width_cm == pytest.approx(34.0, rel=0.1)
+
+
+def test_dashes_far_from_the_edges_midpoint_lower_confidence():
+    # Review finding: the sanity check could never fire. A dashed line 0.3 W off the
+    # midpoint (a neighbor's dashes, or a badly drawn line) must lower the confidence.
+    est = run(finder(), make_bev(P, dash_offset_cm=9.0))
+    assert est.confidence == Confidence.DASHES
+    assert est.center_offset == pytest.approx(0.0, abs=0.04)       # still the edges' midpoint

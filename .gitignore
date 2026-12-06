@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# large recordings (keep them out of git)
+*.mp4
+*.avi
+output/
+
+# local brainstorming / plan-execution scratch
+.superpowers/
