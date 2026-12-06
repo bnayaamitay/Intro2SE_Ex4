@@ -1,0 +1,31 @@
+import json, math, pytest
+from driver.params import Params, _estimated_calibration
+from sim.params import SimParams, load_sim_params, save_sim_params
+
+def test_car_and_camera_defaults_match_the_driver():
+    s, p = SimParams(), Params()
+    assert (s.wheelbase_cm, s.max_steer_deg, s.camera_to_rear_axle_cm) == \
+           (p.wheelbase_cm, p.max_steer_deg, p.camera_to_rear_axle_cm)
+    cal = _estimated_calibration(s.horizon_row, h_cm=s.cam_height_cm, f_px=s.focal_px)
+    assert cal == p.calibration("dark_mat")
+
+def test_round_trip(tmp_path):
+    s = SimParams(max_speed_cm_s=120.0, video_delay_frames=2, effects=False)
+    save_sim_params(s, tmp_path / "s.json")
+    assert load_sim_params(tmp_path / "s.json") == s
+
+@pytest.mark.parametrize("text, word", [
+    ('{"max_sped_cm_s": 1}', "max_sped_cm_s"),
+    ('{"max_speed_cm_s": NaN}', "max_speed_cm_s"),
+    ('{"video_delay_frames": 1.5}', "video_delay_frames"),
+    ('{"max_speed_cm_s": 0}', "max_speed_cm_s"),
+    ('{"video_delay_frames": -1}', "video_delay_frames"),
+    ('{"jpeg_quality": 101}', "jpeg_quality"),
+])
+def test_bad_values_name_the_key(tmp_path, text, word):
+    (tmp_path / "s.json").write_text(text)
+    with pytest.raises(ValueError, match=word):
+        load_sim_params(tmp_path / "s.json")
+
+def test_none_gives_defaults():
+    assert load_sim_params(None) == SimParams()
