@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Union
 
+from core.controls import FRAME_HEIGHT
 from driver.params import _check
 
 
@@ -85,6 +86,8 @@ def load_sim_params(path: Optional[Union[str, Path]]) -> SimParams:
                 raise ValueError(f"{key} must be greater than 0, got {value!r}")
         if key == "jpeg_quality" and value > 100:
             raise ValueError(f"jpeg_quality must be 1..100, got {value!r}")
+        if key == "horizon_row" and value >= FRAME_HEIGHT - 2:
+            raise ValueError(f"horizon_row must be inside the frame (0..{FRAME_HEIGHT - 2}), got {value!r}")
         setattr(params, key, value)
     return params
 

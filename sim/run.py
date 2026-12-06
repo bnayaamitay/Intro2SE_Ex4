@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
 from dataclasses import replace
@@ -55,9 +56,11 @@ def main(argv=None) -> int:
         sim = load_sim_params(args.sim_params)
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         return _fail(str(exc))
+    if args.seed < 0:
+        return _fail(f"--seed must be 0 or more, got {args.seed}")
     if args.seconds is not None:
-        if not args.seconds > 0:
-            return _fail("--seconds must be greater than 0")
+        if not (math.isfinite(args.seconds) and args.seconds > 0):
+            return _fail(f"--seconds must be a number greater than 0, got {args.seconds}")
         sim = replace(sim, race_seconds=args.seconds)
 
     race = Race(track, sim, params, seed=args.seed)

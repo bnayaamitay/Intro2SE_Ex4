@@ -172,12 +172,20 @@ laps 9 (9.51), best lap 6.2 s, off-track no, LOST 0% ONE_EDGE 39% DASHES 23% BOT
 confidence level (as in the table above) and how long the run took.
 
 **Current limit: tight turns.** With default parameters the driver leaves the track in the
-first hairpin of the dark mat (after 2.2 s) and of the white board (after 1.4 s). Their
-tightest turns are 12-19 cm radius. In such a turn the road center leaves the camera's view:
-the low camera sees only about 11 cm to each side at 13 cm ahead, so the driver steers too
-little. Turns of 30 cm radius and more are driven without leaving the track. Handling
-hairpins is the next step for the driver, and the simulator is where it gets tuned. The
-numbers depend on the estimated camera height and lens, which will be measured on the car.
+first hairpin of the dark mat (after 2.2 s) and of the white board (after 1.4 s); their
+tightest turns are 13-19 cm radius. Turns of 30 cm radius and more are driven without
+leaving the track. Two things cause it:
+
+- In such a turn the road center leaves the camera's view: the low camera sees only about
+  11 cm to each side at 13 cm ahead.
+- The driver steers toward a point a fixed 25 cm ahead, and on a turn this tight there is no
+  center point that far forward. Even with perfect perception, that rule leaves the white
+  board.
+
+The sizes of the traced tracks come from the estimated camera height (6 cm), while the
+car's turning circle and the look-ahead are fixed in cm. So the real camera height, measured
+on the car, decides how tight these turns really are. Handling hairpins is the next step for
+the driver.
 
 ## Quick start: drive the car manually
 

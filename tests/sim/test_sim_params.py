@@ -29,3 +29,9 @@ def test_bad_values_name_the_key(tmp_path, text, word):
 
 def test_none_gives_defaults():
     assert load_sim_params(None) == SimParams()
+
+@pytest.mark.parametrize("value", [400, 359, 0])
+def test_horizon_must_be_inside_the_frame(tmp_path, value):
+    (tmp_path / "s.json").write_text('{"horizon_row": %s}' % value)
+    with pytest.raises(ValueError, match="horizon_row"):
+        load_sim_params(tmp_path / "s.json")

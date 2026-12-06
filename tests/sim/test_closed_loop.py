@@ -3,9 +3,11 @@ from sim.params import SimParams
 from sim.race import Race
 from sim.track import load_track
 
-TIGHT_TURNS = ("default driver steers too little in turns tighter than ~20 cm radius: the road "
-               "center leaves the camera's view (it sees only ~11 cm to the side at 13 cm ahead); "
-               "these tracks have 12-19 cm turns. Tracked as a follow-up issue.")
+TIGHT_TURNS = ("default driver leaves the track in turns tighter than ~20 cm radius. Two causes: "
+               "the road center leaves the camera's view (it sees only ~11 cm to the side at 13 cm "
+               "ahead), and the fixed 25 cm forward look-ahead has no center point on such a turn "
+               "(even perfect perception with it fails the white board). Track sizes come from the "
+               "estimated camera height. Tracked as a follow-up issue.")
 
 
 @pytest.mark.slow
