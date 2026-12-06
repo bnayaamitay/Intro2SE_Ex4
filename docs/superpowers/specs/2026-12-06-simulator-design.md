@@ -9,15 +9,14 @@ Builds on: [2026-12-04-core-controls-design.md](2026-12-04-core-controls-design.
 
 ## Intent
 
-The assignment asks for a simulation "as close as possible to the real video and control
-nature of the RC mini car" (To Do 4, preliminary requirement 2b), a control loop that drives
-in it (To Do 5), and a training mechanism and benchmark (To Do 7). We must show the driver
-working in a simulation before we get a car.
+The car is scored on laps completed in 1 minute without leaving the track, and the goal is
+as many laps as possible. Fast laps come from tuning: look-ahead distances, steering gain
+and how fast to take each kind of turn. Tuning on the real car is slow, risky and
+limited to the tracks we happen to have, so it is done in a simulation.
 
-The team's goal is the most laps in 1 minute, not one lap. So the simulator's **main job is
-tuning the driver for fast laps** (user's decision). For that it must see what our camera
-sees and move like our car, and it must run many races quickly. Its second job is the demo:
-it should look good and include manual driving (user's decision).
+The simulator's **main job is tuning the driver for fast laps** (user's decision). For that
+it must see what our camera sees, move like our car, and run many races quickly. It also
+lets us develop and check the driver before the real car is available.
 
 ## Goals
 
@@ -28,15 +27,14 @@ it should look good and include manual driving (user's decision).
   compression.
 - Car motion close to a mini RC car: steering that turns at a limited rate, speed that
   builds up, and video delay between what happens and what the driver sees.
-- Tracks: mostly random hand-drawn tracks on a white A0 sheet (the lecturer's hint), plus
-  the dark mat and the white board traced from the videos (the assignment says the track
-  may change).
+- Tracks: mostly random hand-drawn tracks on a white A0 sheet, plus the dark mat and the
+  white board traced from the videos, because the race track is not known in advance.
 - A 1-minute race with lap counting, best lap and off-track detection.
 - A "race broadcast" window (option B, user's decision) with manual driving and an
   Auto/Manual switch.
 - A headless mode much faster than real time, used by a tuner that searches the driver's
   parameters and writes the parameters JSON that `drive.py --params` already reads.
-- Recording in the assignment's format: original video, overlay video, CSV
+- Recording in the same format as real runs: original video, overlay video, CSV
   (`time, frame, wheel, speed, center_offset`) at the simulation frame rate.
 
 ## Non-goals
@@ -45,8 +43,8 @@ it should look good and include manual driving (user's decision).
 - Real physics (tyre slip, collisions, suspension). A kinematic model plus a few delays.
 - Lens distortion. The driver assumes a pinhole camera; the simulator uses the same model.
   If the real lens turns out to bend lines a lot, that is a later change to both.
-- Benchmarking on real videos (To Do 7, second half), the SRS, the technical review of
-  simulators, the smartphone app. Separate issues.
+- Benchmarking on real videos, the SRS, the technical review of simulators, the
+  smartphone app. Separate issues.
 - Sending commands to the real car.
 
 ## Anti-goals (would be a failure even if it "works")
@@ -57,13 +55,13 @@ it should look good and include manual driving (user's decision).
   tracks it did not train on.
 - A second copy of the driving logic inside the simulator. The simulator calls the same
   `Driver`, `overlay.draw` and `csv_row` as `drive.py`.
-- Hard to run for a non-CS student (KISS): one `pip install -r requirements.txt`, one
-  command to play.
+- Hard to run for someone who is not a programmer (KISS): one
+  `pip install -r requirements.txt`, one command to play.
 
 ## Constraints and known facts
 
-- **The race track is not known in advance (user's decision).** The lecturer said the
-  tracks will probably be drawn on **A0 paper** (84.1 × 118.9 cm), so on most tracks the road
+- **The race track is not known in advance (user's decision).** Tracks are expected to be
+  drawn on **A0 paper** (84.1 × 118.9 cm), so on most tracks the road
   is **white paper with drawn lines**, like `4.mp4`, and the sheet lies on some floor. The
   dark mat is only one possible track. The simulator and the tuner are built around this:
   the main case is a hand-drawn track on a white A0 sheet.
@@ -82,7 +80,7 @@ it should look good and include manual driving (user's decision).
   about 30 s of CPU for the driver alone. Rendering must stay well below that, and the tuner
   runs races in parallel processes (the development laptop has 16 logical cores).
 - Video delay over WiFi is about 0.1 s or more (lane-following spec).
-- Source material (not in git; in the user's Downloads folder): the assignment PDF
+- Source material (not in git; in the user's Downloads folder): the project brief
   `I2SE_Exe4.docx.pdf` (page 1 has a top-down photo of the mat), `demo1.mp4` (third person,
   dark mat), `demo2.mp4` (third person, white board), and the four FPV videos. Claude traces
   the layouts from these by script, looking at the images; no tracing tool is built.
@@ -162,7 +160,7 @@ Styles, each a set of drawing rules:
 
 The three track sources:
 
-1. **Dark mat:** the layout traced from the top-down photo of the mat in the assignment PDF
+1. **Dark mat:** the layout traced from the top-down photo of the mat in the project brief
    (page 1) and checked against `demo1.mp4`, scaled so the road is 32 cm wide. Stored as a
    JSON file of centerline points. Its real size is measured on calibration day and the file
    is rescaled then.
@@ -372,7 +370,7 @@ tests/sim/        tests for each module
   track width and a center offset near 0. The same for a car shifted 5 cm to one side.
 - **Closed loop:** with default driver parameters, the driver completes at least one lap of
   the dark mat track, of the white board track and of a simple random A0 oval in 60 s
-  without leaving the track (the assignment's minimum), effects on. If it does not (Claude's call on what may change):
+  without leaving the track (the minimum to qualify), effects on. If it does not (Claude's call on what may change):
   - a real bug in the driver found this way is fixed in the same branch, with a test that
     fails first, like any bug;
   - driver default values may be changed if the change is also checked on the real videos
