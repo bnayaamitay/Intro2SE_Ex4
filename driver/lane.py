@@ -70,6 +70,7 @@ class _Row:
     rule: Optional[Confidence] = None
     insane: bool = False
     blind: bool = False   # a missing edge is simply outside the camera's view
+    cy: Optional[float] = None   # row of the center point when it is not this row (one-edge rows)
 
 
 class LaneFinder:
@@ -204,7 +205,7 @@ class LaneFinder:
     def _center_slope(self, rows: List[_Row]) -> float:
         """|dx/drow| of the center over the last ~5 cm of rows that had one
         (0 when there is too little to tell: a few noisy rows are not a turn)."""
-        pts = [(q.y, q.center) for q in rows if q.center is not None][-8:]
+        pts = [(q.y if q.cy is None else q.cy, q.center) for q in rows if q.center is not None][-8:]
         if len(pts) < 6 or abs(pts[0][0] - pts[-1][0]) < 5 * self.ppc:
             return 0.0
         ys = np.array([y for y, _ in pts], float)
@@ -219,6 +220,31 @@ class LaneFinder:
         keep = np.zeros(n, bool)
         keep[1:] = stats[1:, cv2.CC_STAT_HEIGHT] >= min_len_px
         return keep[labels]
+
+    @staticmethod
+    def _normal_centers(rows: List[_Row], W: float) -> None:
+        """For rows whose center comes from one edge: move half the road width along
+        the edge's normal (into the road) instead of sideways in the row. In a tight
+        turn the edge is strongly tilted and "sideways" misses the real center."""
+        for side, sign in (("left", 1.0), ("right", -1.0)):
+            edge = [(q.y, getattr(q, side)) for q in rows if getattr(q, side) is not None]
+            if len(edge) < 3:
+                continue                                  # too short to know its direction
+            ey = np.array([y for y, _ in edge], float)
+            ex = np.array([x for _, x in edge], float)
+            for q in rows:
+                x_edge = getattr(q, side)
+                other = q.right if side == "left" else q.left
+                if q.rule != Confidence.ONE_EDGE or x_edge is None or other is not None:
+                    continue
+                near = np.argsort(np.abs(ey - q.y))[:5]
+                if len(np.unique(ey[near])) < 2:
+                    continue
+                slope = np.polyfit(ey[near], ex[near], 1)[0]          # x change per row
+                forward = np.array([-slope, -1.0]) / math.hypot(slope, 1.0)   # rows go up = forward
+                right = np.array([-forward[1], forward[0]])           # image x right, y down
+                cx, cy = np.array([x_edge, q.y]) + sign * (W / 2) * right
+                q.center, q.cy = float(cx), float(cy)
 
     @staticmethod
     def _bridge_dash_gaps(rows: List[_Row], max_gap_px: float) -> None:
@@ -353,6 +379,7 @@ class LaneFinder:
             rows.append(r)
 
         self._bridge_dash_gaps(rows, (frame_width or width) * p.dash_max_len_frac)
+        self._normal_centers(rows, frame_width if frame_width is not None else width)
 
         # road width: running estimate from rows where both edges were seen
         widths = [q.right - q.left for q in rows if q.left is not None and q.right is not None]
@@ -368,7 +395,7 @@ class LaneFinder:
                 self.width_px += p.width_smoothing * (measured - self.width_px)
         width_cm = None if self.width_px is None else self.width_px / self.ppc
 
-        pts = [(q.y, q.center) for q in rows if q.center is not None]
+        pts = [(q.y if q.cy is None else q.cy, q.center) for q in rows if q.center is not None]
         steering = [q for q in rows if q.center is not None and q.y >= steer_row]
         if len(pts) < p.min_center_points or not steering:
             self.prev_coeffs = None
