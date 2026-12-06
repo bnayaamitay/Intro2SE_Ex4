@@ -153,7 +153,7 @@ class Race:
         """One frame of the race."""
         dt = 1.0 / self.sim.fps
         t = self.index / self.sim.fps
-        self._frames.append(self.camera.render(self.car.state))
+        self._frames.append(self.camera.render(self.car.state, t))
         if len(self._frames) > self.sim.video_delay_frames + 1:
             self._frames.popleft()
         seen = self._frames[0]

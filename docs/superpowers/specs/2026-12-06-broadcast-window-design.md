@@ -133,6 +133,25 @@ for a first view, issue #9).
 - In a recording made in reverse, the CSV `speed` column is negative (Claude's call: the
   column keeps its meaning, the sign says the direction).
 
+## Background and camera shake (added after the first build)
+
+- **Background (user's choice: an illustrated stadium in daylight).** Above the horizon the
+  camera shows a drawn 360° scene instead of the lecture-hall photo: sky with a sun glow and
+  clouds, far hills, grandstands with a roof and a crowd, floodlight towers, trees, flags, and
+  a low fence of boards in the track colours with generic text (no brands). It moves gently:
+  clouds drift, flags wave, the crowd flickers now and then. Only the columns in view are
+  composed each frame. The road, the sheet and the floor stay realistic (user's choice: what
+  the window shows is what the driver sees).
+- The driver looks only at the floor (up to 1 m ahead, about 20 px below the horizon), so the
+  background must not change any driver command; a test proves this by running the same race
+  with both backgrounds. `SimParams.backdrop` is `"stadium"` (default) or `"hall"` (the photo).
+- **Camera shake** was a new random tilt every frame, even with the car stopped, about twice
+  the frame-to-frame jump of the reference videos. It is now smooth (`bounce_smooth_s` =
+  0.1 s), grows with speed and is zero when stopped; the sizes are unchanged and land at the
+  top of the measured real range (median about 0.3 px). With it the white board closed-loop
+  run failed (the driver had partly relied on the old jitter); the driver is fixed on this
+  branch (user's choice).
+
 ## Timing and recording
 
 - Real time at 25 fps. If a frame takes longer, the simulation slows down instead of skipping
