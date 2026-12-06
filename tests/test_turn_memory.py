@@ -89,3 +89,32 @@ def test_a_clear_reversal_is_followed_at_once():
     _, t = into_turn(c)
     cmd = c.step(lane(-15.0, 15.0), t)                   # one edge, but clearly the other way
     assert not c.in_turn_memory and cmd.wheel < 50
+
+
+def test_dashes_are_believed_at_once():
+    c = Controller(P)
+    _, t = into_turn(c)
+    c.step(lane(1.0, 25.0, Confidence.DASHES), t)
+    assert not c.in_turn_memory
+
+
+def test_one_wild_frame_is_not_a_tight_turn():
+    c = Controller(P)
+    t = 0.0
+    for i in range(10):                                   # straight road
+        c.step(lane(0.0, 20.0), t)
+        t += 0.04
+    spike = c.step(lane(20.0, 8.0), t)                    # one frame far to the side
+    assert spike.wheel > 50 + P.turn_commit_wheel
+    c.step(lane(0.0, 20.0), t + 0.04)                     # and straight again
+    assert not c.in_turn_memory
+
+
+def test_a_gentle_turn_is_not_a_tight_one():
+    # radius ~40 cm: the lane jumping to straight here is believed, no turn memory
+    c = Controller(P)
+    for i in range(10):
+        c.step(lane(8.0, 20.0), i * 0.04)
+    assert 65 < c.last.wheel < 50 + P.turn_commit_wheel
+    c.step(lane(0.0, 20.0), 0.4)
+    assert not c.in_turn_memory

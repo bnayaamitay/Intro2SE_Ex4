@@ -63,6 +63,7 @@ class Controller:
         self.turn_start_wheel = float(WHEEL_CENTER)
         self.agree_frames = 0
         self.turn_blocked = False   # after a turn memory, no new one before a normal command
+        self.tight_frames = 0       # commands in a row turning tightly the same way
 
     @property
     def in_turn_memory(self) -> bool:
@@ -89,12 +90,14 @@ class Controller:
         return steer_to_wheel(lane.target_cm, self.p)
 
     def _starts_turn_memory(self, lane: LaneEstimate) -> bool:
-        """In a tight turn, the lane suddenly says "less turning" (or is lost).
-        A clear turn the other way is believed (an S-bend), and so are both edges."""
+        """In a tight turn (a few commands in a row), the lane suddenly says "less
+        turning" (or is lost).
+        A clear turn the other way is believed (an S-bend), and so are both edges or
+        the dashed center line in view."""
         last = self.last.wheel - WHEEL_CENTER
-        if (self.turn_blocked or abs(last) < self.p.turn_commit_wheel
+        if (self.turn_blocked or self.tight_frames < self.p.recover_frames
                 or lane.confidence >= Confidence.DASHES):
-            return False
+            return False                                    # not (yet) in a tight turn
         wanted = self._wanted_wheel(lane)
         if wanted is None:
             return True
@@ -149,6 +152,9 @@ class Controller:
         wheel = steer_to_wheel(lane.target_cm, self.p)
         target = min(speed_for_curvature(lane.curvature, self.p), self._cap(lane.confidence))
         speed = min(target, self.last.speed + self.p.speed_rise_per_frame)
+        tight = abs(wheel - WHEEL_CENTER) >= self.p.turn_commit_wheel
+        same_side = (wheel - WHEEL_CENTER) * (self.last.wheel - WHEEL_CENTER) > 0
+        self.tight_frames = self.tight_frames + 1 if tight and same_side else int(tight)
         self.last = Command(wheel=wheel, speed=speed)
         self.turn_blocked = False                       # a normal command: memory may start again
         return self.last

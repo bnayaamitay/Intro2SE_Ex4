@@ -94,3 +94,86 @@ part 3) is what will push them back up.
   computed.
 - If A + C are not enough, small changes of the starting values above are allowed; the
   simulator's realism is never weakened to pass.
+
+## Second round: the wrong lock after two tight corners
+
+After A + C the car took single hairpins (the A0 oval) but left the dark mat and the white
+board after two tight corners in a row. A per-frame comparison of the driver's lane with the
+true center line (from the frames' own camera pose) showed several separate causes:
+
+- **Road width drifted in turns.** A row cuts a tilted road longer than its width, and in a
+  hairpin "both edges" in a row were often two unrelated lines. On the dark mat the width
+  fell from 32 to 17 cm, so every one-edge center was 8 cm off.
+- **False edge pairs.** One curved line crossing a row twice, or a line and the border of
+  the sheet, were paired as the two edges of a road.
+- **The far end of the scan jumped to other lines** (another piece of road, the far side of
+  the hairpin), while the points near the car were right.
+- **The outer edge of a hairpin was dropped**, because an edge line had to reach far
+  *forward*, and in a hairpin it runs sideways. Then only the sheet border was left.
+- **A short visible piece of an edge line was taken for a dash** when the side of the view
+  cut it.
+- **Rows cannot follow a road that runs sideways**, so the steering point stopped just
+  before the turn.
+- **The turn memory fired on single wild frames** and in ordinary turns (a wheel of 65 counted
+  as "tight", which is a 44 cm radius).
+
+An "oracle" driver (the same controller and delays, steering to the true center line) laps
+every track with a 15-20 cm look-ahead, also when it may only use center points that it
+could infer from edges in view. So the camera sees enough; the lane finder had to use it
+better. Pure pursuit cuts tight turns in proportion to the look-ahead: with the oracle the
+car swings ±2.4 cm off the center at 13 cm, ±3.5 cm at 15 cm and ±7 cm at 20 cm, against
+about 6.5 cm of room on the white board.
+
+### Changes
+
+Lane finder (`driver/lane.py`):
+
+- Width is measured across the road (row width × cos of the road's slant), only from rows
+  where the two edges run parallel, and only when at least `min_center_points` such rows
+  agree (any number before the width is known).
+- Edge pairs that are not parallel (`pair_max_slope_diff`) are dropped; the edge seen in
+  fewer rows goes, and the row falls back to its dash or the other edge.
+- Walking out from the car, the center line is cut at the first sideways jump larger than
+  `center_max_step_frac` × width; the near part is kept.
+- An edge line may instead be at least `edge_min_span_frac` × width long in any direction.
+- A blob touching the side of the camera's view is never a dash.
+- Where the rows end before the steering point and the road already runs at a slant
+  (`march_min_tilt`), the road is followed along its own direction: step by step, look for
+  the edges and the dash on a line across the road, until the steering distance is reached.
+- The steering point is at `steer_lookahead_cm` = 20 cm. The lane counts as found when it
+  has center points within `near_window_cm` = 25 cm (as before), so the confidence shares
+  on real videos stay comparable.
+- When a jump of the lane is rejected, the previous curve is used together with the rows it
+  was fitted on (it was evaluated outside its own data before).
+
+Controller (`driver/controller.py`):
+
+- `turn_commit_wheel` = 30 (a radius of about 20 cm), and the turn memory starts only after
+  `recover_frames` tight commands in a row on the same side.
+- A dashed center line in view ends (and prevents) the turn memory, like both edges.
+
+Tried and dropped: a look-ahead that shrinks with speed (the view right in front of the car
+is too thin for a 13-15 cm steering point), a line fit instead of a parabola for points that
+bend tighter than half a road width (worse on the real mat video), and keeping the center
+piece that best matches the previous frame instead of the nearest one (more `LOST` frames
+on the real videos).
+
+### Results
+
+Simulator, 10 seeds per track (seed = drawing details, steering offset, noise), laps
+completed in 60 s without leaving the track:
+
+| Track | Before | After |
+|---|---|---|
+| `dark_mat` | 0/5 seeds (38% of a lap with seed 0) | 9/10 |
+| `white_board` | 0/5 seeds (45% of a lap with seed 0) | 6/10 |
+| `oval` | 3/5 | 10/10 |
+| `wide_oval` | 5/5 | 10/10 |
+
+The remaining white board failures are in the S of the right hairpin into the 13 cm left
+hairpin, and at the lower left corner where the car looks past the edge of the sheet. Both
+are at the limit of what pure pursuit with a 20 cm look-ahead allows (see the oracle numbers
+above); the tuner and the measured camera height decide how much room there really is.
+
+Reference videos: see the README table; `LOST` is not higher on any video and
+`BOTH_EDGES` + `DASHES` is higher on all four (white board: 34% → 54%).

@@ -124,7 +124,7 @@ class Params:
     recover_frames: int = 3
 
     # --- turn memory: a hairpin whose exit is out of view ---
-    turn_commit_wheel: float = 15.0   # a turn is "tight" when |wheel - 50| is at least this
+    turn_commit_wheel: float = 30.0   # a turn is "tight" when |wheel - 50| is at least this (radius ~20 cm)
     turn_commit_drop: float = 12.0    # a sudden change of the wanted wheel by more than this starts it
     turn_commit_s: float = 0.8        # longest time it lasts
     turn_commit_ramp: float = 3.0     # wheel units per frame added toward full lock meanwhile
@@ -161,10 +161,10 @@ _POSITIVE = {
     "surface_patch_frac", "steer_lookahead_cm", "near_window_cm", "speed_lookahead_cm", "wheelbase_cm", "max_steer_deg",
     "poly_degree", "min_center_points", "recover_frames", "edge_min_len_frac", "dash_max_len_frac",
     "dash_max_thick_frac", "startup_width_frac_of_bev", "turn_commit_drop", "turn_commit_s",
-    "turn_commit_speed",
+    "turn_commit_speed", "edge_min_span_frac", "center_max_step_frac", "march_max_cm", "pair_max_slope_diff",
 }
 # values that must be >= 0
-_NON_NEGATIVE = {"turn_commit_wheel", "turn_commit_ramp"}
+_NON_NEGATIVE = {"turn_commit_wheel", "turn_commit_ramp", "march_min_tilt"}
 
 
 def _check(name: str, value, default):

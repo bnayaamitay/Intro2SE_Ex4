@@ -85,7 +85,8 @@ class LaneFinder:
     def reset(self) -> None:
         """Forget everything learned from earlier frames."""
         self.width_px: Optional[float] = None   # running road width
-        self.prev_coeffs: Optional[np.ndarray] = None  # previous center curve x(row)
+        self.prev_coeffs: Optional[np.ndarray] = None  # previous center curve x(row)...
+        self.prev_ys: Optional[np.ndarray] = None      # ...and the rows of its points
         self.rejected_jumps = 0                 # jumps rejected in a row
         self.odd_widths = 0                     # width measurements ignored in a row
 
@@ -264,7 +265,8 @@ class LaneFinder:
         Rows stop cutting across the road in a tight turn (the far part of a hairpin
         runs sideways), so from the last center points we step along the road and look
         for the edges and the dash across it, on the line through the step at a right
-        angle to the road. Returns the extra center points (BEV px, (x, y))."""
+        angle to the road, until the steering distance is reached. Returns the extra
+        center points (BEV px, (x, y))."""
         p = self.p
         if len(pts) < 4:
             return np.zeros((0, 2))
@@ -314,6 +316,9 @@ class LaneFinder:
             d = np.array([d[0] * math.cos(turn) - d[1] * math.sin(turn), d[0] * math.sin(turn) + d[1] * math.cos(turn)])
             pos, length = c, length + p.row_step_px
             out.append(c)
+            lateral, forward = (c[0] - w / 2) / self.ppc, self._forward_of(c[1], h)
+            if math.hypot(lateral, forward) >= p.steer_lookahead_cm:
+                break                                     # far enough for the steering point
         return np.array(out).reshape(-1, 2)
 
     def _cut_at_jump(self, rows: List[_Row], W: float) -> None:
@@ -349,15 +354,13 @@ class LaneFinder:
 
     def _drop_false_pairs(self, rows: List[_Row], W: float) -> None:
         """Two lines seen in a row are the two sides of the road only if they run
-        parallel about one road width apart. Otherwise (both crossings of one curved
-        line, or a line and the border of the sheet) the edge found later is dropped
-        and the row falls back to its dash or the remaining edge."""
+        parallel. Otherwise (both crossings of one curved line, or a line and the
+        border of the sheet) the edge seen in fewer rows is dropped and the row falls
+        back to its dash or the remaining edge."""
         both = [q for q in rows if q.left is not None and q.right is not None]
         bad = []
         for i, q in enumerate(both):
             shape = self._pair_shape(both, i)
-            slope = 0.0 if shape is None else (shape[0] + shape[1]) / 2
-            across = (q.right - q.left) / math.hypot(1.0, slope)
             if shape is not None and abs(shape[0] - shape[1]) > self.p.pair_max_slope_diff:
                 bad.append(q)
         for q in bad:
@@ -571,7 +574,7 @@ class LaneFinder:
             jump = abs(np.polyval(coeffs, steer_row) - np.polyval(self.prev_coeffs, steer_row))
             jump_limit = p.max_jump_frac * (self.width_px or width)
             if jump > jump_limit and self.rejected_jumps < p.max_rejected_frames:
-                coeffs = self.prev_coeffs                           # do not follow (yet)
+                coeffs, ys = self.prev_coeffs, self.prev_ys         # do not follow (yet)
                 self.rejected_jumps += 1
                 confidence = max(Confidence.ONE_EDGE, Confidence(confidence - 1))
             elif jump > jump_limit:
@@ -580,7 +583,7 @@ class LaneFinder:
                 self.rejected_jumps = 0
                 coeffs = p.curve_smoothing * self.prev_coeffs + (1 - p.curve_smoothing) * coeffs
 
-        self.prev_coeffs = coeffs
+        self.prev_coeffs, self.prev_ys = coeffs, ys
         extra = np.zeros((0, 2))
         reach = max(math.hypot((x - w / 2) / self.ppc, self._forward_of(y, h)) for y, x in pts)
         if known_width and reach < p.steer_lookahead_cm:  # the rows do not reach the steering point
