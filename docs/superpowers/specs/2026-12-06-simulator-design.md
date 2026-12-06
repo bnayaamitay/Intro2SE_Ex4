@@ -1,7 +1,7 @@
 # Simulator: an FPV race simulation for tuning and showing the driver
 
 Date: 2026-12-06
-Status: pending user approval (builder check done; Claude's calls are marked)
+Status: approved by the user on 2026-12-06 (builder check done; Claude's calls are marked)
 Issue: #1
 Builds on: [2026-12-04-core-controls-design.md](2026-12-04-core-controls-design.md),
 [2026-12-04-lane-following-design.md](2026-12-04-lane-following-design.md),
