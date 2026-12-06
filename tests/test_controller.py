@@ -19,8 +19,8 @@ def test_target_right_turns_right_and_left_turns_left():
 
 def test_speed_table_matches_spec_examples():
     assert speed_for_curvature(0.0, P) == 70.0
-    assert speed_for_curvature(0.06, P) == 35.0
-    assert speed_for_curvature(1.0, P) == 35.0
+    assert speed_for_curvature(0.06, P) == 20.0
+    assert speed_for_curvature(1.0, P) == 20.0
     assert 50.0 < speed_for_curvature(0.01, P) < 70.0
 
 def ramp(c, l, n, t0=0.0):
@@ -34,9 +34,9 @@ def test_speed_rises_slowly_and_drops_at_once():
     first = c.step(lane(), 0.0)
     assert first.speed <= P.speed_rise_per_frame
     assert ramp(c, lane(), 40, 0.04).speed == pytest.approx(70.0)
-    assert c.step(lane(kappa=0.06), 2.0).speed == pytest.approx(35.0)
+    assert c.step(lane(kappa=0.06), 2.0).speed == pytest.approx(20.0)
 
-@pytest.mark.parametrize("conf,cap", [(Confidence.DASHES, 40.0), (Confidence.ONE_EDGE, 30.0)])
+@pytest.mark.parametrize("conf,cap", [(Confidence.DASHES, 25.0), (Confidence.ONE_EDGE, 15.0)])
 def test_confidence_caps(conf, cap):
     assert ramp(Controller(P), lane(conf=conf), 60).speed == pytest.approx(cap)
 

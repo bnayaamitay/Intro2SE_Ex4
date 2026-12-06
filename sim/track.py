@@ -181,8 +181,8 @@ TRACK_NAMES = "dark_mat, white_board, oval, wide_oval, random:<number>"
 def load_track(name: str) -> Track:
     """A track by name: "dark_mat", "white_board", "oval", "wide_oval" or "random:<seed>".
 
-    wide_oval is a bigger oval (120 x 160 cm sheet, turns of about 31 cm radius) that
-    the default driver can lap; the others have tighter turns."""
+    wide_oval is a bigger oval (120 x 160 cm sheet, turns of about 31 cm radius); the
+    others have tighter turns."""
     if name in ("dark_mat", "white_board"):
         return Track.from_json(TRACKS_DIR / f"{name}.json")
     if name == "oval":

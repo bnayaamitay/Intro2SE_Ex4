@@ -115,17 +115,17 @@ At the end it prints the processing speed and how sure the driver was:
 - `ONE_EDGE`: only one edge line, center = edge ± half the road width
 - `LOST`: nothing usable; keeps the last wheel slowly, stops after 0.5 s
 
-### Results on the reference videos (2026-12-04)
+### Results on the reference videos (2026-12-06)
 
 FPV videos from the course folder, default parameters, estimated calibrations
 (`dark_mat`, `white_board`; see `driver/params.py`). Share of frames per confidence level:
 
 | Video | Track | Frames | Whole run fps | BOTH_EDGES | DASHES | ONE_EDGE | LOST |
 |---|---|---|---|---|---|---|---|
-| `2026110811243200.mp4` | dark mat | 893 | 24 | 0% | 57% | 31% | 12% |
-| `2026110811251900.mp4` | dark mat | 712 | 27 | 1% | 41% | 45% | 13% |
-| `2026110811270800.mp4` | dark mat | 736 | 22 | 2% | 36% | 48% | 15% |
-| `4.mp4` | white board | 818 | 44 | 27% | 8% | 65% | 1% |
+| `2026110811243200.mp4` | dark mat | 893 | 31 | 0% | 56% | 33% | 11% |
+| `2026110811251900.mp4` | dark mat | 712 | 39 | 0% | 47% | 40% | 12% |
+| `2026110811270800.mp4` | dark mat | 736 | 39 | 0% | 55% | 35% | 10% |
+| `4.mp4` | white board | 818 | 73 | 46% | 7% | 46% | 0% |
 
 What this means:
 
@@ -153,7 +153,7 @@ python -m sim.run --track random:7 --record     # also save original video, over
 ```
 
 Tracks: `dark_mat` and `white_board` (traced from the reference footage), `oval`,
-`wide_oval` (a bigger oval with gentle turns, which the current driver can lap), and
+`wide_oval` (a bigger oval with gentle turns), and
 `random:<number>` (a random hand-drawn track on an A0 sheet; the same number is always the
 same track). A race ends at the first time the car leaves the track, as in the real rule.
 
@@ -164,28 +164,47 @@ same track). A race ends at the first time the car leaves the track, as in the r
 The result line, for example on `wide_oval` (tightest turn about 31 cm radius):
 
 ```
-laps 9 (9.51), best lap 6.2 s, off-track no, LOST 0% ONE_EDGE 39% DASHES 23% BOTH_EDGES 38%, 1500 frames in 22.8 s
+laps 5 (5.97), best lap 9.7 s, off-track no, LOST 0% ONE_EDGE 39% DASHES 26% BOTH_EDGES 35%, 1500 frames in 23.6 s
 ```
 
 `laps` counts full laps (the number in brackets includes the part of the current lap),
 `off-track` says whether and when the car left the road, then the share of frames per
 confidence level (as in the table above) and how long the run took.
 
-**Current limit: tight turns.** With default parameters the driver leaves the track in the
-first hairpin of the dark mat (after 2.2 s) and of the white board (after 1.4 s); their
-tightest turns are 13-19 cm radius. Turns of 30 cm radius and more are driven without
-leaving the track. Two things cause it:
+**Tight turns.** In a hairpin the low camera loses the road: it sees only about 11 cm to
+each side at 13 cm ahead, and in a 180° turn the road after the turn is out of view. The
+driver handles this as follows:
 
-- In such a turn the road center leaves the camera's view: the low camera sees only about
-  11 cm to each side at 13 cm ahead.
-- The driver steers toward a point a fixed 25 cm ahead, and on a turn this tight there is no
-  center point that far forward. Even with perfect perception, that rule leaves the white
-  board.
+- with one edge seen, the center is half a road width along the edge's normal, not sideways;
+- it steers toward the point of the center line 20 cm *away* (not 20 cm straight ahead);
+  where the rows of the top-down view stop cutting across the road, it follows the road
+  along its own direction to find that point;
+- the road width is measured across the road and only from parallel edges, edge pairs that
+  are not parallel are ignored, and the center line is cut where it jumps sideways (a sign
+  that the scan switched to another piece of road);
+- turn memory: when the lane suddenly jumps toward straight in the middle of a hairpin, it
+  keeps turning the same way, slowly, for up to 0.8 s until the lane agrees again.
+
+Results in the simulator (60 s, default parameters):
+
+| Track | Tightest turn | Result |
+|---|---|---|
+| `wide_oval` | ~31 cm | 5 laps, best lap 9.7 s, never off the track |
+| `oval` (A0) | ~16 cm | 6 laps, best lap 8.6 s, never off the track |
+| `dark_mat` | ~14 cm | 1 lap (1.67), best lap 36.1 s, never off the track |
+| `white_board` | ~13 cm | 1 lap (1.52), best lap 12.0 s, off the track at 17.8 s |
+
+Over 10 random seeds per track (drawing details, steering offset, noise), one lap without
+leaving the track succeeds 10/10 on both ovals, 9/10 on the dark mat and 6/10 on the white
+board. The white board failures are in the S of a hairpin into a 13 cm one and at a corner
+where the car looks past the edge of the sheet; there pure pursuit has almost no room left.
+Turn speeds are still low, so the lap times are slow; the tuner (the next part of the
+simulator) is meant to raise them. Details:
+[docs/superpowers/specs/2026-12-06-tight-turns-design.md](docs/superpowers/specs/2026-12-06-tight-turns-design.md).
 
 The sizes of the traced tracks come from the estimated camera height (6 cm), while the
 car's turning circle and the look-ahead are fixed in cm. So the real camera height, measured
-on the car, decides how tight these turns really are. Handling hairpins is the next step for
-the driver.
+on the car, decides how tight these turns really are.
 
 ## Quick start: drive the car manually
 
