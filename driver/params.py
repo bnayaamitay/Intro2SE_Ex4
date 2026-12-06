@@ -74,7 +74,8 @@ class Params:
     # --- tracking (fractions of the road width W) ---
     row_step_px: int = 4
     edge_window_frac: float = 0.15
-    edge_min_len_frac: float = 0.5    # an edge line reaches at least this far forward
+    edge_min_len_frac: float = 0.5    # an edge line reaches at least this far forward...
+    edge_min_span_frac: float = 1.0   # ...or is at least this long in any direction
     center_band_frac: float = 0.15
     startup_band_frac_of_bev: float = 0.25
     startup_width_frac_of_bev: float = 0.4
@@ -88,6 +89,10 @@ class Params:
 
     # --- checks and smoothing ---
     sanity_max_frac: float = 0.2
+    center_max_step_frac: float = 0.15 # a sideways jump of the center line this big ends it
+    march_min_tilt: float = 0.5       # follow the road along its direction once |dx/drow| is this...
+    march_max_cm: float = 40.0        # ...for at most this far
+    pair_max_slope_diff: float = 0.25  # two edges whose directions (dx/drow) differ more are not one road
     max_jump_frac: float = 0.25
     max_rejected_frames: int = 3       # after this many rejected jumps, believe the new lane
     width_smoothing: float = 0.2
@@ -98,7 +103,8 @@ class Params:
     min_center_points: int = 5
 
     # --- steering (cm) ---
-    steer_lookahead_cm: float = 25.0
+    steer_lookahead_cm: float = 20.0
+    near_window_cm: float = 25.0      # the lane counts as found only with center points this near
     speed_lookahead_cm: float = 60.0
     wheelbase_cm: float = 7.0
     camera_to_rear_axle_cm: float = 4.0
@@ -152,7 +158,7 @@ def _is_number(value) -> bool:
 # values that must be > 0 (sizes, steps, distances, counts)
 _POSITIVE = {
     "bev_px_per_cm", "bev_width_cm", "bev_length_cm", "row_step_px", "line_diff_threshold",
-    "surface_patch_frac", "steer_lookahead_cm", "speed_lookahead_cm", "wheelbase_cm", "max_steer_deg",
+    "surface_patch_frac", "steer_lookahead_cm", "near_window_cm", "speed_lookahead_cm", "wheelbase_cm", "max_steer_deg",
     "poly_degree", "min_center_points", "recover_frames", "edge_min_len_frac", "dash_max_len_frac",
     "dash_max_thick_frac", "startup_width_frac_of_bev", "turn_commit_drop", "turn_commit_s",
     "turn_commit_speed",

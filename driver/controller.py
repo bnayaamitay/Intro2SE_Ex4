@@ -93,7 +93,7 @@ class Controller:
         A clear turn the other way is believed (an S-bend), and so are both edges."""
         last = self.last.wheel - WHEEL_CENTER
         if (self.turn_blocked or abs(last) < self.p.turn_commit_wheel
-                or lane.confidence == Confidence.BOTH_EDGES):
+                or lane.confidence >= Confidence.DASHES):
             return False
         wanted = self._wanted_wheel(lane)
         if wanted is None:
@@ -116,7 +116,7 @@ class Controller:
             self.agree_frames += 1
         else:
             self.agree_frames = 0
-        if (lane.confidence == Confidence.BOTH_EDGES or t - self.turn_since > p.turn_commit_s
+        if (lane.confidence >= Confidence.DASHES or t - self.turn_since > p.turn_commit_s
                 or self.agree_frames >= p.recover_frames):
             self.turn_since = None
             self.turn_blocked = True
