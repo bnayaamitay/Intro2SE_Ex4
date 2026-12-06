@@ -169,8 +169,10 @@ The three track sources:
 3. **Random A0 generator (the main source):** smooth closed loops from random control
    points, fitted inside an A0 sheet (portrait or landscape) with a margin of half the road
    width plus a few cm from the paper edge. Limits so they stay drivable: a minimum turn
-   radius on the centerline of 20 cm (Claude's call: the car's tightest circle at 30°
-   steering and 7 cm wheelbase is about 12 cm, plus margin), no self-crossing, enough room
+   radius on the centerline of 15 cm (Claude's call: the car's tightest circle at 30°
+   steering and 7 cm wheelbase is about 12 cm, plus margin; 20 cm was tried first, but an
+   A0 sheet leaves only about 55 cm across for the centerline, so almost only rectangles
+   fit), no self-crossing, enough room
    between neighbouring sections that they do not touch, road width varying by up to ±15 %
    along the lap. Shapes range from a simple oval to S-bends and hairpins. Style: white
    paper 80 % of the time, dark mat 20 % (Claude's call: the dark mat stays in the mix

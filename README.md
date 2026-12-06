@@ -63,6 +63,7 @@ can run it.
 drive.py                          # run the driver on a video -> overlay video + CSV
 core/controls.py                  # shared control units: wheel, speed, CSV row, car packet
 driver/                           # the lane-following driver (frame in -> wheel, speed out)
+sim/                              # the race simulator: tracks, car, camera, race (python -m sim.run)
 tests/                            # pytest tests (run: python -m pytest)
 starter/beginner_car_control.py   # course starting point: connect to the car and drive it with the keyboard
 docs/                             # design notes and plans
@@ -137,6 +138,54 @@ What this means:
 - Many `LOST` frames are moments where the (manually driven) car left the mat or looked at
   the floor; the driver then holds the wheel and slows down, as designed.
 - Tuning the parameters is the next step (training in the simulation).
+
+## Simulator (engine)
+
+The simulator drives the same driver code on simulated tracks, so the driver can be tested
+and tuned without the car. It draws the floor through the same camera model the driver
+uses, moves a small car model (steering that turns at a limited rate, speed that builds up,
+video and command delays) and keeps score: laps, best lap, leaving the track.
+Design: [docs/superpowers/specs/2026-12-06-simulator-design.md](docs/superpowers/specs/2026-12-06-simulator-design.md).
+
+```bash
+python -m sim.run --track dark_mat              # one 60 s race, no window
+python -m sim.run --track random:7 --record     # also save original video, overlay video and CSV
+```
+
+Tracks: `dark_mat` and `white_board` (traced from the reference footage), `oval`,
+`wide_oval` (a bigger oval with gentle turns, which the current driver can lap), and
+`random:<number>` (a random hand-drawn track on an A0 sheet; the same number is always the
+same track). A race ends at the first time the car leaves the track, as in the real rule.
+
+<p align="center">
+  <img src="docs/images/sim_vs_real.jpg" alt="Real FPV frames next to simulated ones" width="640">
+</p>
+
+The result line, for example on `wide_oval` (tightest turn about 31 cm radius):
+
+```
+laps 9 (9.51), best lap 6.2 s, off-track no, LOST 0% ONE_EDGE 39% DASHES 23% BOTH_EDGES 38%, 1500 frames in 22.8 s
+```
+
+`laps` counts full laps (the number in brackets includes the part of the current lap),
+`off-track` says whether and when the car left the road, then the share of frames per
+confidence level (as in the table above) and how long the run took.
+
+**Current limit: tight turns.** With default parameters the driver leaves the track in the
+first hairpin of the dark mat (after 2.2 s) and of the white board (after 1.4 s); their
+tightest turns are 13-19 cm radius. Turns of 30 cm radius and more are driven without
+leaving the track. Two things cause it:
+
+- In such a turn the road center leaves the camera's view: the low camera sees only about
+  11 cm to each side at 13 cm ahead.
+- The driver steers toward a point a fixed 25 cm ahead, and on a turn this tight there is no
+  center point that far forward. Even with perfect perception, that rule leaves the white
+  board.
+
+The sizes of the traced tracks come from the estimated camera height (6 cm), while the
+car's turning circle and the look-ahead are fixed in cm. So the real camera height, measured
+on the car, decides how tight these turns really are. Handling hairpins is the next step for
+the driver.
 
 ## Quick start: drive the car manually
 
