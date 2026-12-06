@@ -103,7 +103,7 @@ class Params:
     min_center_points: int = 5
 
     # --- steering (cm) ---
-    steer_lookahead_cm: float = 20.0
+    steer_lookahead_cm: float = 18.0
     near_window_cm: float = 25.0      # the lane counts as found only with center points this near
     speed_lookahead_cm: float = 60.0
     wheelbase_cm: float = 7.0
@@ -127,7 +127,7 @@ class Params:
     turn_commit_wheel: float = 30.0   # a turn is "tight" when |wheel - 50| is at least this (radius ~20 cm)
     turn_commit_drop: float = 12.0    # a sudden change of the wanted wheel by more than this starts it
     turn_commit_s: float = 0.8        # longest time it lasts
-    turn_commit_ramp: float = 3.0     # wheel units per frame added toward full lock meanwhile
+    turn_commit_ramp: float = 1.5     # wheel units per frame added toward full lock meanwhile
     turn_commit_speed: float = 20.0   # speed % cap meanwhile
 
     # --- cameras ---
