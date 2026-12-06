@@ -52,6 +52,7 @@ class SimParams:
     effects: bool = True
     bounce_pitch_deg: float = 0.5
     bounce_roll_deg: float = 0.7
+    bounce_smooth_s: float = 0.1        # how long the bounce takes to change (a sprung car)
     motion_blur: float = 0.35
     brightness_jitter: float = 0.15
     vignette: float = 0.25

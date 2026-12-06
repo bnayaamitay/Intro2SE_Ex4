@@ -10,8 +10,8 @@ and column u sees the floor point
 from the camera's ground point. Above the horizon is a picture of the lecture
 hall (sim/assets/backdrop.jpg, cut from a real FPV frame), turning with the car.
 
-render() adds what makes real frames messy: the camera bounces, blurs at
-speed, the light changes, the corners are darker, and the video is noisy and
+render() adds what makes real frames messy: the camera bounces (smoothly, more
+at speed, not at all when stopped), blurs at speed, the light changes, the corners are darker, and the video is noisy and
 JPEG-compressed. clean() is the same picture without any of that.
 """
 
@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 
 import cv2
 import numpy as np
@@ -47,6 +47,7 @@ class Camera:
         self.tex = texture
         self.rng = rng
         self.prev: Optional[np.ndarray] = None
+        self.pitch = self.roll = 0.0                     # current bounce, degrees
         self.brightness = float(rng.uniform(1 - sim.brightness_jitter, 1 + sim.brightness_jitter))
         self._build_floor_rays()
         self._build_mipmaps()
@@ -126,16 +127,28 @@ class Camera:
         frame[band] = (a * sky[band] + (1 - a) * frame[band]).astype(np.uint8)
         return frame
 
+    def bounce(self, speed_cm_s: float) -> Tuple[float, float]:
+        """Advance the camera bounce by one frame and return (pitch, roll) in degrees.
+
+        Like a camera on a sprung car: each frame moves on smoothly from the last one
+        (time constant bounce_smooth_s), its size grows with the speed, and a car that
+        stands still does not shake."""
+        p = self.p
+        keep = math.exp(-1.0 / (p.fps * p.bounce_smooth_s))
+        size = min(1.0, abs(speed_cm_s) / p.max_speed_cm_s) * math.sqrt(1 - keep * keep)
+        kick = self.rng.normal(0, 1, 2)
+        self.pitch = keep * self.pitch + size * p.bounce_pitch_deg * float(kick[0])
+        self.roll = keep * self.roll + size * p.bounce_roll_deg * float(kick[1])
+        return self.pitch, self.roll
+
     def render(self, state: CarState) -> np.ndarray:
         """The camera picture with bounce, blur, light, vignette, noise and JPEG."""
         frame = self.clean(state)
         p = self.p
         if not p.effects:
             return frame
-        speed_frac = min(1.0, state.speed / p.max_speed_cm_s)
-        shake = 0.5 + speed_frac
-        pitch = float(self.rng.normal(0, p.bounce_pitch_deg * shake))
-        roll = float(self.rng.normal(0, p.bounce_roll_deg * shake))
+        speed_frac = min(1.0, abs(state.speed) / p.max_speed_cm_s)
+        pitch, roll = self.bounce(state.speed)
         m = cv2.getRotationMatrix2D((FRAME_WIDTH / 2, FRAME_HEIGHT / 2), roll, 1.0)
         m[1, 2] += p.focal_px * math.tan(math.radians(pitch))
         frame = cv2.warpAffine(frame, m, (FRAME_WIDTH, FRAME_HEIGHT), borderMode=cv2.BORDER_REFLECT)

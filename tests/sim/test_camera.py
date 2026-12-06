@@ -64,3 +64,45 @@ def test_render_is_fast_enough():
     t0 = time.perf_counter()
     for _ in range(20): cam.render(s)
     assert (time.perf_counter() - t0) / 20 < 0.015              # spec target 5 ms; lenient for CI noise
+
+
+def bouncing_camera(**kw):
+    return Camera(SimParams(**kw), render_texture(straight(), 4.0, 0), np.random.default_rng(0))
+
+
+def test_a_stopped_car_does_not_shake():
+    cam = bouncing_camera()
+    for _ in range(50):
+        pitch, roll = cam.bounce(0.0)
+    assert (pitch, roll) == (0.0, 0.0)
+
+
+def test_bounce_is_smooth_not_a_new_random_tilt_every_frame():
+    cam = bouncing_camera(bounce_pitch_deg=1.0, bounce_roll_deg=1.0)
+    full = cam.p.max_speed_cm_s
+    pitch = np.array([cam.bounce(full)[0] for _ in range(2000)])
+    assert np.std(pitch) == pytest.approx(1.0, rel=0.2)             # the set size at full speed
+    assert np.std(np.diff(pitch)) < 0.9 * np.std(pitch)              # neighbours are alike
+
+
+def test_bounce_grows_with_speed():
+    slow, fast = bouncing_camera(), bouncing_camera()
+    s = [slow.bounce(0.2 * slow.p.max_speed_cm_s)[1] for _ in range(1000)]
+    f = [fast.bounce(fast.p.max_speed_cm_s)[1] for _ in range(1000)]
+    assert np.std(s) < 0.5 * np.std(f)
+
+
+def test_driving_shake_is_like_the_real_videos():
+    # frame-to-frame vertical jump of the picture above the horizon, as measured on the
+    # reference FPV videos: median 0.1-0.3 px, 90% of frames up to 1.3-2.0 px
+    import cv2
+    from sim.race import Race
+    from sim.track import load_track
+    race = Race(load_track("dark_mat"), SimParams(), seed=0)
+    jumps, prev = [], None
+    for k in range(200):
+        g = cv2.cvtColor(race.step().frame, cv2.COLOR_BGR2GRAY)[20:170].astype(np.float32)
+        if prev is not None and k > 10:
+            jumps.append(abs(cv2.phaseCorrelate(prev, g)[0][1]))
+        prev = g
+    assert np.median(jumps) <= 0.4 and np.percentile(jumps, 90) <= 2.0
