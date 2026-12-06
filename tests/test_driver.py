@@ -20,12 +20,12 @@ def drive(d, img, n=10):
 def test_straight_road_drives_straight():
     r = drive(Driver(P), frame())
     assert r.confidence == Confidence.BOTH_EDGES
-    assert r.command.wheel == pytest.approx(90, abs=4) and r.command.speed > 0
+    assert r.command.wheel == pytest.approx(50, abs=2) and r.command.speed > 0
 
 def test_right_curve_steers_right():
     R = 50.0
     r = drive(Driver(P), frame(center_cm=lambda f: R - math.sqrt(max(R * R - (f - 8) ** 2, 0))))
-    assert r.command.wheel > 95
+    assert r.command.wheel > 52
 
 @pytest.mark.parametrize("size", [(848, 478), (1920, 1080), (360, 640)])
 def test_any_input_size(size):

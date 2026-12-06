@@ -4,10 +4,9 @@ Shared control units for the whole project.
 Every part of the project (simulation, controller, video overlay, CSV log and
 the real car) talks about driving in the same two numbers:
 
-    wheel   0 .. 180    90 = straight, 0 = full left, 180 = full right
-                        (think of a half clock in front of the car:
-                         9 o'clock = 0, 12 o'clock = 90, 3 o'clock = 180).
-                        It is a scale, not the real angle of the wheels.
+    wheel   0 .. 100    50 = straight, above 50 = right, below 50 = left
+                        (0 = full left, 100 = full right), as in the
+                        assignment's example "Wheel: 55%" = a bit right.
 
     speed   0 .. 100    percent of the calibrated max speed, 0 = stopped.
                         No reverse.
@@ -25,8 +24,8 @@ from typing import Optional
 
 # --- Control ranges ---------------------------------------------------------
 WHEEL_MIN = 0
-WHEEL_CENTER = 90
-WHEEL_MAX = 180
+WHEEL_CENTER = 50
+WHEEL_MAX = 100
 
 SPEED_MIN = 0
 SPEED_MAX = 100
@@ -71,14 +70,9 @@ class Command:
         return cls(wheel=WHEEL_CENTER, speed=SPEED_MIN)
 
 
-def wheel_to_percent(wheel: float) -> float:
-    """0..180 wheel scale as a percent (90 -> 50%), as the assignment shows it."""
-    return wheel / WHEEL_MAX * 100
-
-
 def overlay_text(cmd: Command) -> tuple[str, str]:
-    """The two text lines drawn on the video, e.g. ("Wheel: 99° (55%)", "Speed: 60%")."""
-    wheel_line = f"Wheel: {round(cmd.wheel)}° ({round(wheel_to_percent(cmd.wheel))}%)"
+    """The two text lines drawn on the video, e.g. ("Wheel: 55%", "Speed: 60%")."""
+    wheel_line = f"Wheel: {round(cmd.wheel)}%"
     speed_line = f"Speed: {round(cmd.speed)}%"
     return wheel_line, speed_line
 
@@ -104,8 +98,8 @@ def csv_row(
 #
 # Calibration: fill these in once we test the real car.
 STEERING_BYTE_LEFT = 0x40    # byte sent for wheel = 0
-STEERING_BYTE_CENTER = 0x80  # byte sent for wheel = 90
-STEERING_BYTE_RIGHT = 0xC0   # byte sent for wheel = 180
+STEERING_BYTE_CENTER = 0x80  # byte sent for wheel = 50
+STEERING_BYTE_RIGHT = 0xC0   # byte sent for wheel = 100
 STEERING_REVERSED = False    # set True if the car turns the wrong way
 THROTTLE_STOP_BYTE = 0x80    # byte sent for speed = 0
 SPEED_MAX_BYTE = 0xA0        # byte sent for speed = 100 (start low, raise after testing)
@@ -124,10 +118,10 @@ def _to_byte(value: float) -> int:
 
 
 def wheel_to_byte(wheel: float, reversed_: Optional[bool] = None) -> int:
-    """Wheel 0..180 -> steering byte.
+    """Wheel 0..100 -> steering byte.
 
-    Two straight pieces: 0..90 goes LEFT -> CENTER and 90..180 goes CENTER -> RIGHT,
-    so wheel 90 is always exactly STEERING_BYTE_CENTER, even if the calibrated range
+    Two straight pieces: 0..50 goes LEFT -> CENTER and 50..100 goes CENTER -> RIGHT,
+    so wheel 50 is always exactly STEERING_BYTE_CENTER, even if the calibrated range
     is not symmetric. Reversed swaps the two ends. reversed_=None uses STEERING_REVERSED.
     """
     if reversed_ is None:

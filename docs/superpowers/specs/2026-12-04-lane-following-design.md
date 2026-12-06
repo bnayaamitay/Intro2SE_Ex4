@@ -161,7 +161,7 @@ What they show:
 ### Steering
 
 Pure pursuit: pick a point on the center curve a fixed distance ahead of the car (a
-parameter), steer toward it, and convert the steering angle to `wheel` 0–180 through a gain
+parameter), steer toward it, and convert the steering angle to `wheel` 0–100 (50 straight) through a gain
 and a maximum steering angle (parameters). `Command` clamps the result.
 
 `center_offset` for the CSV (defined in `core/controls.py` as −1 … +1, empty when no lane)
@@ -216,7 +216,7 @@ A command-line runner for non-CS students, e.g. `python drive.py --video 4.mp4`:
   rate (the assignment asks for this); `time` = frame index ÷ the video's fps;
 - writes `output/<name>_overlay.mp4`: the original view (not the bird's-eye) with the
   center curve projected back and drawn in yellow, plus the two lines from
-  `core.controls.overlay_text` (e.g. `Wheel: 99° (55%)`, `Speed: 60%`) and the confidence;
+  `core.controls.overlay_text` (e.g. `Wheel: 55%`, `Speed: 60%`) and the confidence;
 - writes `output/<name>.csv` with `core.controls.csv_row` per frame;
 - optional live window, and an optional debug view (bird's-eye with tracked lines) to help
   tuning;
@@ -233,7 +233,7 @@ A command-line runner for non-CS students, e.g. `python drive.py --video 4.mp4`:
   along it (hand-drawn track); and the same scene drawn at two different road widths, which
   must both work with the same parameters. Each asserts the center found (within a
   tolerance) and the confidence level.
-- **Controller tests** with no images: straight center → wheel 90; center to the right →
+- **Controller tests** with no images: straight center → wheel 50; center to the right →
   wheel > 90; high curvature → lower speed; speed rises at most the rate limit per frame and
   drops at once; lane lost → memory mode, then `Command.stop()` after the timeout.
 - **Reference-video check** (manual, documented in the README): run the runner on the

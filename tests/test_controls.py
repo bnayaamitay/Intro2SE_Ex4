@@ -1,10 +1,10 @@
 import math, pytest
-from core.controls import Command, wheel_to_percent, overlay_text, csv_row, CSV_COLUMNS
+from core.controls import Command, overlay_text, csv_row, CSV_COLUMNS
 
 def test_defaults_are_straight_and_stopped():
-    assert Command() == Command(wheel=90, speed=0) == Command.stop()
+    assert Command() == Command(wheel=50, speed=0) == Command.stop()
 
-@pytest.mark.parametrize("wheel,expected", [(-30, 0), (500, 180), (45, 45)])
+@pytest.mark.parametrize("wheel,expected", [(-30, 0), (500, 100), (45, 45)])
 def test_wheel_is_clamped(wheel, expected):
     assert Command(wheel=wheel).wheel == expected
 
@@ -19,19 +19,16 @@ def test_non_finite_values_raise(bad):
     with pytest.raises(ValueError):
         Command(speed=bad)
 
-def test_wheel_to_percent():
-    assert wheel_to_percent(0) == 0
-    assert wheel_to_percent(90) == 50
-    assert wheel_to_percent(180) == 100
-    assert wheel_to_percent(99) == pytest.approx(55)
+def test_default_command_is_straight():
+    assert Command().wheel == 50
 
 def test_overlay_text_matches_assignment_format():
-    assert overlay_text(Command(wheel=99, speed=60)) == ("Wheel: 99° (55%)", "Speed: 60%")
+    assert overlay_text(Command(wheel=55, speed=60)) == ("Wheel: 55%", "Speed: 60%")
 
 def test_csv_row_has_exact_columns():
-    row = csv_row(1.5, 45, Command(wheel=99, speed=60), center_offset=-0.25)
+    row = csv_row(1.5, 45, Command(wheel=55, speed=60), center_offset=-0.25)
     assert tuple(row) == CSV_COLUMNS == ("time", "frame", "wheel", "speed", "center_offset")
-    assert row == {"time": 1.5, "frame": 45, "wheel": 99, "speed": 60, "center_offset": -0.25}
+    assert row == {"time": 1.5, "frame": 45, "wheel": 55, "speed": 60, "center_offset": -0.25}
 
 def test_csv_row_missing_center_is_empty_not_zero():
     assert csv_row(0.0, 0, Command())["center_offset"] == ""

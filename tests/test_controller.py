@@ -11,11 +11,11 @@ def lane(x_cm=0.0, kappa=0.0, conf=Confidence.BOTH_EDGES):
         return LaneEstimate(np.zeros((0, 2)), conf, None, None, 0.0, 30.0)
     return LaneEstimate(np.zeros((5, 2)), conf, x_cm / 40, (x_cm, P.steer_lookahead_cm), kappa, 30.0)
 
-def test_straight_ahead_is_wheel_90():
-    assert steer_to_wheel((0.0, 25.0), P) == pytest.approx(90.0)
+def test_straight_ahead_is_wheel_50():
+    assert steer_to_wheel((0.0, 25.0), P) == pytest.approx(50.0)
 
 def test_target_right_turns_right_and_left_turns_left():
-    assert steer_to_wheel((5.0, 25.0), P) > 90 > steer_to_wheel((-5.0, 25.0), P)
+    assert steer_to_wheel((5.0, 25.0), P) > 50 > steer_to_wheel((-5.0, 25.0), P)
 
 def test_speed_table_matches_spec_examples():
     assert speed_for_curvature(0.0, P) == 70.0

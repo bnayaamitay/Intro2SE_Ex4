@@ -7,3 +7,6 @@ __pycache__/
 *.mp4
 *.avi
 output/
+
+# local brainstorming / plan-execution scratch
+.superpowers/

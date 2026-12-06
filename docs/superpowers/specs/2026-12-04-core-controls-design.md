@@ -28,6 +28,9 @@ same controller can drive the simulation and the real car without changes.
 
 ### Wheel: 0–180, 90 = straight (user's decision)
 
+> **Superseded on 2026-12-06** by [2026-12-06-wheel-percent-design.md](2026-12-06-wheel-percent-design.md):
+> `wheel` is now 0–100, 50 = straight, above 50 = right, overlay `Wheel: 55%`.
+
 - `wheel` is a number from 0 to 180, servo-style.
 - 90 = straight. Increases clockwise when picturing a half circle in front of the car:
   0 = full left (9 o'clock), 90 = straight (12 o'clock), 180 = full right (3 o'clock).

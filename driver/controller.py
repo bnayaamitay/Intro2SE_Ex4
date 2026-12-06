@@ -18,24 +18,25 @@ from typing import Optional, Tuple
 
 import numpy as np
 
-from core.controls import Command
+from core.controls import WHEEL_CENTER, WHEEL_MAX, Command
 from driver.lane import Confidence, LaneEstimate
 from driver.params import Params
 
 
 def steer_to_wheel(target_cm: Tuple[float, float], params: Params) -> float:
-    """Wheel (90 = straight, higher = right) that steers toward target_cm.
+    """Wheel (50 = straight, higher = right) that steers toward target_cm.
 
     target_cm is (lateral cm, + right; forward cm from the camera). Not clamped
-    here: Command clamps it to 0..180.
+    here: Command clamps it to 0..100.
     """
     x, forward = target_cm
     y = forward + params.camera_to_rear_axle_cm
     dist2 = x * x + y * y
     if dist2 <= 0:
-        return 90.0
+        return float(WHEEL_CENTER)
     delta = math.degrees(math.atan(2 * params.wheelbase_cm * x / dist2))
-    return 90.0 + params.steer_gain * (delta / params.max_steer_deg) * 90.0
+    half = WHEEL_MAX - WHEEL_CENTER
+    return WHEEL_CENTER + params.steer_gain * (delta / params.max_steer_deg) * half
 
 
 def speed_for_curvature(kappa: float, params: Params) -> float:

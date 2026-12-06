@@ -1,18 +1,18 @@
 import importlib.util, pathlib, pytest
 from core.controls import Command, wheel_to_byte, speed_to_byte, build_packet
 
-@pytest.mark.parametrize("wheel,byte", [(0, 0x40), (90, 0x80), (180, 0xC0), (99, 134)])
+@pytest.mark.parametrize("wheel,byte", [(0, 0x40), (50, 0x80), (100, 0xC0), (55, 134)])
 def test_wheel_to_byte(wheel, byte):
     assert wheel_to_byte(wheel) == byte
 
 def test_wheel_to_byte_rounds_not_truncates():
-    assert wheel_to_byte(99.6) == 135  # 64 + 99.6 * 128/180 = 134.83
-    assert isinstance(wheel_to_byte(99.6), int)
+    assert wheel_to_byte(55.4) == 135  # 128 + 5.4 * 64/50 = 134.9
+    assert isinstance(wheel_to_byte(55.4), int)
 
 def test_wheel_reversed():
     assert wheel_to_byte(0, reversed_=True) == 0xC0
-    assert wheel_to_byte(180, reversed_=True) == 0x40
-    assert wheel_to_byte(90, reversed_=True) == 0x80
+    assert wheel_to_byte(100, reversed_=True) == 0x40
+    assert wheel_to_byte(50, reversed_=True) == 0x80
 
 @pytest.mark.parametrize("speed,byte", [(0, 0x80), (100, 0xA0), (60, 147)])
 def test_speed_to_byte(speed, byte):
@@ -34,7 +34,7 @@ def _load_starter():
     spec.loader.exec_module(mod)
     return mod
 
-@pytest.mark.parametrize("cmd", [Command(), Command(wheel=0, speed=100), Command(wheel=137, speed=33)])
+@pytest.mark.parametrize("cmd", [Command(), Command(wheel=0, speed=100), Command(wheel=76, speed=33)])
 def test_packet_matches_starter_script(cmd):
     starter = _load_starter()  # needs opencv-python installed (it imports cv2)
     expected = starter.build_packet(wheel_to_byte(cmd.wheel), speed_to_byte(cmd.speed))
@@ -56,15 +56,15 @@ def test_calibration_constants_are_read_at_call_time(monkeypatch):
 def test_wheel_90_is_center_even_with_asymmetric_range(monkeypatch):
     monkeypatch.setattr(controls, "STEERING_BYTE_LEFT", 0x48)
     assert wheel_to_byte(0) == 0x48
-    assert wheel_to_byte(90) == 0x80
-    assert wheel_to_byte(180) == 0xC0
+    assert wheel_to_byte(50) == 0x80
+    assert wheel_to_byte(100) == 0xC0
     assert wheel_to_byte(0, reversed_=True) == 0xC0
-    assert wheel_to_byte(180, reversed_=True) == 0x48
+    assert wheel_to_byte(100, reversed_=True) == 0x48
 
 
 def test_wheel_90_follows_calibrated_center(monkeypatch):
     monkeypatch.setattr(controls, "STEERING_BYTE_CENTER", 0x84)
-    assert wheel_to_byte(90) == 0x84
+    assert wheel_to_byte(50) == 0x84
     assert wheel_to_byte(0) == 0x40
     assert wheel_to_byte(180) == 0xC0
 
