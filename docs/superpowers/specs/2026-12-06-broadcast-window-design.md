@@ -148,9 +148,13 @@ for a first view, issue #9).
 - **Camera shake** was a new random tilt every frame, even with the car stopped, about twice
   the frame-to-frame jump of the reference videos. It is now smooth (`bounce_smooth_s` =
   0.1 s), grows with speed and is zero when stopped; the sizes are unchanged and land at the
-  top of the measured real range (median about 0.3 px). With it the white board closed-loop
-  run failed (the driver had partly relied on the old jitter); the driver is fixed on this
-  branch (user's choice).
+  top of the measured real range (median about 0.3 px). With it the driver lapped the white
+  board on only 3 of 20 seeds (it had partly relied on the old jitter). Changed on this
+  branch (user's choice), judged over 20 seeds per track: steering point 20 → 18 cm, a gentler
+  turn memory (`turn_commit_ramp` 3 → 1.5), and the confidence taken from the nearest rows
+  that see both edges when every row up to the steering point is out of view. Result: white
+  board 11/20, dark mat 18/20 (was 12/20), ovals 20/20; real videos not worse. Seed 0 of the
+  white board still fails, so its closed-loop test is `xfail` again (user's choice); issue #10.
 
 ## Timing and recording
 

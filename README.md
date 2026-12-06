@@ -124,10 +124,10 @@ FPV videos from the course folder, default parameters, estimated calibrations
 
 | Video | Track | Frames | Whole run fps | BOTH_EDGES | DASHES | ONE_EDGE | LOST |
 |---|---|---|---|---|---|---|---|
-| `2026110811243200.mp4` | dark mat | 893 | 31 | 0% | 56% | 33% | 11% |
-| `2026110811251900.mp4` | dark mat | 712 | 39 | 0% | 47% | 40% | 12% |
-| `2026110811270800.mp4` | dark mat | 736 | 39 | 0% | 55% | 35% | 10% |
-| `4.mp4` | white board | 818 | 73 | 46% | 7% | 46% | 0% |
+| `2026110811243200.mp4` | dark mat | 893 | 28 | 0% | 58% | 31% | 11% |
+| `2026110811251900.mp4` | dark mat | 712 | 28 | 0% | 55% | 34% | 11% |
+| `2026110811270800.mp4` | dark mat | 736 | 28 | 1% | 57% | 32% | 10% |
+| `4.mp4` | white board | 818 | 51 | 47% | 8% | 44% | 0% |
 
 What this means:
 
@@ -166,7 +166,7 @@ same track). A race ends at the first time the car leaves the track, as in the r
 The result line, for example on `wide_oval` (tightest turn about 31 cm radius):
 
 ```
-laps 5 (5.97), best lap 9.7 s, off-track no, LOST 0% ONE_EDGE 39% DASHES 26% BOTH_EDGES 35%, 1500 frames in 23.6 s
+laps 6 (6.34), best lap 8.6 s, off-track no, LOST 0% ONE_EDGE 35% DASHES 28% BOTH_EDGES 37%, 1500 frames in 31.4 s
 ```
 
 `laps` counts full laps (the number in brackets includes the part of the current lap),
@@ -178,28 +178,32 @@ each side at 13 cm ahead, and in a 180° turn the road after the turn is out of 
 driver handles this as follows:
 
 - with one edge seen, the center is half a road width along the edge's normal, not sideways;
-- it steers toward the point of the center line 20 cm *away* (not 20 cm straight ahead);
+- it steers toward the point of the center line 18 cm *away* (not 18 cm straight ahead;
+  a short look-ahead cuts tight turns less);
   where the rows of the top-down view stop cutting across the road, it follows the road
   along its own direction to find that point;
 - the road width is measured across the road and only from parallel edges, edge pairs that
   are not parallel are ignored, and the center line is cut where it jumps sideways (a sign
   that the scan switched to another piece of road);
-- turn memory: when the lane suddenly jumps toward straight in the middle of a hairpin, it
-  keeps turning the same way, slowly, for up to 0.8 s until the lane agrees again.
+- turn memory: when the lane suddenly jumps toward straight in the middle of a hairpin (a
+  wheel of 80 or more for a few frames), it keeps turning the same way, slowly, for up to
+  0.8 s until the lane agrees again.
 
 Results in the simulator (60 s, default parameters):
 
 | Track | Tightest turn | Result |
 |---|---|---|
-| `wide_oval` | ~31 cm | 5 laps, best lap 9.7 s, never off the track |
-| `oval` (A0) | ~16 cm | 6 laps, best lap 8.6 s, never off the track |
-| `dark_mat` | ~14 cm | 1 lap (1.67), best lap 36.1 s, never off the track |
-| `white_board` | ~13 cm | 1 lap (1.52), best lap 12.0 s, off the track at 17.8 s |
+| `wide_oval` | ~31 cm | 6 laps, best lap 8.6 s, never off the track |
+| `oval` (A0) | ~16 cm | 7 laps, best lap 7.9 s, never off the track |
+| `dark_mat` | ~14 cm | 1 lap (1.75), best lap 30.6 s, off the track at 57.4 s |
+| `white_board` | ~13 cm | no lap (0.53), off the track at 6.6 s |
 
-Over 10 random seeds per track (drawing details, steering offset, noise), one lap without
-leaving the track succeeds 10/10 on both ovals, 9/10 on the dark mat and 6/10 on the white
-board. The white board failures are in the S of a hairpin into a 13 cm one and at a corner
-where the car looks past the edge of the sheet; there pure pursuit has almost no room left.
+A single run depends a lot on chance (drawing details, steering offset, noise), so the
+driver is judged over 20 seeds per track: one lap without leaving the track succeeds 20/20
+on both ovals, 18/20 on the dark mat and 11/20 on the white board. The white board failures
+are in the S of a hairpin into a 13 cm one and at a corner where the car looks past the edge
+of the sheet; there pure pursuit has almost no room left (issue #10). The camera shake
+matches the reference videos: smooth, growing with speed, none when the car stands still.
 Turn speeds are still low, so the lap times are slow; the tuner (the next part of the
 simulator) is meant to raise them. Details:
 [docs/superpowers/specs/2026-12-06-tight-turns-design.md](docs/superpowers/specs/2026-12-06-tight-turns-design.md).
