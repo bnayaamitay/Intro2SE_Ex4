@@ -187,7 +187,7 @@ Results in the simulator (60 s, default parameters):
 | `wide_oval` | ~31 cm | 6 laps, best lap 8.9 s, never off the track |
 | `oval` (A0) | ~16 cm | 7 laps, best lap 7.8 s, never off the track |
 | `dark_mat` | ~14 cm | off the track after 14.3 s (38% of a lap) |
-| `white_board` | ~13 cm | off the track after 6.0 s (43% of a lap) |
+| `white_board` | ~13 cm | off the track after 6.2 s (45% of a lap) |
 
 On the dark mat and the white board the car still leaves the track after two tight corners
 in a row: past the hairpin the lane finder locks onto the wrong piece of road. The results

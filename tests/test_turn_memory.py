@@ -56,3 +56,36 @@ def test_new_params_must_be_positive(tmp_path, key):
     with pytest.raises(ValueError, match=key):
         load_params(tmp_path / "p.json")
 
+
+def test_lost_for_good_stops_after_turn_memory_then_memory_mode():
+    c = Controller(P)
+    _, t = into_turn(c)
+    limit = t + P.turn_commit_s + P.memory_timeout_s + 0.1
+    k, cmd, restarted = 0, None, False
+    ended = None
+    while t + k * 0.04 <= limit + 0.2:
+        now = t + k * 0.04
+        cmd = c.step(lane(0, 0, Confidence.LOST), now)
+        if ended is None and not c.in_turn_memory and k > 0:
+            ended = now
+        if ended is not None and c.in_turn_memory:
+            restarted = True
+        k += 1
+    assert not restarted and cmd.speed == 0.0
+
+def test_lane_returning_with_a_normal_hairpin_wheel_ends_the_memory():
+    c = Controller(P)
+    turn, t = into_turn(c)                               # wheel ~83
+    for i in range(12):                                  # ramps to full lock, memory still on
+        c.step(lane(1.0, 25.0), t + i * 0.04)
+    assert c.in_turn_memory
+    t += 12 * 0.04
+    for i in range(P.recover_frames):                    # lane asks for a normal hairpin wheel again
+        c.step(lane(12.0, 18.0), t + i * 0.04)
+    assert not c.in_turn_memory
+
+def test_a_clear_reversal_is_followed_at_once():
+    c = Controller(P)
+    _, t = into_turn(c)
+    cmd = c.step(lane(-15.0, 15.0), t)                   # one edge, but clearly the other way
+    assert not c.in_turn_memory and cmd.wheel < 50

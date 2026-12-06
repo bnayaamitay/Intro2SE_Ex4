@@ -60,7 +60,9 @@ class Controller:
         self.good_frames = 0
         self.turn_since: Optional[float] = None   # time the turn memory started, None = off
         self.turn_wheel = float(WHEEL_CENTER)
+        self.turn_start_wheel = float(WHEEL_CENTER)
         self.agree_frames = 0
+        self.turn_blocked = False   # after a turn memory, no new one before a normal command
 
     @property
     def in_turn_memory(self) -> bool:
@@ -87,35 +89,46 @@ class Controller:
         return steer_to_wheel(lane.target_cm, self.p)
 
     def _starts_turn_memory(self, lane: LaneEstimate) -> bool:
-        """In a tight turn, the lane suddenly says "less turning" (or is lost)."""
+        """In a tight turn, the lane suddenly says "less turning" (or is lost).
+        A clear turn the other way is believed (an S-bend), and so are both edges."""
         last = self.last.wheel - WHEEL_CENTER
-        if abs(last) < self.p.turn_commit_wheel or lane.confidence == Confidence.BOTH_EDGES:
+        if (self.turn_blocked or abs(last) < self.p.turn_commit_wheel
+                or lane.confidence == Confidence.BOTH_EDGES):
             return False
         wanted = self._wanted_wheel(lane)
         if wanted is None:
             return True
-        return (wanted - self.last.wheel) * math.copysign(1.0, last) < -self.p.turn_commit_drop
+        side = math.copysign(1.0, last)
+        if side * (wanted - WHEEL_CENTER) <= -self.p.turn_commit_wheel:
+            return False                                    # clearly the other way
+        return side * (wanted - self.last.wheel) < -self.p.turn_commit_drop
 
     def _turn_memory(self, lane: LaneEstimate, t: float) -> Optional[Command]:
         """The command while the turn memory is on, or None when it just ended."""
         p = self.p
+        side = math.copysign(1.0, self.turn_start_wheel - WHEEL_CENTER)
         wanted = self._wanted_wheel(lane)
-        if wanted is not None and abs(wanted - self.turn_wheel) <= p.turn_commit_drop:
+        if lane.confidence == Confidence.LOST:
+            self.good_frames = 0
+        # the lane "agrees" when it turns the same way at least about as much as when we started
+        start = side * (self.turn_start_wheel - WHEEL_CENTER)
+        if wanted is not None and side * (wanted - WHEEL_CENTER) >= start - p.turn_commit_drop:
             self.agree_frames += 1
         else:
             self.agree_frames = 0
         if (lane.confidence == Confidence.BOTH_EDGES or t - self.turn_since > p.turn_commit_s
                 or self.agree_frames >= p.recover_frames):
             self.turn_since = None
+            self.turn_blocked = True
             return None
-        side = math.copysign(1.0, self.turn_wheel - WHEEL_CENTER)
         self.turn_wheel = min(WHEEL_MAX, max(0.0, self.turn_wheel + side * p.turn_commit_ramp))
         return Command(wheel=self.turn_wheel, speed=min(self.last.speed, p.turn_commit_speed))
 
     def step(self, lane: LaneEstimate, t: float) -> Command:
         """The command for this frame (t = time in seconds)."""
         if self.turn_since is None and self._starts_turn_memory(lane):
-            self.turn_since, self.turn_wheel, self.agree_frames = t, self.last.wheel, 0
+            self.turn_since, self.agree_frames = t, 0
+            self.turn_wheel = self.turn_start_wheel = self.last.wheel
         if self.turn_since is not None:
             held = self._turn_memory(lane, t)
             if held is not None:
@@ -137,4 +150,5 @@ class Controller:
         target = min(speed_for_curvature(lane.curvature, self.p), self._cap(lane.confidence))
         speed = min(target, self.last.speed + self.p.speed_rise_per_frame)
         self.last = Command(wheel=wheel, speed=speed)
+        self.turn_blocked = False                       # a normal command: memory may start again
         return self.last
