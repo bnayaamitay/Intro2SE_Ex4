@@ -1,7 +1,7 @@
 # Simulator: broadcast window and manual driving
 
 Date: 2026-12-06
-Status: draft for approval
+Status: approved in conversation (2026-12-06)
 Issue: #7
 Builds on: [2026-12-06-simulator-design.md](2026-12-06-simulator-design.md), sections
 "Broadcast window (option B)" and "Recording". Where this document differs from those

@@ -37,7 +37,8 @@ in 1 minute without leaving the lane. Nobody touches the controls while it drive
 **Before we get a car** we have to show items 4–6: the yellow lane-center overlay with
 the controls printed on a real FPV video, and the same controller driving in a simulation.
 
-**Out of scope:** reverse driving, obstacle avoidance, other cars on the track.
+**Out of scope:** reverse driving by the driver (manual driving in the simulator may
+reverse), obstacle avoidance, other cars on the track.
 
 ## How it will work (plan)
 
@@ -61,6 +62,7 @@ can run it.
 
 ```
 drive.py                          # run the driver on a video -> overlay video + CSV
+simulate.py                       # the race broadcast window (watch the driver, or drive)
 core/controls.py                  # shared control units: wheel, speed, CSV row, car packet
 driver/                           # the lane-following driver (frame in -> wheel, speed out)
 sim/                              # the race simulator: tracks, car, camera, race (python -m sim.run)
@@ -205,6 +207,40 @@ simulator) is meant to raise them. Details:
 The sizes of the traced tracks come from the estimated camera height (6 cm), while the
 car's turning circle and the look-ahead are fixed in cm. So the real camera height, measured
 on the car, decides how tight these turns really are.
+
+## Simulator: broadcast window
+
+```bash
+python simulate.py                                  # dark mat, the driver drives
+python simulate.py --track white_board --params my_params.json
+python simulate.py --track random:7 --record        # also save videos + CSV in output/
+```
+
+The simulated camera fills the window, with the yellow lane center the driver found. On top:
+the lap, best lap, race clock and the driver's confidence; a map of the track with the car
+and its trail; a speed gauge and a steering wheel (both in percent, `R` for reverse).
+Leaving the road shows "OFF TRACK" and puts the car back on the center line, stopped, so
+the race goes on. Needs `pygame` (in `requirements.txt`).
+
+<p align="center">
+  <img src="docs/images/broadcast.png" alt="The broadcast window on the dark mat" width="640">
+</p>
+
+| Key | Action |
+|---|---|
+| `M` | switch Auto (the driver) / Manual (you) |
+| `W` / `S` | manual: speed up / slow down while held; below 0 the car reverses (up to 30 %) |
+| `A` / `D` | manual: steer left / right while held; back to straight when released |
+| `R` | restart the race on the same track |
+| `T` | next track: dark mat, white board, then `random:1`, `random:2`, ... |
+| `V` | start / stop recording (same files as `python -m sim.run --record`) |
+| `P` | quick pause |
+| `ESC` | menu: Resume, Restart, Next track, Quit, and this list of keys |
+
+The `≡` button and the Auto / Manual switch can also be clicked. Manual commands go through
+the same delays and car model as the driver's, so driving by hand feels like the real car;
+in Manual the driver keeps running, so the yellow line still shows what it sees. Design:
+[docs/superpowers/specs/2026-12-06-broadcast-window-design.md](docs/superpowers/specs/2026-12-06-broadcast-window-design.md).
 
 ## Quick start: drive the car manually
 
