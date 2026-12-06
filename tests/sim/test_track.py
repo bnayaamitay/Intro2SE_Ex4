@@ -1,0 +1,50 @@
+import math, numpy as np, pytest
+from sim.track import Track, smooth_closed, oval_track
+
+def square(n=40):
+    return np.array([[0, 0], [100, 0], [100, 100], [0, 100]], float)
+
+def test_smooth_closed_passes_through_control_points_and_is_evenly_spaced():
+    pts = smooth_closed(square(), step_cm=1.0)
+    d = np.linalg.norm(np.diff(np.vstack([pts, pts[:1]]), axis=0), axis=1)
+    assert np.allclose(d, 1.0, atol=0.05)
+    for c in square():
+        assert np.min(np.linalg.norm(pts - c, axis=1)) < 0.6
+
+def test_circle_length_and_pose():
+    a = np.linspace(0, 2 * math.pi, 24, endpoint=False)
+    t = Track.from_control_points("c", np.c_[50 + 40 * np.cos(a), 60 + 40 * np.sin(a)], 20.0,
+                                  "white_paper", (100, 120), "tiles")
+    assert t.length == pytest.approx(2 * math.pi * 40, rel=0.01)
+    x, y, h = t.pose_at(0.0)
+    assert (x, y) == pytest.approx((90, 60), abs=0.5)
+    assert math.sin(h) == pytest.approx(1.0, abs=0.02)      # y-down: counter-clockwise in math = moving +y
+
+def test_locate_gives_signed_lateral_offset():
+    t = oval_track()
+    x, y, h = t.pose_at(50.0)
+    right = np.array([-math.sin(h), math.cos(h)])
+    i, s, lat = t.locate(np.array([x, y]) + 5 * right)
+    assert s == pytest.approx(50.0, abs=1.0) and lat == pytest.approx(5.0, abs=0.2)
+
+def test_locate_with_hint_ignores_a_close_neighbouring_section():
+    # hairpin: two straights 30 cm apart; a point on the second one, hint on the first
+    ctrl = np.array([[20, 20], [20, 100], [35, 115], [50, 100], [50, 20], [35, 5]], float)
+    t = Track.from_control_points("hp", ctrl, 10.0, "white_paper", (80, 130), "tiles")
+    i0, s0, _ = t.locate(np.array([20.0, 60.0]))
+    i, s, lat = t.locate(np.array([48.0, 60.0]), hint=i0, window_cm=20.0)
+    assert abs(s - s0) <= 20.5                      # stayed near the hint, did not jump
+    assert abs(lat) > 20                             # and reports the point as far off
+
+def test_json_round_trip(tmp_path):
+    t = oval_track(width_cm=25.0)
+    t.to_json(tmp_path / "o.json")
+    u = Track.from_json(tmp_path / "o.json")
+    assert u.name == t.name and u.style == t.style and u.sheet_cm == t.sheet_cm
+    assert np.allclose(u.points, t.points) and np.allclose(u.widths, t.widths)
+
+def test_oval_fits_the_sheet():
+    t = oval_track(width_cm=30.0)
+    w, h = t.sheet_cm
+    assert t.points[:, 0].min() >= 15 and t.points[:, 0].max() <= w - 15
+    assert t.points[:, 1].min() >= 15 and t.points[:, 1].max() <= h - 15
