@@ -1,6 +1,6 @@
 import math, numpy as np, pytest
 from core.controls import Command
-from sim.car import Car, CarState
+from sim.car import Car, CarState, ManualCommand
 from sim.params import SimParams
 
 def car(**kw):
@@ -41,3 +41,29 @@ def test_seeded_steering_offset():
     a = Car(s, CarState(0, 0, 0), np.random.default_rng(4)).steer_offset_deg
     b = Car(s, CarState(0, 0, 0), np.random.default_rng(4)).steer_offset_deg
     assert a == b and abs(a) <= s.steer_offset_max_deg
+
+
+def test_manual_negative_speed_drives_backward():
+    c = Car(SimParams(speed_noise=0.0), CarState(0.0, 0.0, 0.0), np.random.default_rng(0))
+    for _ in range(25):
+        c.step(ManualCommand(50, -20), 0.04)
+    assert c.state.x < -2.0 and c.state.speed < 0
+
+def test_reverse_is_limited_to_reverse_max_pct():
+    sim = SimParams(speed_noise=0.0, reverse_max_pct=30.0)
+    c = Car(sim, CarState(0.0, 0.0, 0.0), np.random.default_rng(0))
+    for _ in range(100):
+        c.step(ManualCommand(50, -100), 0.04)
+    assert c.state.speed == pytest.approx(-0.30 * sim.max_speed_cm_s, rel=0.02)
+
+def test_reversing_with_the_wheel_right_turns_the_heading_the_other_way():
+    c = car()
+    for _ in range(25):
+        c.step(ManualCommand(100, -20), 0.04)
+    assert c.state.heading < 0
+
+def test_speeding_up_backward_takes_as_long_as_forward():
+    c = car()
+    for _ in range(7):                                    # 0.28 s
+        c.step(ManualCommand(50, -30), 1 / 25)
+    assert c.state.speed == pytest.approx(-0.30 * 150 * (1 - math.exp(-0.28 / 0.3)), rel=0.03)

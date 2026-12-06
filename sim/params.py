@@ -32,6 +32,7 @@ class SimParams:
     speed_noise: float = 0.03           # random part of the speed (fraction)
     car_length_cm: float = 10.0
     car_width_cm: float = 5.0
+    reverse_max_pct: float = 30.0       # manual driving only: fastest reverse, % of max_speed_cm_s
 
     # --- timing ---
     fps: float = 25.0
