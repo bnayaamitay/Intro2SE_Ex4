@@ -3,18 +3,17 @@ from sim.params import SimParams
 from sim.race import Race
 from sim.track import load_track
 
-TIGHT_TURNS = ("default driver leaves the track in turns tighter than ~20 cm radius. Two causes: "
-               "the road center leaves the camera's view (it sees only ~11 cm to the side at 13 cm "
-               "ahead), and the fixed 25 cm forward look-ahead has no center point on such a turn "
-               "(even perfect perception with it fails the white board). Track sizes come from the "
-               "estimated camera height. Tracked as a follow-up issue.")
+HAIRPINS = ("the driver now takes single hairpins (the A0 oval) but still leaves these tracks "
+            "after two tight corners in a row: past the hairpin the lane finder locks onto the "
+            "wrong piece of road. Results are very sensitive to the turn-memory values, which the "
+            "tuner (simulator part 3) is meant to search. Follow-up issue.")
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("name", [
-    pytest.param("dark_mat", marks=pytest.mark.xfail(strict=True, reason=TIGHT_TURNS)),
-    pytest.param("white_board", marks=pytest.mark.xfail(strict=True, reason=TIGHT_TURNS)),
-    pytest.param("oval", marks=pytest.mark.xfail(strict=True, reason=TIGHT_TURNS)),
+    pytest.param("dark_mat", marks=pytest.mark.xfail(strict=True, reason=HAIRPINS)),
+    pytest.param("white_board", marks=pytest.mark.xfail(strict=True, reason=HAIRPINS)),
+    "oval",
 ])
 def test_default_driver_completes_a_lap_without_leaving_the_track(name):
     res = Race(load_track(name), SimParams(), seed=0).run(stop_after_laps=1)

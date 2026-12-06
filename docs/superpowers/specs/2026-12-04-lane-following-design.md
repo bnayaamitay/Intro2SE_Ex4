@@ -180,7 +180,9 @@ Recomputed every frame:
 3. **Rate limits.** Speed rises gradually (a few percent per frame) and drops immediately.
 
 Example values to illustrate (real values come from training in the simulation): straight
-70 %, hairpin 35 %, one edge only up to 30 %, lane lost 20 %.
+70 %, hairpin 35 %, one edge only up to 30 %, lane lost 20 %. *(Lowered on 2026-12-06 by
+[2026-12-06-tight-turns-design.md](2026-12-06-tight-turns-design.md): hairpin 20 %, one edge
+15 %, dashes 25 %.)*
 
 ### Memory mode (lane lost)
 

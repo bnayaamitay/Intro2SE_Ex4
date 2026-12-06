@@ -115,17 +115,17 @@ At the end it prints the processing speed and how sure the driver was:
 - `ONE_EDGE`: only one edge line, center = edge ± half the road width
 - `LOST`: nothing usable; keeps the last wheel slowly, stops after 0.5 s
 
-### Results on the reference videos (2026-12-04)
+### Results on the reference videos (2026-12-06)
 
 FPV videos from the course folder, default parameters, estimated calibrations
 (`dark_mat`, `white_board`; see `driver/params.py`). Share of frames per confidence level:
 
 | Video | Track | Frames | Whole run fps | BOTH_EDGES | DASHES | ONE_EDGE | LOST |
 |---|---|---|---|---|---|---|---|
-| `2026110811243200.mp4` | dark mat | 893 | 24 | 0% | 57% | 31% | 12% |
-| `2026110811251900.mp4` | dark mat | 712 | 27 | 1% | 41% | 45% | 13% |
-| `2026110811270800.mp4` | dark mat | 736 | 22 | 2% | 36% | 48% | 15% |
-| `4.mp4` | white board | 818 | 44 | 27% | 8% | 65% | 1% |
+| `2026110811243200.mp4` | dark mat | 893 | 26 | 0% | 56% | 32% | 11% |
+| `2026110811251900.mp4` | dark mat | 712 | 27 | 0% | 46% | 41% | 12% |
+| `2026110811270800.mp4` | dark mat | 736 | 27 | 2% | 44% | 41% | 14% |
+| `4.mp4` | white board | 818 | 51 | 27% | 7% | 65% | 0% |
 
 What this means:
 
@@ -164,28 +164,39 @@ same track). A race ends at the first time the car leaves the track, as in the r
 The result line, for example on `wide_oval` (tightest turn about 31 cm radius):
 
 ```
-laps 9 (9.51), best lap 6.2 s, off-track no, LOST 0% ONE_EDGE 39% DASHES 23% BOTH_EDGES 38%, 1500 frames in 22.8 s
+laps 6 (6.70), best lap 8.9 s, off-track no, LOST 0% ONE_EDGE 38% DASHES 27% BOTH_EDGES 35%, 1500 frames in 25.7 s
 ```
 
 `laps` counts full laps (the number in brackets includes the part of the current lap),
 `off-track` says whether and when the car left the road, then the share of frames per
 confidence level (as in the table above) and how long the run took.
 
-**Current limit: tight turns.** With default parameters the driver leaves the track in the
-first hairpin of the dark mat (after 2.2 s) and of the white board (after 1.4 s); their
-tightest turns are 13-19 cm radius. Turns of 30 cm radius and more are driven without
-leaving the track. Two things cause it:
+**Tight turns.** In a hairpin the low camera loses the road: it sees only about 11 cm to
+each side at 13 cm ahead, and in a 180° turn the road after the turn is out of view. The
+driver handles this in three ways:
 
-- In such a turn the road center leaves the camera's view: the low camera sees only about
-  11 cm to each side at 13 cm ahead.
-- The driver steers toward a point a fixed 25 cm ahead, and on a turn this tight there is no
-  center point that far forward. Even with perfect perception, that rule leaves the white
-  board.
+- with one edge seen, the center is half a road width along the edge's normal, not sideways;
+- it steers toward the point of the center line 25 cm *away* (not 25 cm straight ahead);
+- turn memory: when the lane suddenly jumps toward straight in the middle of a tight turn, it
+  keeps turning the same way, slowly, for up to 0.8 s until the lane agrees again.
+
+Results in the simulator (60 s, default parameters):
+
+| Track | Tightest turn | Result |
+|---|---|---|
+| `wide_oval` | ~31 cm | 6 laps, best lap 8.9 s, never off the track |
+| `oval` (A0) | ~16 cm | 7 laps, best lap 7.8 s, never off the track |
+| `dark_mat` | ~14 cm | off the track after 14.3 s (38% of a lap) |
+| `white_board` | ~13 cm | off the track after 6.0 s (43% of a lap) |
+
+On the dark mat and the white board the car still leaves the track after two tight corners
+in a row: past the hairpin the lane finder locks onto the wrong piece of road. The results
+are very sensitive to the turn-memory values, which the tuner (the next part of the
+simulator) will search. Turn speeds were lowered for now, so the lap times are slow.
 
 The sizes of the traced tracks come from the estimated camera height (6 cm), while the
 car's turning circle and the look-ahead are fixed in cm. So the real camera height, measured
-on the car, decides how tight these turns really are. Handling hairpins is the next step for
-the driver.
+on the car, decides how tight these turns really are.
 
 ## Quick start: drive the car manually
 

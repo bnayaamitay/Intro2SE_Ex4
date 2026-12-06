@@ -108,10 +108,10 @@ class Params:
     # --- speed (%) ---
     # [curvature in 1/cm, speed %] pairs; straight = 0 curvature, hairpin ~ 0.06
     speed_table: List[List[float]] = field(
-        default_factory=lambda: [[0.0, 70.0], [0.02, 50.0], [0.06, 35.0]]
+        default_factory=lambda: [[0.0, 70.0], [0.02, 45.0], [0.06, 20.0]]
     )
-    cap_dashes: float = 40.0
-    cap_one_edge: float = 30.0
+    cap_dashes: float = 25.0
+    cap_one_edge: float = 15.0
     lost_speed: float = 20.0
     speed_rise_per_frame: float = 3.0
     memory_timeout_s: float = 0.5
@@ -120,7 +120,7 @@ class Params:
     # --- turn memory: a hairpin whose exit is out of view ---
     turn_commit_wheel: float = 15.0   # a turn is "tight" when |wheel - 50| is at least this
     turn_commit_drop: float = 12.0    # a sudden change of the wanted wheel by more than this starts it
-    turn_commit_s: float = 0.6        # longest time it lasts
+    turn_commit_s: float = 0.8        # longest time it lasts
     turn_commit_ramp: float = 3.0     # wheel units per frame added toward full lock meanwhile
     turn_commit_speed: float = 20.0   # speed % cap meanwhile
 
