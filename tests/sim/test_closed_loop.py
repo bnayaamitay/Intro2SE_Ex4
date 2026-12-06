@@ -1,7 +1,7 @@
 import pytest
 from sim.params import SimParams
 from sim.race import Race
-from sim.track import load_track, oval_track
+from sim.track import load_track
 
 TIGHT_TURNS = ("default driver steers too little in turns tighter than ~20 cm radius: the road "
                "center leaves the camera's view (it sees only ~11 cm to the side at 13 cm ahead); "
@@ -21,6 +21,5 @@ def test_default_driver_completes_a_lap_without_leaving_the_track(name):
 
 @pytest.mark.slow
 def test_default_driver_laps_an_oval_with_gentle_turns():
-    track = oval_track(sheet_cm=(120.0, 160.0), width_cm=18.0)      # tightest turn ~31 cm radius
-    res = Race(track, SimParams(), seed=0).run(stop_after_laps=1)
+    res = Race(load_track("wide_oval"), SimParams(), seed=0).run(stop_after_laps=1)   # ~31 cm turns
     assert res.laps == 1 and not res.off_track, res

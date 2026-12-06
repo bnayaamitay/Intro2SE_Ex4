@@ -11,6 +11,8 @@ def test_traced_tracks_load_and_are_drivable(name, width):
 
 def test_other_names():
     assert load_track("oval").name == "oval"
+    wide = load_track("wide_oval")
+    assert wide.name == "wide_oval" and check_track(wide, min_radius_cm=30.0) == []
     assert load_track("random:3").name == "random:3"
 
 @pytest.mark.parametrize("bad", ["moon", "random:", "random:abc"])

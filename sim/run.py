@@ -5,7 +5,7 @@ Run one simulated race without a window and print how it went.
     python -m sim.run --track random:7 --record          # also save videos + CSV in output/
     python -m sim.run --track white_board --params my_params.json --seconds 30
 
-Tracks: dark_mat, white_board, oval, random:<number>.
+Tracks: dark_mat, white_board, oval, wide_oval, random:<number>.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ def summary(res: RaceResult, seconds: float) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Run one simulated race (no window).")
-    ap.add_argument("--track", default="dark_mat", help="dark_mat, white_board, oval or random:<number>")
+    ap.add_argument("--track", default="dark_mat", help="dark_mat, white_board, oval, wide_oval or random:<number>")
     ap.add_argument("--seed", type=int, default=0, help="seed for the randomness (default 0)")
     ap.add_argument("--params", default=None, help="driver parameters JSON (default: built-in)")
     ap.add_argument("--sim-params", default=None, help="simulator parameters JSON (default: built-in)")

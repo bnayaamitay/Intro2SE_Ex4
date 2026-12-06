@@ -152,7 +152,8 @@ python -m sim.run --track dark_mat              # one 60 s race, no window
 python -m sim.run --track random:7 --record     # also save original video, overlay video and CSV
 ```
 
-Tracks: `dark_mat` and `white_board` (traced from the reference footage), `oval`, and
+Tracks: `dark_mat` and `white_board` (traced from the reference footage), `oval`,
+`wide_oval` (a bigger oval with gentle turns, which the current driver can lap), and
 `random:<number>` (a random hand-drawn track on an A0 sheet; the same number is always the
 same track). A race ends at the first time the car leaves the track, as in the real rule.
 
@@ -160,7 +161,7 @@ same track). A race ends at the first time the car leaves the track, as in the r
   <img src="docs/images/sim_vs_real.jpg" alt="Real FPV frames next to simulated ones" width="640">
 </p>
 
-The result line, for example on an oval with gentle turns (tightest turn about 31 cm radius):
+The result line, for example on `wide_oval` (tightest turn about 31 cm radius):
 
 ```
 laps 9 (9.51), best lap 6.2 s, off-track no, LOST 0% ONE_EDGE 39% DASHES 23% BOTH_EDGES 38%, 1500 frames in 22.8 s
