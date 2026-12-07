@@ -66,6 +66,8 @@ simulate.py                       # the race broadcast window (watch the driver,
 core/controls.py                  # shared control units: wheel, speed, CSV row, car packet
 driver/                           # the lane-following driver (frame in -> wheel, speed out)
 sim/                              # the race simulator: tracks, car, camera, race (python -m sim.run)
+tune.py, benchmark.py            # parameter search and the benchmark (see below)
+params/                           # search space, tuned values, tuning report and benchmark table
 tests/                            # pytest tests (run: python -m pytest)
 starter/beginner_car_control.py   # course starting point: connect to the car and drive it with the keyboard
 docs/                             # design notes and plans
@@ -261,6 +263,39 @@ The `≡` button and the Auto / Manual switch can also be clicked. Manual comman
 the same delays and car model as the driver's, so driving by hand feels like the real car;
 in Manual the driver keeps running, so the yellow line still shows what it sees. Design:
 [docs/superpowers/specs/2026-12-06-broadcast-window-design.md](docs/superpowers/specs/2026-12-06-broadcast-window-design.md).
+
+## Tuning and benchmark
+
+```bash
+python tune.py --workers 12                          # writes params/tuned.json + params/tuned_report.md
+python tune.py --workers 12 --resume                 # go on after an interruption
+python benchmark.py --params params/tuned.json --videos <folder> --workers 12 --out params/benchmark.md
+```
+
+The tuner searches the ranges in `params/search_space.json` (random search, then a local
+refinement around the best). It races every candidate on 16 random A0 tracks, with the
+realism effects on and the camera a little off its calibration on purpose. The score is the
+mean number of laps in 60 s, and a race ends at the first off-track. Progress is saved after
+every batch, so `--resume` goes on from the last saved candidate.
+
+The benchmark compares parameter sets on scenarios the tuner never sees: other random tracks,
+the dark mat, the white board and the reference videos.
+
+### Latest run (2026-12-08)
+
+The tuned values are **not** the defaults. They do better on the training tracks (4.58 laps
+against 2.91), mostly by driving slower, but they break the white board. One-lap success over
+20 seeds:
+
+| Parameters | Dark mat | White board | Videos (BOTH_EDGES + DASHES / LOST) |
+|---|---|---|---|
+| defaults | 18/20 | 13/20 | 59/11, 55/11, 60/10, 58/0 |
+| `params/tuned.json` | 19/20 | 4/20 | 56/11, 54/11, 58/10, 61/0 |
+
+Applying the tuned values one at a time to the defaults shows how sensitive the white board
+is: look-ahead 18 → 14.5 cm gives 0/20, steering gain 1.0 → 0.96 gives 4/20, and turn memory
+0.8 → 1.1 s gives 5/20. Full tables: [params/tuned_report.md](params/tuned_report.md),
+[params/benchmark.md](params/benchmark.md).
 
 ## Quick start: drive the car manually
 
