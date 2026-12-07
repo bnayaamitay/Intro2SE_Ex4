@@ -20,8 +20,9 @@ def test_other_names():
     wide = load_track("wide_oval")
     assert wide.name == "wide_oval" and check_track(wide, min_radius_cm=30.0) == []
     assert load_track("random:3").name == "random:3"
+    assert load_track("long:3").name == "long:3"
 
-@pytest.mark.parametrize("bad", ["moon", "random:", "random:abc"])
+@pytest.mark.parametrize("bad", ["moon", "random:", "random:abc", "long:", "long:x", "long:-1"])
 def test_unknown_names_are_clear_errors(bad):
     with pytest.raises(ValueError, match="dark_mat"):
         load_track(bad)
