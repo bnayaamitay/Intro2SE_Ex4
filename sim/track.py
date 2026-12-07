@@ -175,11 +175,12 @@ def oval_track(sheet_cm=(84.1, 118.9), width_cm: float = 20.0, margin_cm: float 
 
 
 TRACKS_DIR = Path(__file__).parent / "tracks"
-TRACK_NAMES = "dark_mat, white_board, oval, wide_oval, random:<number>"
+TRACK_NAMES = "dark_mat, white_board, oval, wide_oval, random:<number>, long:<number>"
 
 
 def load_track(name: str) -> Track:
-    """A track by name: "dark_mat", "white_board", "oval", "wide_oval" or "random:<seed>".
+    """A track by name: "dark_mat", "white_board", "oval", "wide_oval", "random:<seed>"
+    (a random A0 track) or "long:<seed>" (a long random track on a 3 x 4 m mat).
 
     wide_oval is a bigger oval (120 x 160 cm sheet, turns of about 31 cm radius); the
     others have tighter turns."""
@@ -191,7 +192,8 @@ def load_track(name: str) -> Track:
         track = oval_track(sheet_cm=(120.0, 160.0), width_cm=18.0)
         track.name = "wide_oval"
         return track
-    if name.startswith("random:") and name[len("random:"):].isdigit():
-        from sim.generate import generate_track
-        return generate_track(int(name[len("random:"):]))
+    for prefix, kind in (("random:", "a0"), ("long:", "long")):
+        if name.startswith(prefix) and name[len(prefix):].isdigit():
+            from sim.generate import generate_track
+            return generate_track(int(name[len(prefix):]), kind)
     raise ValueError(f"unknown track {name!r}; use one of: {TRACK_NAMES}")

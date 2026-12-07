@@ -64,9 +64,9 @@ def test_stop_keeps_the_wheel():
     assert (m.wheel, m.speed) == (70.0, 0.0)
 
 
-@pytest.mark.parametrize("name, nxt", [("dark_mat", "white_board"), ("white_board", "random:1"),
-                                       ("random:1", "random:2"), ("random:9", "random:10"),
-                                       ("oval", "random:1")])
+@pytest.mark.parametrize("name, nxt", [("dark_mat", "white_board"), ("white_board", "long:1"),
+                                       ("long:3", "long:4"), ("random:1", "random:2"),
+                                       ("random:9", "random:10"), ("oval", "long:1")])
 def test_track_order(name, nxt):
     assert track_after(name) == nxt
 

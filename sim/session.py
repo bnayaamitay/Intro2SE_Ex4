@@ -74,12 +74,14 @@ class ManualControl:
 
 
 def track_after(name: str) -> str:
-    """The next track for the T key: dark mat, white board, then random:1, random:2, ..."""
+    """The next track for the T key: dark mat, white board, then long:1, long:2, ...
+    (random:<n> goes on to random:<n+1>)."""
     if name == "dark_mat":
         return "white_board"
-    if name.startswith("random:") and name[len("random:"):].isdigit():
-        return f"random:{int(name[len('random:'):]) + 1}"
-    return "random:1"
+    for prefix in ("random:", "long:"):
+        if name.startswith(prefix) and name[len(prefix):].isdigit():
+            return f"{prefix}{int(name[len(prefix):]) + 1}"
+    return "long:1"
 
 
 class Action(Enum):

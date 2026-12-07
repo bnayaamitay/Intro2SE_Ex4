@@ -16,7 +16,7 @@ suffer:
 ## Goals
 
 - `long:<n>`: long random tracks for driving, the same number always giving the same track.
-  Lap of roughly 15-20 m on a large mat (about 2.5 x 3.5 m), every kind of turn: hairpins,
+  Lap of roughly 15-20 m on a large mat (3 x 4 m), every kind of turn: hairpins,
   S-bends, chicanes, long sweepers, tight corners and long straights.
 - Every `long:` track has at least one hairpin and one S-bend (checked, re-drawn if not).
 - `random:<n>` (A0, used for training and the benchmark) also gets tighter and more varied
@@ -56,12 +56,20 @@ The user picked A.
 
 - `generate_track(seed, kind="a0" | "long")` in `sim/generate.py`; `load_track` maps
   `random:<n>` to `a0` and `long:<n>` to `long`.
-- **long**: sheet about 250 x 350 cm, 10-16 corners around the edge, a larger share pulled
-  toward the middle (more S-bends and hairpins); per-corner radius from a mix: ~30 % tight
-  (13-16 cm), ~40 % medium (18-30 cm), ~30 % wide (35-60 cm); road width 18-32 cm;
-  mostly the dark-mat style (the user liked the first track's look), sometimes white paper.
-- **a0**: minimum radius 13 cm (was 15), radii from the same kind of mix but capped by what
-  fits on A0; the rest as today.
+- **long**: sheet 300 x 400 cm, road width 18-26 cm, mostly the dark-mat style (the user
+  liked the first track's look), sometimes white paper. The corners are the outline of a
+  random shape grown from 45 cm grid cells: growth mostly extends "arms" of the shape, and
+  each arm becomes a hairpin, each dent an S-bend; every corner is moved up to 4 cm so not
+  all turns are 90 degrees. Per-corner radius from the same mix as below, capped by the
+  room each corner has (half of its shorter side).
+
+  *Changed during building:* the first try (250 x 350 cm, 10-16 corners spread around the
+  edge, as for A0) gave laps of only 7-10 m, because a loop around the edge cannot be much
+  longer than the sheet's perimeter; 16+ corners mostly failed the crossing check. The
+  grid outline gives 13-20 m (median about 16.5 m) with 15-29 corners, in under 0.1 s.
+- **a0**: minimum radius 13 cm (was 15); per-corner radius from a mix: 35 % tight
+  (13.5-16 cm), 45 % medium (18-30 cm), 20 % wide (35-60 cm), re-drawn when the corners do
+  not fit; the rest as today.
 - **Variety check** (long only): a hairpin = heading change of at least 150 degrees within
   one corner; an S = two consecutive corners turning opposite ways, at least 60 degrees
   each, less than ~40 cm of straight between them. No hairpin or no S: draw again.
