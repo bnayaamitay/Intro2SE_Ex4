@@ -415,7 +415,10 @@ class LaneFinder:
         known_width = self.width_px is not None
         width = self.width_px if known_width else p.startup_width_frac_of_bev * w
         dash_px = self._dash_shapes(mask, width, valid)
-        edge_px = self._long_lines(mask & ~dash_px, p.edge_min_len_frac * width, p.edge_min_span_frac * width)
+        # until the width is measured, an edge line is judged against the narrowest road we
+        # expect, so the short visible piece of a narrow road's edge still counts
+        edge_w = width if known_width else min(width, p.narrowest_road_cm * self.ppc)
+        edge_px = self._long_lines(mask & ~dash_px, p.edge_min_len_frac * edge_w, p.edge_min_span_frac * edge_w)
 
         rows: List[_Row] = []
         center = self._prev_x(h - 1)
