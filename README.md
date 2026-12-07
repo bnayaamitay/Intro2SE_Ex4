@@ -185,9 +185,9 @@ driver handles this as follows:
 - the road width is measured across the road and only from parallel edges, edge pairs that
   are not parallel are ignored, and the center line is cut where it jumps sideways (a sign
   that the scan switched to another piece of road);
-- turn memory: when the lane suddenly jumps toward straight in the middle of a hairpin (a
-  wheel of 80 or more for a few frames), it keeps turning the same way, slowly, for up to
-  0.8 s until the lane agrees again.
+- turn memory: when the lane suddenly jumps toward straight in the middle of a tight turn
+  (a wheel of 65 or more, or 35 or less, for a few frames), it keeps turning the same way,
+  slowly, for up to 0.8 s until the lane agrees again.
 
 Results in the simulator (60 s, default parameters):
 
@@ -195,12 +195,12 @@ Results in the simulator (60 s, default parameters):
 |---|---|---|
 | `wide_oval` | ~31 cm | 6 laps, best lap 8.6 s, never off the track |
 | `oval` (A0) | ~16 cm | 7 laps, best lap 7.9 s, never off the track |
-| `dark_mat` | ~14 cm | 1 lap (1.75), best lap 30.6 s, off the track at 57.4 s |
-| `white_board` | ~13 cm | no lap (0.53), off the track at 6.6 s |
+| `dark_mat` | ~14 cm | 1 lap (1.88), best lap 31.6 s, never off the track |
+| `white_board` | ~13 cm | no lap (0.54), off the track at 6.8 s |
 
 A single run depends a lot on chance (drawing details, steering offset, noise), so the
 driver is judged over 20 seeds per track: one lap without leaving the track succeeds 20/20
-on both ovals, 18/20 on the dark mat and 11/20 on the white board. The white board failures
+on both ovals, 18/20 on the dark mat and 13/20 on the white board. The white board failures
 are in the S of a hairpin into a 13 cm one and at a corner where the car looks past the edge
 of the sheet; there pure pursuit has almost no room left (issue #10). The camera shake
 matches the reference videos: smooth, growing with speed, none when the car stands still.
