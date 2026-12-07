@@ -11,12 +11,15 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
+import sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-from typing import Dict, List, Tuple, Union
+from typing import Callable, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
 from driver.params import Params
+from sim.scenarios import Scenario, run_scenario
 
 STEP_FRAC = 0.10        # a refinement move: this share of the range
 
@@ -81,3 +84,98 @@ class SearchSpace:
             else:
                 setattr(p, n, float(v))
         return p
+
+
+# --- the search ----------------------------------------------------------------------
+
+Evaluate = Callable[[List[Dict[str, float]]], List[float]]
+BATCH = 4               # random candidates scored together (their races run in parallel)
+
+
+def search(space: SearchSpace, evaluate: Evaluate, budget: int, rng: np.random.Generator,
+           base_values: Dict[str, float], progress: Optional[Callable[[int, float], None]] = None
+           ) -> List[Tuple[float, Dict[str, float]]]:
+    """All candidates tried, with their scores, in order: the defaults first, random ones
+    until 3/4 of the budget, then a refinement around the best (each parameter moved up
+    and down by a step; a move is kept when it helps; the steps halve after a round that
+    brought nothing)."""
+    results: List[Tuple[float, Dict[str, float]]] = []
+
+    def run(batch):
+        batch = batch[:budget - len(results)]
+        for score, values in zip(evaluate(batch), batch):
+            results.append((float(score), values))
+        if progress is not None and batch:
+            progress(len(results), max(r[0] for r in results))
+
+    run([dict(base_values)])
+    random_until = max(1, (3 * budget) // 4)
+    while len(results) < random_until:
+        run([space.sample(rng) for _ in range(min(BATCH, random_until - len(results)))])
+
+    best_score, best = max(results, key=lambda r: r[0])
+    steps = {n: space.step(n) for n in space.names}
+    while len(results) < budget:
+        improved, tried = False, len(results)
+        for name in space.names:
+            if len(results) >= budget:
+                break
+            moves = [space.clip({**best, name: best[name] + sign * steps[name]}) for sign in (1, -1)]
+            moves = [m for m in moves if m != best]
+            start = len(results)
+            run(moves)
+            for score, values in results[start:]:
+                if score > best_score:
+                    best_score, best, improved = score, values, True
+        if len(results) == tried:
+            break                                   # no move left to try
+        if not improved:
+            steps = {n: s / 2 for n, s in steps.items()}
+    return results
+
+
+def _race(task) -> float:
+    params, scenario, seconds = task
+    try:
+        return run_scenario(params, scenario, seconds).progress
+    except Exception as exc:                      # a candidate that breaks the driver scores 0
+        print(f"warning: {scenario.track} seed {scenario.seed}: {exc!r}", file=sys.stderr)
+        return 0.0
+
+
+def parallel_evaluator(scenarios: List[Scenario], base: Params, space: SearchSpace, workers: int,
+                       race_seconds: Optional[float] = None) -> Evaluate:
+    """Scores a batch of candidates: the mean progress over the scenarios, one race per
+    (candidate, scenario), in `workers` processes (1 = in this process)."""
+    pool = ProcessPoolExecutor(workers) if workers > 1 else None
+
+    def evaluate(batch: List[Dict[str, float]]) -> List[float]:
+        tasks = [(space.apply(base, values), s, race_seconds) for values in batch for s in scenarios]
+        scores = list(pool.map(_race, tasks)) if pool is not None else [_race(t) for t in tasks]
+        n = len(scenarios)
+        return [float(np.mean(scores[i * n:(i + 1) * n])) for i in range(len(batch))]
+
+    evaluate.close = (lambda: pool.shutdown()) if pool is not None else (lambda: None)
+    return evaluate
+
+
+def write_report(path: Union[str, Path], results: List[Tuple[float, Dict[str, float]]],
+                 space: SearchSpace, scenarios: int) -> None:
+    """A short Markdown report: defaults vs best, the best values, the ten best candidates."""
+    base_score, base_values = results[0]
+    ranked = sorted(results, key=lambda r: r[0], reverse=True)
+    best_score, best = ranked[0]
+    lines = ["# Tuning report", "",
+             f"{len(results)} candidates, each raced on {scenarios} training scenarios "
+             "(random A0 tracks, camera a little off on purpose). Score: mean laps per race, "
+             "a race ends at the first off-track.", "",
+             f"- defaults: **{base_score:.2f}** laps", f"- best: **{best_score:.2f}** laps", "",
+             "| Parameter | Range | Defaults | Best |", "|---|---|---|---|"]
+    for n in space.names:
+        lo, hi = space.ranges[n]
+        lines.append(f"| `{n}` | {lo:g}-{hi:g} | {base_values[n]:.3g} | {best[n]:.3g} |")
+    lines += ["", "Ten best candidates:", "", "| Rank | Laps | " + " | ".join(f"`{n}`" for n in space.names) + " |",
+              "|---|---|" + "---|" * len(space.names)]
+    for i, (score, values) in enumerate(ranked[:10], 1):
+        lines.append(f"| {i} | {score:.2f} | " + " | ".join(f"{values[n]:.3g}" for n in space.names) + " |")
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")

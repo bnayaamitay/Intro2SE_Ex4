@@ -51,3 +51,30 @@ def test_the_shipped_search_space_loads():
     sp = SearchSpace.load("params/search_space.json")
     sp.apply(Params(), sp.sample(np.random.default_rng(0)))
     assert len(sp.names) >= 8
+
+
+# --- the search ----------------------------------------------------------------
+
+from sim.scenarios import Scenario
+from sim.search import parallel_evaluator, search
+
+
+def test_search_tries_the_defaults_first_keeps_the_budget_and_finds_the_optimum(tmp_path):
+    sp = space(tmp_path, {"steer_lookahead_cm": [14, 24], "cap_dashes": [15, 40], "speed_table.2": [12, 30]})
+    opt = {"steer_lookahead_cm": 21.0, "cap_dashes": 18.0, "speed_table.2": 25.0}
+
+    def evaluate(batch):
+        return [-sum(((v[n] - opt[n]) / (sp.ranges[n][1] - sp.ranges[n][0])) ** 2 for n in opt) for v in batch]
+
+    base = {"steer_lookahead_cm": 18.0, "cap_dashes": 25.0, "speed_table.2": 20.0}
+    results = search(sp, evaluate, budget=120, rng=np.random.default_rng(0), base_values=base)
+    assert results[0][1] == base and len(results) == 120
+    best = max(results, key=lambda r: r[0])[1]
+    for n in opt:
+        assert abs(best[n] - opt[n]) <= 0.1 * (sp.ranges[n][1] - sp.ranges[n][0]), (n, best[n])
+
+
+def test_a_race_that_fails_scores_zero(tmp_path):
+    sp = space(tmp_path, {"steer_lookahead_cm": [14, 24]})
+    evaluate = parallel_evaluator([Scenario("no_such_track", 0, {})], Params(), sp, workers=1)
+    assert evaluate([{"steer_lookahead_cm": 18.0}]) == [0.0]
