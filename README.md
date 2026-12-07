@@ -157,7 +157,9 @@ python -m sim.run --track random:7 --record     # also save original video, over
 Tracks: `dark_mat` and `white_board` (traced from the reference footage), `oval`,
 `wide_oval` (a bigger oval with gentle turns), and
 `random:<number>` (a random hand-drawn track on an A0 sheet; the same number is always the
-same track). A race ends at the first time the car leaves the track, as in the real rule.
+same track, and it starts where the road is straightest). A race ends at the first time the
+car leaves the track, as in the real rule. On `random:1` ... `random:30` (seed 0) the default
+driver laps 21; the others are mostly narrow roads (13-17 cm) with tight turns.
 
 <p align="center">
   <img src="docs/images/sim_vs_real.jpg" alt="Real FPV frames next to simulated ones" width="640">

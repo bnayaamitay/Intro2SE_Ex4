@@ -1,3 +1,4 @@
+import math
 import numpy as np
 from sim.generate import generate_track, check_track, A0_CM
 from sim.track import oval_track
@@ -30,3 +31,21 @@ def test_check_track_catches_a_track_off_the_sheet():
     t = oval_track(sheet_cm=(84.1, 118.9), width_cm=20.0)
     t.points = t.points + np.array([30.0, 0.0])
     assert any("sheet" in p for p in check_track(t))
+
+
+def start_turning(t, s=0.0):
+    """Largest heading change (degrees) over the 10 cm before s and the 15 cm after it."""
+    out = 0.0
+    for a, b in ((-10.0, 0.0), (0.0, 15.0)):
+        turn = (t.pose_at(s + b)[2] - t.pose_at(s + a)[2] + math.pi) % (2 * math.pi) - math.pi
+        out = max(out, abs(math.degrees(turn)))
+    return out
+
+def test_the_start_is_the_straightest_place():
+    # like a real track (and the traced ones): the car starts where the road is straightest,
+    # not at the entry of a turn
+    for seed in range(20):
+        t = generate_track(seed)
+        best = min(start_turning(t, s) for s in np.arange(0, t.length, 1.0))
+        # the start sits on a track point (2 cm apart), the search here every 1 cm
+        assert start_turning(t) <= best + 3.0, (seed, start_turning(t), best)
