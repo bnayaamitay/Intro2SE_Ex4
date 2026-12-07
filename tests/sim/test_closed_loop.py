@@ -4,7 +4,7 @@ from sim.race import Race
 from sim.track import load_track
 
 WHITE_BOARD = ("with the realistic camera bounce the driver laps the white board on about half of the "
-               "seeds (11 of 20), and seed 0 is one of the failures: the S into the 13 cm hairpin. "
+               "seeds (13 of 20), and seed 0 is one of the failures: the S into the 13 cm hairpin. "
                "Issue #10.")
 
 

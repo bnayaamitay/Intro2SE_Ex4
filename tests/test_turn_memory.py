@@ -111,10 +111,10 @@ def test_one_wild_frame_is_not_a_tight_turn():
 
 
 def test_a_gentle_turn_is_not_a_tight_one():
-    # radius ~40 cm: the lane jumping to straight here is believed, no turn memory
+    # radius ~70 cm: the lane jumping to straight here is believed, no turn memory
     c = Controller(P)
     for i in range(10):
-        c.step(lane(8.0, 20.0), i * 0.04)
-    assert 65 < c.last.wheel < 50 + P.turn_commit_wheel
+        c.step(lane(5.0, 20.0), i * 0.04)
+    assert 55 < c.last.wheel < 50 + P.turn_commit_wheel
     c.step(lane(0.0, 20.0), 0.4)
     assert not c.in_turn_memory

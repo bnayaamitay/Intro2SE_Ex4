@@ -124,7 +124,7 @@ class Params:
     recover_frames: int = 3
 
     # --- turn memory: a hairpin whose exit is out of view ---
-    turn_commit_wheel: float = 30.0   # a turn is "tight" when |wheel - 50| is at least this (radius ~20 cm)
+    turn_commit_wheel: float = 15.0   # a turn is "tight" when |wheel - 50| is at least this (radius ~45 cm)
     turn_commit_drop: float = 12.0    # a sudden change of the wanted wheel by more than this starts it
     turn_commit_s: float = 0.8        # longest time it lasts
     turn_commit_ramp: float = 1.5     # wheel units per frame added toward full lock meanwhile
