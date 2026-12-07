@@ -297,6 +297,19 @@ is: look-ahead 18 → 14.5 cm gives 0/20, steering gain 1.0 → 0.96 gives 4/20,
 0.8 → 1.1 s gives 5/20. Full tables: [params/tuned_report.md](params/tuned_report.md),
 [params/benchmark.md](params/benchmark.md).
 
+Which set is better depends on the real size of the white board. Its traced size rests on
+estimates (an A0 sheet, an 18 cm road, a 6 cm camera height), and its hairpins have a 13 cm
+radius against the car's tightest turn of about 12 cm. White board, one-lap success over 20
+seeds, with the whole track scaled:
+
+| Scale | 0.9 | 1.0 | 1.05 | 1.1 | 1.2 |
+|---|---|---|---|---|---|
+| defaults | 0/20 | 13/20 | 14/20 | 14/20 | 20/20 |
+| `params/tuned.json` | 0/20 | 4/20 | 13/20 | 19/20 | 19/20 |
+
+So measuring the real track (road width, tightest turn) and the camera height comes before
+more work on the white board.
+
 ## Quick start: drive the car manually
 
 The course provided a starter script that already connects to the car and drives it.
