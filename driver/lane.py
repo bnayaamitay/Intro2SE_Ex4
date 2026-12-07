@@ -386,7 +386,9 @@ class LaneFinder:
             if shape is None or abs(shape[0] - shape[1]) > self.p.pair_max_slope_diff:
                 continue                                  # direction unknown, or not parallel
             slope = (shape[0] + shape[1]) / 2
-            out.append((q.right - q.left) / math.hypot(1.0, slope))
+            width = (q.right - q.left) / math.hypot(1.0, slope)
+            if width >= self.p.min_road_width_cm * self.ppc:
+                out.append(width)                         # narrower: two pieces of a marking
         return out
 
     @staticmethod
@@ -532,8 +534,9 @@ class LaneFinder:
 
         # road width: running estimate from rows where both edges were seen
         widths = self._cross_widths(rows)
-        # once the width is known, a few rows are not enough to change it
-        if widths and (self.width_px is None or len(widths) >= p.min_center_points):
+        # a few rows are not enough to set the width or to change it (a marking joined to
+        # an edge line can pass for a piece of road edge in a row or two)
+        if widths and len(widths) >= p.min_center_points:
             measured = float(np.median(widths))
             odd = self.width_px is not None and abs(measured - self.width_px) > p.width_max_change_frac * self.width_px
             if self.width_px is None or (odd and self.odd_widths + 1 >= p.width_reset_frames):

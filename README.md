@@ -117,7 +117,7 @@ At the end it prints the processing speed and how sure the driver was:
 - `ONE_EDGE`: only one edge line, center = edge ± half the road width
 - `LOST`: nothing usable; keeps the last wheel slowly, stops after 0.5 s
 
-### Results on the reference videos (2026-12-06)
+### Results on the reference videos (2026-12-07)
 
 FPV videos from the course folder, default parameters, estimated calibrations
 (`dark_mat`, `white_board`; see `driver/params.py`). Share of frames per confidence level:
@@ -126,8 +126,8 @@ FPV videos from the course folder, default parameters, estimated calibrations
 |---|---|---|---|---|---|---|---|
 | `2026110811243200.mp4` | dark mat | 893 | 28 | 0% | 58% | 31% | 11% |
 | `2026110811251900.mp4` | dark mat | 712 | 28 | 0% | 55% | 34% | 11% |
-| `2026110811270800.mp4` | dark mat | 736 | 28 | 1% | 57% | 32% | 10% |
-| `4.mp4` | white board | 818 | 51 | 47% | 8% | 44% | 0% |
+| `2026110811270800.mp4` | dark mat | 736 | 28 | 1% | 60% | 29% | 10% |
+| `4.mp4` | white board | 818 | 51 | 49% | 8% | 42% | 0% |
 
 What this means:
 
@@ -167,7 +167,7 @@ straightest.
   arms of the shape become hairpins and dents become S-bends.
 
 A race ends at the first time the car leaves the track, as in the real rule. With the
-default driver (seed 0), 18 of `random:1` ... `random:30` and 5 of `long:1` ... `long:30`
+default driver (seed 0), 21 of `random:1` ... `random:30` and 6 of `long:1` ... `long:30`
 are lapped without leaving the road; the others have narrow roads and tight turns in a row.
 Design: [docs/superpowers/specs/2026-12-07-long-tracks-design.md](docs/superpowers/specs/2026-12-07-long-tracks-design.md).
 
@@ -197,6 +197,9 @@ driver handles this as follows:
 - the road width is measured across the road and only from parallel edges, edge pairs that
   are not parallel are ignored, and the center line is cut where it jumps sideways (a sign
   that the scan switched to another piece of road);
+- the width is set or changed only from several rows of a frame, and never below 12 cm: a
+  marking joined to the edge lines (the start line's squares, crossing bars) can pass for
+  both edges in a row or two, and a wrong width would make the real edges unfindable;
 - turn memory: when the lane suddenly jumps toward straight in the middle of a tight turn
   (a wheel of 65 or more, or 35 or less, for a few frames), it keeps turning the same way,
   slowly, for up to 0.8 s until the lane agrees again.

@@ -93,6 +93,8 @@ class Params:
     march_min_tilt: float = 0.5       # follow the road along its direction once |dx/drow| is this...
     march_max_cm: float = 40.0        # ...for at most this far
     pair_max_slope_diff: float = 0.25  # two edges whose directions (dx/drow) differ more are not one road
+    min_road_width_cm: float = 12.0    # two lines closer than this are not the sides of a road (they are
+                                       # pieces of a marking, like the start line's squares)
     max_jump_frac: float = 0.25
     max_rejected_frames: int = 3       # after this many rejected jumps, believe the new lane
     width_smoothing: float = 0.2
@@ -162,6 +164,7 @@ _POSITIVE = {
     "poly_degree", "min_center_points", "recover_frames", "edge_min_len_frac", "dash_max_len_frac",
     "dash_max_thick_frac", "startup_width_frac_of_bev", "turn_commit_drop", "turn_commit_s",
     "turn_commit_speed", "edge_min_span_frac", "center_max_step_frac", "march_max_cm", "pair_max_slope_diff",
+    "min_road_width_cm",
 }
 # values that must be >= 0
 _NON_NEGATIVE = {"turn_commit_wheel", "turn_commit_ramp", "march_min_tilt"}
