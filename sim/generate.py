@@ -151,6 +151,24 @@ def _random_corners(sheet_cm, width_cm: float, rng: np.random.Generator) -> np.n
     return verts + (np.array([w / 2, h / 2]) - verts) * pull[:, None]
 
 
+START_BEFORE_CM, START_AFTER_CM = 10.0, 15.0
+
+
+def _turning(track: Track, s: float) -> float:
+    """Largest heading change (rad) over START_BEFORE_CM before s and START_AFTER_CM after."""
+    def change(a, b):
+        return abs((track.pose_at(b)[2] - track.pose_at(a)[2] + math.pi) % (2 * math.pi) - math.pi)
+    return max(change(s - START_BEFORE_CM, s), change(s, s + START_AFTER_CM))
+
+
+def _start_on_straight(track: Track) -> Track:
+    """The same track, with the start line where the road is straightest: as on a real
+    track, the car starts on a straight, not at the entry of a turn."""
+    start = int(np.argmin([_turning(track, s) for s in track.s]))
+    return Track(track.name, np.roll(track.points, -start, axis=0), np.roll(track.widths, -start), track.style,
+                 track.sheet_cm, track.floor, track.line_cm)
+
+
 def generate_track(seed: int, sheet_cm: Tuple[float, float] = A0_CM) -> Track:
     """A random drivable track on the sheet (the same seed gives the same track)."""
     rng = np.random.default_rng(seed)
@@ -163,7 +181,7 @@ def generate_track(seed: int, sheet_cm: Tuple[float, float] = A0_CM) -> Track:
         t = Track.from_control_points(name, ctrl, width, style, sheet_cm, floor, line_cm)
         t.widths = _width_profile(t, width, rng)
         t.control_points = t.control_widths = None      # the seed, not the file, defines it
-        return t
+        return _start_on_straight(t)
 
     for _ in range(MAX_ATTEMPTS):
         width = float(rng.uniform(15.0, 30.0))
