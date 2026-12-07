@@ -117,7 +117,7 @@ At the end it prints the processing speed and how sure the driver was:
 - `ONE_EDGE`: only one edge line, center = edge ± half the road width
 - `LOST`: nothing usable; keeps the last wheel slowly, stops after 0.5 s
 
-### Results on the reference videos (2026-12-06)
+### Results on the reference videos (2026-12-07)
 
 FPV videos from the course folder, default parameters, estimated calibrations
 (`dark_mat`, `white_board`; see `driver/params.py`). Share of frames per confidence level:
@@ -126,8 +126,8 @@ FPV videos from the course folder, default parameters, estimated calibrations
 |---|---|---|---|---|---|---|---|
 | `2026110811243200.mp4` | dark mat | 893 | 28 | 0% | 58% | 31% | 11% |
 | `2026110811251900.mp4` | dark mat | 712 | 28 | 0% | 55% | 34% | 11% |
-| `2026110811270800.mp4` | dark mat | 736 | 28 | 1% | 57% | 32% | 10% |
-| `4.mp4` | white board | 818 | 51 | 47% | 8% | 44% | 0% |
+| `2026110811270800.mp4` | dark mat | 736 | 28 | 1% | 60% | 29% | 10% |
+| `4.mp4` | white board | 818 | 51 | 49% | 8% | 42% | 0% |
 
 What this means:
 
@@ -155,11 +155,21 @@ python -m sim.run --track random:7 --record     # also save original video, over
 ```
 
 Tracks: `dark_mat` and `white_board` (traced from the reference footage), `oval`,
-`wide_oval` (a bigger oval with gentle turns), and
-`random:<number>` (a random hand-drawn track on an A0 sheet; the same number is always the
-same track, and it starts where the road is straightest). A race ends at the first time the
-car leaves the track, as in the real rule. On `random:1` ... `random:30` (seed 0) the default
-driver laps 21; the others are mostly narrow roads (13-17 cm) with tight turns.
+`wide_oval` (a bigger oval with gentle turns), `random:<number>` and `long:<number>`. The
+same number is always the same track, and a random track starts where the road is
+straightest.
+
+- `random:<number>`: a random hand-drawn track on an A0 sheet (4-7 corners, lap 1.6-2.6 m,
+  turns from 13 cm radius up, like the traced tracks). These are the training tracks.
+- `long:<number>`: a long winding track on a 3 x 4 m mat, about two in three in the
+  dark-mat style, for driving in the window: a lap of 12-22 m with 14-30 corners, at least
+  one hairpin and one S-bend. The road follows the outline of a random shape grown from 45 cm grid cells, so
+  arms of the shape become hairpins and dents become S-bends.
+
+A race ends at the first time the car leaves the track, as in the real rule. With the
+default driver (seed 0), 21 of `random:1` ... `random:30` and 6 of `long:1` ... `long:30`
+are lapped without leaving the road; the others have narrow roads and tight turns in a row.
+Design: [docs/superpowers/specs/2026-12-07-long-tracks-design.md](docs/superpowers/specs/2026-12-07-long-tracks-design.md).
 
 <p align="center">
   <img src="docs/images/sim_vs_real.jpg" alt="Real FPV frames next to simulated ones" width="640">
@@ -187,6 +197,9 @@ driver handles this as follows:
 - the road width is measured across the road and only from parallel edges, edge pairs that
   are not parallel are ignored, and the center line is cut where it jumps sideways (a sign
   that the scan switched to another piece of road);
+- the width is set or changed only from several rows of a frame, and never below 12 cm: a
+  marking joined to the edge lines (the start line's squares, crossing bars) can pass for
+  both edges in a row or two, and a wrong width would make the real edges unfindable;
 - turn memory: when the lane suddenly jumps toward straight in the middle of a tight turn
   (a wheel of 65 or more, or 35 or less, for a few frames), it keeps turning the same way,
   slowly, for up to 0.8 s until the lane agrees again.
@@ -219,6 +232,7 @@ on the car, decides how tight these turns really are.
 ```bash
 python simulate.py                                  # dark mat, the driver drives
 python simulate.py --track white_board --params my_params.json
+python simulate.py --track long:3                   # a long winding track
 python simulate.py --track random:7 --record        # also save videos + CSV in output/
 ```
 
@@ -238,7 +252,7 @@ the race goes on. Needs `pygame` (in `requirements.txt`).
 | `W` / `S` | manual: speed up / slow down while held; below 0 the car reverses (up to 30 %) |
 | `A` / `D` | manual: steer left / right while held; back to straight when released |
 | `R` | restart the race on the same track |
-| `T` | next track: dark mat, white board, then `random:1`, `random:2`, ... |
+| `T` | next track: dark mat, white board, then `long:1`, `long:2`, ... |
 | `V` | start / stop recording (same files as `python -m sim.run --record`) |
 | `P` | quick pause |
 | `ESC` | menu: Resume, Restart, Next track, Quit, and this list of keys |

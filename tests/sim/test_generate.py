@@ -1,3 +1,4 @@
+import pytest
 import math
 import numpy as np
 from sim.generate import generate_track, check_track, A0_CM
@@ -49,3 +50,53 @@ def test_the_start_is_the_straightest_place():
         best = min(start_turning(t, s) for s in np.arange(0, t.length, 1.0))
         # the start sits on a track point (2 cm apart), the search here every 1 cm
         assert start_turning(t) <= best + 3.0, (seed, start_turning(t), best)
+
+
+# --- turn mix and long tracks ---------------------------------------------------------
+
+from sim.generate import LONG_CM, MIN_RADIUS_CM, _curvature, corner_turns, has_variety
+from sim.track import load_track
+
+
+def test_a0_tracks_are_not_tiny_rings():
+    assert min(generate_track(s).length for s in range(40)) >= 160
+
+
+def test_a0_tracks_have_tight_turns():
+    # like the traced tracks (13-14 cm), so tuning sees them
+    radii = [1 / _curvature(generate_track(s).points).max() for s in range(40)]
+    assert sum(r < 15 for r in radii) >= 10
+    assert min(radii) >= MIN_RADIUS_CM - 0.5
+
+
+def test_long_tracks_are_long_drivable_and_varied():
+    import time
+    for seed in range(30):
+        started = time.perf_counter()
+        t = generate_track(seed, "long")
+        assert time.perf_counter() - started < 1.0, seed
+        assert check_track(t) == [], (seed, check_track(t))
+        assert t.sheet_cm == LONG_CM
+        assert 1200 <= t.length <= 2500, (seed, t.length)
+        assert has_variety(t), seed
+    lengths = [generate_track(s, "long").length for s in range(30)]
+    assert np.median(lengths) >= 1500
+
+
+def test_long_seed_is_stable_and_not_the_a0_track():
+    a, b = load_track("long:7"), load_track("long:7")
+    assert np.array_equal(a.points, b.points) and a.name == "long:7"
+    assert a.sheet_cm != load_track("random:7").sheet_cm
+
+
+def test_long_tracks_start_on_the_straightest_place():
+    for seed in range(5):
+        t = generate_track(seed, "long")
+        best = min(start_turning(t, s) for s in np.arange(0, t.length, 2.0))
+        assert start_turning(t) <= best + 3.0, (seed, start_turning(t), best)
+
+
+def test_corner_turns_of_an_oval_add_up_to_one_turn():
+    t = oval_track()
+    assert abs(sum(c[0] for c in corner_turns(t))) == pytest.approx(360, abs=5)
+    assert not has_variety(t)                       # no S-bend on an oval
