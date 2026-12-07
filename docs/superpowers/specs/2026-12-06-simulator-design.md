@@ -167,7 +167,9 @@ The three track sources:
 2. **White board:** the layout traced from `demo2.mp4` and `4.mp4`, same format, white
    paper style.
 3. **Random A0 generator (the main source):** smooth closed loops from random control
-   points, fitted inside an A0 sheet (portrait or landscape) with a margin of half the road
+   points, starting where the road is straightest (least turning over the 10 cm before the
+   start and the 15 cm after it; added in #9: a start at a polygon corner sent the car from
+   standstill straight into a tight turn), fitted inside an A0 sheet (portrait or landscape) with a margin of half the road
    width plus a few cm from the paper edge. Limits so they stay drivable: a minimum turn
    radius on the centerline of 15 cm (Claude's call: the car's tightest circle at 30°
    steering and 7 cm wheelbase is about 12 cm, plus margin; 20 cm was tried first, but an

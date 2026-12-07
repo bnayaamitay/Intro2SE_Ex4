@@ -1,9 +1,13 @@
 """
-Random race tracks, hand-drawn style, on one A0 sheet.
+Random race tracks, hand-drawn style.
 
-Race tracks are expected to be drawn on A0 paper, and the real one is not known
-in advance, so the driver is tuned on many random ones. The same seed always
-gives the same track ("random:7" is always the same track).
+Two kinds:
+- "a0": one A0 sheet. Race tracks are expected to be drawn on A0 paper, and the real
+  one is not known in advance, so the driver is tuned on many random ones ("random:<n>").
+- "long": a large mat (3 x 4 m) with corners of every kind, for driving
+  ("long:<n>"); each one has at least one hairpin and one S-bend.
+
+The same seed always gives the same track ("random:7" is always the same track).
 
 check_track() says whether a track is drivable: it stays on the sheet, has no
 turn tighter than the car can take, and never crosses or touches itself.
@@ -12,6 +16,7 @@ turn tighter than the car can take, and never crosses or touches itself.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import List, Tuple
 
 import numpy as np
@@ -19,9 +24,32 @@ import numpy as np
 from sim.track import Track
 
 A0_CM = (84.1, 118.9)
-MIN_RADIUS_CM = 15.0   # the car turns in about 12 cm; A0 leaves no room for 20
+LONG_CM = (300.0, 400.0)
+MIN_RADIUS_CM = 13.0   # the car turns in about 12 cm; the traced tracks have 13-14 cm turns
 SHEET_MARGIN_CM = 3.0
-MAX_ATTEMPTS = 200
+# corner radii (center line, cm): tight, medium, wide
+RADIUS_BANDS = ((13.5, 16.0), (18.0, 30.0), (35.0, 60.0))
+
+
+@dataclass(frozen=True)
+class Kind:
+    sheet_cm: Tuple[float, float]
+    corners: Tuple[int, int]            # how many corners (inclusive)
+    pull_share: float                   # share of corners pulled toward the middle
+    pull: Tuple[float, float]           # how far (share of the way to the middle)
+    radius_weights: Tuple[float, float, float]   # chance of a tight / medium / wide corner
+    width_cm: Tuple[float, float]       # road width
+    dark_share: float                   # share of tracks in the dark-mat style
+    attempts: int
+    varied: bool                        # must have a hairpin and an S-bend
+    min_length_cm: float                # shorter loops are re-drawn (a small ring in the
+                                        # middle of the sheet is no race track)
+
+
+KINDS = {
+    "a0": Kind(A0_CM, (4, 7), 0.35, (0.2, 0.6), (0.35, 0.45, 0.20), (15.0, 30.0), 0.2, 200, False, 160.0),
+    "long": Kind(LONG_CM, (0, 0), 0.0, (0.0, 0.0), (0.30, 0.40, 0.30), (18.0, 26.0), 0.7, 400, True, 1200.0),
+}
 
 
 def _curvature(points: np.ndarray, k: int = 5) -> np.ndarray:
@@ -105,6 +133,17 @@ def _fits(verts: np.ndarray, radii: np.ndarray, max_turn_deg: float = 170.0) -> 
                for i in range(n))
 
 
+def _room(verts: np.ndarray) -> np.ndarray:
+    """The largest radius each corner can have if it gets at most half of each side."""
+    n = len(verts)
+    out = np.empty(n)
+    for i in range(n):
+        _, _, turn, _ = _corner(verts, i, 1.0)
+        sides = min(np.linalg.norm(verts[i] - verts[i - 1]), np.linalg.norm(verts[(i + 1) % n] - verts[i]))
+        out[i] = 0.5 * sides / max(math.tan(abs(turn) / 2), 1e-6)
+    return out
+
+
 def _rounded_polygon(verts: np.ndarray, radii: np.ndarray, step_cm: float = 2.0) -> np.ndarray:
     """Points every ~step_cm along the polygon with each corner replaced by a circle
     arc of its radius, so no turn is tighter than the smallest radius."""
@@ -126,15 +165,16 @@ def _rounded_polygon(verts: np.ndarray, radii: np.ndarray, step_cm: float = 2.0)
     return np.array(pts)
 
 
-def _random_corners(sheet_cm, width_cm: float, rng: np.random.Generator) -> np.ndarray:
-    """4-7 corners spread around the edge of the usable sheet area; about a third
-    are pulled toward the middle, which makes S-bends and hairpins."""
+def _random_corners(kind: Kind, width_cm: float, rng: np.random.Generator) -> np.ndarray:
+    """Corners spread around the edge of the usable sheet area; some are pulled toward
+    the middle, which makes S-bends and hairpins."""
+    sheet_cm = kind.sheet_cm
     w, h = sheet_cm
     inset = width_cm * 1.15 / 2 + SHEET_MARGIN_CM
     x0, y0, x1, y1 = inset, inset, w - inset, h - inset
     bw, bh = x1 - x0, y1 - y0
     perimeter = 2 * (bw + bh)
-    n = int(rng.integers(4, 8))
+    n = int(rng.integers(kind.corners[0], kind.corners[1] + 1))
     where = ((np.arange(n) + rng.uniform(-0.35, 0.35, n)) / n * perimeter + rng.uniform(0, perimeter)) % perimeter
     pts = []
     for q in where:                                  # walk around the rectangle edge
@@ -147,17 +187,155 @@ def _random_corners(sheet_cm, width_cm: float, rng: np.random.Generator) -> np.n
         else:
             pts.append((x0, y1 - (q - 2 * bw - bh)))
     verts = np.array(pts)
-    pull = np.where(rng.random(n) < 0.35, rng.uniform(0.2, 0.6, n), 0.0)
+    pull = np.where(rng.random(n) < kind.pull_share, rng.uniform(*kind.pull, n), 0.0)
     return verts + (np.array([w / 2, h / 2]) - verts) * pull[:, None]
 
 
-def generate_track(seed: int, sheet_cm: Tuple[float, float] = A0_CM) -> Track:
-    """A random drivable track on the sheet (the same seed gives the same track)."""
-    rng = np.random.default_rng(seed)
-    style = "white_paper" if rng.random() < 0.8 else "dark_mat"
+GRID_CELL_CM = 45.0      # long tracks: a piece of road never comes closer to another than this
+JITTER_CM = 4.0
+ARM_SHARE = 0.8          # share of growth steps that extend an arm of the shape
+
+
+def _hole_free(cells: np.ndarray) -> bool:
+    """True if every empty cell can reach the outside (the shape has no holes) and no two
+    filled cells touch only at a corner (the outline would touch itself there)."""
+    g = np.pad(cells, 1)
+    a, b, c, d = g[:-1, :-1], g[:-1, 1:], g[1:, :-1], g[1:, 1:]
+    if np.any((a & d & ~b & ~c) | (b & c & ~a & ~d)):
+        return False
+    seen = np.zeros_like(g)
+    stack = [(0, 0)]
+    seen[0, 0] = True
+    while stack:
+        i, j = stack.pop()
+        for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            u, v = i + di, j + dj
+            if 0 <= u < g.shape[0] and 0 <= v < g.shape[1] and not g[u, v] and not seen[u, v]:
+                seen[u, v] = True
+                stack.append((u, v))
+    return bool(np.all(seen | g))
+
+
+def _outline(cells: np.ndarray) -> np.ndarray:
+    """The outline of a hole-free shape of grid cells, as grid points in order (corners only)."""
+    edges = {}
+    for i, j in zip(*np.nonzero(cells)):           # i = column (x), j = row (y)
+        for a, b, (di, dj) in (((i, j), (i + 1, j), (0, -1)), ((i + 1, j), (i + 1, j + 1), (1, 0)),
+                               ((i + 1, j + 1), (i, j + 1), (0, 1)), ((i, j + 1), (i, j), (-1, 0))):
+            u, v = i + di, j + dj
+            if not (0 <= u < cells.shape[0] and 0 <= v < cells.shape[1] and cells[u, v]):
+                edges[a] = b
+    start = next(iter(edges))
+    loop, p = [start], edges[start]
+    while p != start:
+        loop.append(p)
+        p = edges[p]
+    pts = np.array(loop, float)
+    prev, nxt = np.roll(pts, 1, axis=0), np.roll(pts, -1, axis=0)
+    cross = (pts - prev)[:, 0] * (nxt - pts)[:, 1] - (pts - prev)[:, 1] * (nxt - pts)[:, 0]
+    return pts[cross != 0]
+
+
+def _winding_corners(kind: Kind, width_cm: float, rng: np.random.Generator) -> np.ndarray:
+    """Corners of a long winding loop: the outline of a random shape grown from grid cells
+    (dents and arms of the shape become hairpins and S-bends), each corner moved a little
+    so not every turn is 90 degrees."""
+    w, h = kind.sheet_cm
+    inset = width_cm * 1.15 / 2 + SHEET_MARGIN_CM + JITTER_CM
+    nx, ny = int((w - 2 * inset) // GRID_CELL_CM), int((h - 2 * inset) // GRID_CELL_CM)
+    x0, y0 = (w - nx * GRID_CELL_CM) / 2, (h - ny * GRID_CELL_CM) / 2
+    cells = np.zeros((nx, ny), bool)
+    cells[rng.integers(nx), rng.integers(ny)] = True
+    target = int(rng.uniform(0.5, 0.75) * nx * ny)
+    tries = 0
+    while cells.sum() < target and tries < 600:
+        tries += 1
+        g = np.pad(cells, 1)
+        around = g[:-2, 1:-1].astype(int) + g[2:, 1:-1] + g[1:-1, :-2] + g[1:-1, 2:]
+        tips = np.argwhere(~cells & (around == 1))      # growing here makes arms (long laps)
+        sides = np.argwhere(~cells & (around >= 1))
+        pool = tips if len(tips) and rng.random() < ARM_SHARE else sides
+        u, v = pool[rng.integers(len(pool))]
+        cells[u, v] = True
+        if not _hole_free(cells):
+            cells[u, v] = False
+    grid = _outline(cells)
+    verts = np.c_[x0 + grid[:, 0] * GRID_CELL_CM, y0 + grid[:, 1] * GRID_CELL_CM]
+    return verts + rng.uniform(-JITTER_CM, JITTER_CM, verts.shape)
+
+
+START_BEFORE_CM, START_AFTER_CM = 10.0, 15.0
+
+
+def _turning(track: Track, s: float) -> float:
+    """Largest heading change (rad) over START_BEFORE_CM before s and START_AFTER_CM after."""
+    def change(a, b):
+        return abs((track.pose_at(b)[2] - track.pose_at(a)[2] + math.pi) % (2 * math.pi) - math.pi)
+    return max(change(s - START_BEFORE_CM, s), change(s, s + START_AFTER_CM))
+
+
+def _start_on_straight(track: Track) -> Track:
+    """The same track, with the start line where the road is straightest: as on a real
+    track, the car starts on a straight, not at the entry of a turn."""
+    start = int(np.argmin([_turning(track, s) for s in track.s]))
+    return Track(track.name, np.roll(track.points, -start, axis=0), np.roll(track.widths, -start), track.style,
+                 track.sheet_cm, track.floor, track.line_cm)
+
+
+def _radii(kind: Kind, n: int, rng: np.random.Generator) -> np.ndarray:
+    bands = rng.choice(len(RADIUS_BANDS), size=n, p=kind.radius_weights)
+    return np.array([rng.uniform(*RADIUS_BANDS[b]) for b in bands])
+
+
+def corner_turns(track: Track, straight_kappa: float = 1 / 80) -> List[Tuple[float, float, float]]:
+    """The corners of a track in lap order: (signed turn in degrees, start s, end s).
+    A corner is a run of points curving the same way by more than straight_kappa (1/cm)."""
+    pts = track.points
+    d = np.roll(pts, -1, axis=0) - pts
+    heading = np.arctan2(d[:, 1], d[:, 0])
+    dh = (np.roll(heading, -1) - heading + math.pi) % (2 * math.pi) - math.pi
+    ds = np.linalg.norm(d, axis=1)
+    kappa = np.convolve(np.r_[dh[-2:], dh, dh[:2]], np.ones(5) / 5, mode="valid") / np.maximum(ds, 1e-9)
+    sign = np.where(kappa > straight_kappa, 1, np.where(kappa < -straight_kappa, -1, 0))
+    if np.all(sign == sign[0]):
+        return [(math.degrees(float(dh.sum())), 0.0, track.length)] if sign[0] else []
+    first = int(np.flatnonzero(sign != np.roll(sign, 1))[0])    # start at a change, so no run wraps
+    order = np.roll(np.arange(len(pts)), -first)
+    out = []
+    i = 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and sign[order[j + 1]] == sign[order[i]]:
+            j += 1
+        if sign[order[i]] != 0:
+            idx = order[i:j + 1]
+            out.append((math.degrees(float(dh[idx].sum())), float(track.s[idx[0]]), float(track.s[idx[-1]])))
+        i = j + 1
+    return out
+
+
+def has_variety(track: Track) -> bool:
+    """At least one hairpin (a corner turning 150 degrees or more) and one S-bend (two
+    corners in a row turning opposite ways, 60 degrees or more each, less than 40 cm apart)."""
+    corners = corner_turns(track)
+    hairpin = any(abs(t) >= 150 for t, _, _ in corners)
+    s_bend = False
+    for (t1, _, e1), (t2, b2, _) in zip(corners, corners[1:] + corners[:1]):
+        gap = (b2 - e1) % track.length
+        if t1 * t2 < 0 and abs(t1) >= 60 and abs(t2) >= 60 and gap < 40:
+            s_bend = True
+    return hairpin and s_bend
+
+
+def generate_track(seed: int, kind: str = "a0") -> Track:
+    """A random drivable track (the same seed and kind give the same track)."""
+    k = KINDS[kind]
+    rng = np.random.default_rng(seed if kind == "a0" else [seed, 1])
+    sheet_cm = k.sheet_cm
+    style = "dark_mat" if rng.random() < k.dark_share else "white_paper"
     floor = str(rng.choice(["dark_mat", "tiles", "wood"]))
     line_cm = float(rng.uniform(0.6, 1.5))
-    name = f"random:{seed}"
+    name = f"random:{seed}" if kind == "a0" else f"long:{seed}"
 
     def build(ctrl, width):
         t = Track.from_control_points(name, ctrl, width, style, sheet_cm, floor, line_cm)
@@ -165,14 +343,20 @@ def generate_track(seed: int, sheet_cm: Tuple[float, float] = A0_CM) -> Track:
         t.control_points = t.control_widths = None      # the seed, not the file, defines it
         return t
 
-    for _ in range(MAX_ATTEMPTS):
-        width = float(rng.uniform(15.0, 30.0))
-        corners = _random_corners(sheet_cm, width, rng)
-        radii = rng.uniform(MIN_RADIUS_CM * 1.05, MIN_RADIUS_CM * 1.5, len(corners))
+    for _ in range(k.attempts):
+        width = float(rng.uniform(*k.width_cm))
+        corners = _random_corners(k, width, rng) if kind == "a0" else _winding_corners(k, width, rng)
+        radii = _radii(k, len(corners), rng)
+        if kind == "long":
+            radii = np.minimum(radii, _room(corners))
+            if radii.min() < RADIUS_BANDS[0][0]:
+                continue
         if not _fits(corners, radii):
             continue
         track = build(_rounded_polygon(corners, radii), width)
-        if not check_track(track):
-            return track
-    width = float(rng.uniform(15.0, 30.0))
-    return build(_stadium(sheet_cm, width), width)
+        if track.length < k.min_length_cm:
+            continue
+        if not check_track(track) and (not k.varied or has_variety(track)):
+            return _start_on_straight(track)
+    width = float(rng.uniform(*k.width_cm))
+    return _start_on_straight(build(_stadium(sheet_cm, width), width))
