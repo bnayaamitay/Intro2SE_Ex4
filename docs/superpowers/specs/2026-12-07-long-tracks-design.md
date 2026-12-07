@@ -21,10 +21,13 @@ suffer:
 - Every `long:` track has at least one hairpin and one S-bend (checked, re-drawn if not).
 - `random:<n>` (A0, used for training and the benchmark) also gets tighter and more varied
   turns, down to 13 cm radius, so the next tuning run sees white-board-like turns.
-- A few named long tracks, picked by hand from the generated ones after a test drive, so
-  they are easy to come back to (`--track <name>`).
+- ~~A few named long tracks, picked after a test drive.~~ Dropped after the test drive:
+  the user did not need them (`long:<n>` is already stable).
+- No tiny rings: a track shorter than 1.6 m (A0) or 12 m (long) is drawn again (found
+  while re-measuring: `random:4` had become a 1.3 m ring where the camera barely sees the
+  road).
 - Everything that takes a track name (`simulate.py`, `python -m sim.run`, `benchmark.py`,
-  the T key in the window) accepts `long:<n>` and the named tracks.
+  the T key in the window) accepts `long:<n>`.
 
 ## Non-goals
 
@@ -74,9 +77,7 @@ The user picked A.
   one corner; an S = two consecutive corners turning opposite ways, at least 60 degrees
   each, less than ~40 cm of straight between them. No hairpin or no S: draw again.
 - Start on the straightest place, as now (issue #9).
-- **Named tracks**: after the user drives a few `long:` seeds, the ones they like are saved
-  as JSON in `sim/tracks/` under a name (like `dark_mat.json`) and added to `load_track`.
-- The T key cycles dark mat, white board, the named tracks, then `long:1`, `long:2`, ...
+- The T key cycles dark mat, white board, then `long:1`, `long:2`, ...
   (instead of `random:`).
 
 ## Things that change because of this

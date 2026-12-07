@@ -42,11 +42,13 @@ class Kind:
     dark_share: float                   # share of tracks in the dark-mat style
     attempts: int
     varied: bool                        # must have a hairpin and an S-bend
+    min_length_cm: float                # shorter loops are re-drawn (a small ring in the
+                                        # middle of the sheet is no race track)
 
 
 KINDS = {
-    "a0": Kind(A0_CM, (4, 7), 0.35, (0.2, 0.6), (0.35, 0.45, 0.20), (15.0, 30.0), 0.2, 200, False),
-    "long": Kind(LONG_CM, (0, 0), 0.0, (0.0, 0.0), (0.30, 0.40, 0.30), (18.0, 26.0), 0.6, 400, True),
+    "a0": Kind(A0_CM, (4, 7), 0.35, (0.2, 0.6), (0.35, 0.45, 0.20), (15.0, 30.0), 0.2, 200, False, 160.0),
+    "long": Kind(LONG_CM, (0, 0), 0.0, (0.0, 0.0), (0.30, 0.40, 0.30), (18.0, 26.0), 0.7, 400, True, 1200.0),
 }
 
 
@@ -352,6 +354,8 @@ def generate_track(seed: int, kind: str = "a0") -> Track:
         if not _fits(corners, radii):
             continue
         track = build(_rounded_polygon(corners, radii), width)
+        if track.length < k.min_length_cm:
+            continue
         if not check_track(track) and (not k.varied or has_variety(track)):
             return _start_on_straight(track)
     width = float(rng.uniform(*k.width_cm))

@@ -63,7 +63,7 @@
 - [ ] Re-measure: default driver, seed 0, `random:1..30`, count tracks lapped without leaving; write the new number.
 - [ ] Commit `docs: long tracks in README`.
 
-### Task 4: Named tracks (after the user's test drive)
+### Task 4: Named tracks (dropped: not needed after the test drive)
 
 **Files:**
 - Create: `sim/tracks/<name>.json` for each picked seed (via `Track.to_json`, control points = the generated points)

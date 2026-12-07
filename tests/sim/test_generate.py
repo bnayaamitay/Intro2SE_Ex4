@@ -58,6 +58,10 @@ from sim.generate import LONG_CM, MIN_RADIUS_CM, _curvature, corner_turns, has_v
 from sim.track import load_track
 
 
+def test_a0_tracks_are_not_tiny_rings():
+    assert min(generate_track(s).length for s in range(40)) >= 160
+
+
 def test_a0_tracks_have_tight_turns():
     # like the traced tracks (13-14 cm), so tuning sees them
     radii = [1 / _curvature(generate_track(s).points).max() for s in range(40)]
@@ -73,7 +77,7 @@ def test_long_tracks_are_long_drivable_and_varied():
         assert time.perf_counter() - started < 1.0, seed
         assert check_track(t) == [], (seed, check_track(t))
         assert t.sheet_cm == LONG_CM
-        assert 900 <= t.length <= 2500, (seed, t.length)
+        assert 1200 <= t.length <= 2500, (seed, t.length)
         assert has_variety(t), seed
     lengths = [generate_track(s, "long").length for s in range(30)]
     assert np.median(lengths) >= 1500
