@@ -79,7 +79,6 @@ class Params:
     center_band_frac: float = 0.15
     startup_band_frac_of_bev: float = 0.25
     startup_width_frac_of_bev: float = 0.4
-    narrowest_road_cm: float = 13.0   # until the width is measured, edge lines are judged against this
 
     # --- dashes (fractions of the road width W) ---
     dash_min_len_frac: float = 0.05
@@ -161,7 +160,7 @@ _POSITIVE = {
     "bev_px_per_cm", "bev_width_cm", "bev_length_cm", "row_step_px", "line_diff_threshold",
     "surface_patch_frac", "steer_lookahead_cm", "near_window_cm", "speed_lookahead_cm", "wheelbase_cm", "max_steer_deg",
     "poly_degree", "min_center_points", "recover_frames", "edge_min_len_frac", "dash_max_len_frac",
-    "dash_max_thick_frac", "startup_width_frac_of_bev", "narrowest_road_cm", "turn_commit_drop", "turn_commit_s",
+    "dash_max_thick_frac", "startup_width_frac_of_bev", "turn_commit_drop", "turn_commit_s",
     "turn_commit_speed", "edge_min_span_frac", "center_max_step_frac", "march_max_cm", "pair_max_slope_diff",
 }
 # values that must be >= 0

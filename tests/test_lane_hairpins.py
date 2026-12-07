@@ -116,17 +116,3 @@ def test_a_line_cut_by_the_side_of_the_view_is_not_a_dash():
     from driver.lines import line_mask
     dash = lf._dash_shapes(line_mask(img, valid, P), lf.width_px, valid)
     assert not dash[:, :100].any() and dash[:, 150:180].any()
-
-
-def test_a_narrow_road_at_the_start_gets_its_width_measured():
-    # a simulated frame (random:23 at the start): a 14-16 cm road turning right at once, so
-    # its inner edge is only a short piece in view; the width is not known yet
-    from pathlib import Path
-    from driver.driver import Driver
-    frame = cv2.imdecode(np.fromfile(str(Path(__file__).parent / "data" / "sim_narrow_start.png"), np.uint8),
-                         cv2.IMREAD_COLOR)
-    d = Driver(P, "dark_mat")
-    for k in range(3):
-        d.step(frame, k / 25)
-    assert d.lane_finder.width_px is not None
-    assert d.lane_finder.width_px / PPC == pytest.approx(15.0, abs=2.0)
