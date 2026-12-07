@@ -386,7 +386,9 @@ class LaneFinder:
             if shape is None or abs(shape[0] - shape[1]) > self.p.pair_max_slope_diff:
                 continue                                  # direction unknown, or not parallel
             slope = (shape[0] + shape[1]) / 2
-            out.append((q.right - q.left) / math.hypot(1.0, slope))
+            width = (q.right - q.left) / math.hypot(1.0, slope)
+            if width >= self.p.min_road_width_cm * self.ppc:
+                out.append(width)                         # narrower: two pieces of a marking
         return out
 
     @staticmethod
