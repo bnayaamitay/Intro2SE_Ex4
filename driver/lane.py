@@ -534,8 +534,9 @@ class LaneFinder:
 
         # road width: running estimate from rows where both edges were seen
         widths = self._cross_widths(rows)
-        # once the width is known, a few rows are not enough to change it
-        if widths and (self.width_px is None or len(widths) >= p.min_center_points):
+        # a few rows are not enough to set the width or to change it (a marking joined to
+        # an edge line can pass for a piece of road edge in a row or two)
+        if widths and len(widths) >= p.min_center_points:
             measured = float(np.median(widths))
             odd = self.width_px is not None and abs(measured - self.width_px) > p.width_max_change_frac * self.width_px
             if self.width_px is None or (odd and self.odd_widths + 1 >= p.width_reset_frames):
