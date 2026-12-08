@@ -70,7 +70,8 @@ class Params:
 
     # --- line detection ---
     line_diff_threshold: float = 60.0  # how different from the road a pixel must be
-    surface_patch_frac: float = 0.1    # bottom part of the view used to measure the road color
+    surface_patch_frac: float = 0.25   # bottom part of the view used to measure the road color (large enough that
+                                       # stripes under the car, like the start line, are not taken for the road)
 
     # --- tracking (fractions of the road width W) ---
     row_step_px: int = 4

@@ -3,14 +3,10 @@ from sim.params import SimParams
 from sim.race import Race
 from sim.track import load_track
 
-DARK_MAT = ("the dark mat's road is about 32 cm wide and the camera is 3 cm above the floor: with the "
-            "assumed lens (f = 370 px at 640x360) the road edges show only from about 18 cm ahead, and the "
-            "driver often finds no lane at the start. Waits for a calibration frame of the real lens. Issue #23.")
-
 
 @pytest.mark.slow
 @pytest.mark.parametrize("name", [
-    pytest.param("dark_mat", marks=pytest.mark.xfail(strict=True, reason=DARK_MAT)),
+    "dark_mat",
     "white_board",
     "oval",
 ])
