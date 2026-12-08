@@ -97,6 +97,9 @@ class Params:
     pair_max_slope_diff: float = 0.25  # two edges whose directions (dx/drow) differ more are not one road
     min_road_width_cm: float = 6.0     # two lines closer than this are not the sides of a road (they are
                                        # pieces of a marking, like the start line's squares)
+    pair_min_width_frac: float = 0.75  # once the road width is known, two lines closer than this part
+                                       # of it are not the road's sides: a row never cuts a road
+                                       # narrower than it is (start-line squares, crossing stripes)
     max_jump_frac: float = 0.25
     max_rejected_frames: int = 3       # after this many rejected jumps, believe the new lane
     width_smoothing: float = 0.2

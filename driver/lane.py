@@ -352,12 +352,26 @@ class LaneFinder:
         return (float(np.polyfit(ys, [n.left for n in near], 1)[0]),
                 float(np.polyfit(ys, [n.right for n in near], 1)[0]))
 
-    def _drop_false_pairs(self, rows: List[_Row], W: float) -> None:
-        """Two lines seen in a row are the two sides of the road only if they run
-        parallel. Otherwise (both crossings of one curved line, or a line and the
-        border of the sheet) the edge seen in fewer rows is dropped and the row falls
-        back to its dash or the remaining edge."""
+    def _drop_false_pairs(self, rows: List[_Row], W: float) -> List[float]:
+        """Two lines seen in a row are the two sides of the road only if they are about
+        the road's width apart and run parallel.
+
+        A row never cuts a road narrower than it is (in a turn it cuts it wider), so two
+        lines much closer than the known width are pieces of a marking, like the start
+        line's squares or a crossing's stripes: both are dropped. Their widths are
+        returned so that a road that really became narrower is still learned (only a
+        change that lasts is). Lines that are not parallel (both crossings of one curved
+        line, or a line and the border of the sheet): the edge seen in fewer rows is
+        dropped. Either way the row falls back to its dash or the remaining edge."""
         both = [q for q in rows if q.left is not None and q.right is not None]
+        narrow = [q for q in both if q.right - q.left < self.p.pair_min_width_frac * W]
+        narrow_widths = self._cross_widths(narrow)
+        for q in narrow:
+            q.left = q.right = None
+            q.center, q.rule, q.insane = None, None, False
+            if q.dash is not None:
+                q.center, q.rule = q.dash, Confidence.DASHES
+        both = [q for q in both if q.left is not None]
         bad = []
         for i, q in enumerate(both):
             shape = self._pair_shape(both, i)
@@ -373,6 +387,7 @@ class LaneFinder:
             q.insane = False
             if q.dash is not None:
                 q.center, q.rule = q.dash, Confidence.DASHES
+        return narrow_widths
 
     def _cross_widths(self, rows: List[_Row]) -> List[float]:
         """Road widths measured across the road (along the normal, not along the row)
@@ -525,15 +540,15 @@ class LaneFinder:
                 r.blind = self._missing_edges_out_of_view(r, W, valid)
             rows.append(r)
 
-        if known_width:
-            self._drop_false_pairs(rows, self.width_px)
+        narrow_widths = self._drop_false_pairs(rows, self.width_px) if known_width else []
         self._bridge_dash_gaps(rows, (frame_width or width) * p.dash_max_len_frac)
         self._normal_centers(rows, frame_width if frame_width is not None else width)
         if known_width:
             self._cut_at_jump(rows, self.width_px)
 
-        # road width: running estimate from rows where both edges were seen
-        widths = self._cross_widths(rows)
+        # road width: running estimate from rows where both edges were seen (narrow
+        # pairs too: not used for the lane, but a road that became narrower is learned)
+        widths = self._cross_widths(rows) + narrow_widths
         # a few rows are not enough to set the width or to change it (a marking joined to
         # an edge line can pass for a piece of road edge in a row or two)
         if widths and len(widths) >= p.min_center_points:
