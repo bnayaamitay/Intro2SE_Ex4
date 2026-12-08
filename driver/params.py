@@ -107,7 +107,7 @@ class Params:
 
     # --- steering (cm) ---
     steer_lookahead_cm: float = 9.0
-    near_window_cm: float = 12.5      # the lane counts as found only with center points this near
+    near_window_cm: float = 18.0      # the lane counts as found only with center points this near (both edges of a 32 cm road show from ~15 cm)
     speed_lookahead_cm: float = 30.0
     wheelbase_cm: float = car_specs.WHEELBASE_CM
     camera_to_rear_axle_cm: float = car_specs.CAMERA_TO_REAR_AXLE_CM
