@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Union
 
+from core import car_specs
+
 A4_WIDTH_CM = 21.0
 A4_LENGTH_CM = 29.7
 
@@ -47,7 +49,7 @@ class Calibration:
 # Redo this on the real car by laying an A4 sheet on the floor (or with these
 # formulas once its camera height is measured).
 
-def _estimated_calibration(horizon_row: float, h_cm: float = 6.0, f_px: float = 370.0,
+def _estimated_calibration(horizon_row: float, h_cm: float = car_specs.CAMERA_HEIGHT_CM, f_px: float = 370.0,
                            near_cm: float = 20.0) -> Calibration:
     far_cm = near_cm + A4_LENGTH_CM
     half = A4_WIDTH_CM / 2
@@ -62,10 +64,10 @@ def _estimated_calibration(horizon_row: float, h_cm: float = 6.0, f_px: float = 
 @dataclass
 class Params:
     # --- bird's-eye view (top-down picture of the floor in front of the car) ---
-    bev_px_per_cm: float = 4.0
-    bev_width_cm: float = 80.0
-    bev_length_cm: float = 100.0
-    bev_near_cm: float = 13.0  # forward distance of the bottom row from the camera (must be in view)
+    bev_px_per_cm: float = 8.0
+    bev_width_cm: float = 40.0
+    bev_length_cm: float = 50.0
+    bev_near_cm: float = 6.5  # forward distance of the bottom row from the camera (must be in view)
 
     # --- line detection ---
     line_diff_threshold: float = 60.0  # how different from the road a pixel must be
@@ -91,9 +93,9 @@ class Params:
     sanity_max_frac: float = 0.2
     center_max_step_frac: float = 0.15 # a sideways jump of the center line this big ends it
     march_min_tilt: float = 0.5       # follow the road along its direction once |dx/drow| is this...
-    march_max_cm: float = 40.0        # ...for at most this far
+    march_max_cm: float = 20.0        # ...for at most this far
     pair_max_slope_diff: float = 0.25  # two edges whose directions (dx/drow) differ more are not one road
-    min_road_width_cm: float = 12.0    # two lines closer than this are not the sides of a road (they are
+    min_road_width_cm: float = 6.0     # two lines closer than this are not the sides of a road (they are
                                        # pieces of a marking, like the start line's squares)
     max_jump_frac: float = 0.25
     max_rejected_frames: int = 3       # after this many rejected jumps, believe the new lane
@@ -105,18 +107,18 @@ class Params:
     min_center_points: int = 5
 
     # --- steering (cm) ---
-    steer_lookahead_cm: float = 18.0
-    near_window_cm: float = 25.0      # the lane counts as found only with center points this near
-    speed_lookahead_cm: float = 60.0
-    wheelbase_cm: float = 7.0
-    camera_to_rear_axle_cm: float = 4.0
-    max_steer_deg: float = 30.0
+    steer_lookahead_cm: float = 9.0
+    near_window_cm: float = 12.5      # the lane counts as found only with center points this near
+    speed_lookahead_cm: float = 30.0
+    wheelbase_cm: float = car_specs.WHEELBASE_CM
+    camera_to_rear_axle_cm: float = car_specs.CAMERA_TO_REAR_AXLE_CM
+    max_steer_deg: float = car_specs.MAX_STEER_DEG
     steer_gain: float = 1.0
 
     # --- speed (%) ---
-    # [curvature in 1/cm, speed %] pairs; straight = 0 curvature, hairpin ~ 0.06
+    # [curvature in 1/cm, speed %] pairs; straight = 0 curvature, hairpin ~ 0.12
     speed_table: List[List[float]] = field(
-        default_factory=lambda: [[0.0, 70.0], [0.02, 45.0], [0.06, 20.0]]
+        default_factory=lambda: [[0.0, 70.0], [0.04, 45.0], [0.12, 20.0]]
     )
     cap_dashes: float = 25.0
     cap_one_edge: float = 15.0
@@ -126,7 +128,7 @@ class Params:
     recover_frames: int = 3
 
     # --- turn memory: a hairpin whose exit is out of view ---
-    turn_commit_wheel: float = 15.0   # a turn is "tight" when |wheel - 50| is at least this (radius ~45 cm)
+    turn_commit_wheel: float = 15.0   # a turn is "tight" when |wheel - 50| is at least this (radius ~25 cm)
     turn_commit_drop: float = 12.0    # a sudden change of the wanted wheel by more than this starts it
     turn_commit_s: float = 0.8        # longest time it lasts
     turn_commit_ramp: float = 1.5     # wheel units per frame added toward full lock meanwhile

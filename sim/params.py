@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Union
 
+from core import car_specs
 from core.controls import FRAME_HEIGHT
 from driver.params import _check
 
@@ -21,32 +22,32 @@ from driver.params import _check
 @dataclass
 class SimParams:
     # --- car (cm, degrees, seconds) ---
-    wheelbase_cm: float = 7.0
-    max_steer_deg: float = 30.0
-    camera_to_rear_axle_cm: float = 4.0
+    wheelbase_cm: float = car_specs.WHEELBASE_CM
+    max_steer_deg: float = car_specs.MAX_STEER_DEG
+    camera_to_rear_axle_cm: float = car_specs.CAMERA_TO_REAR_AXLE_CM
     steer_rate_deg_s: float = 300.0     # how fast the front wheels can turn
     steer_offset_max_deg: float = 1.5   # each race: wheels a little off straight at wheel 50
-    max_speed_cm_s: float = 150.0       # speed at "speed 100 %"
+    max_speed_cm_s: float = car_specs.MAX_SPEED_CM_S   # speed at "speed 100 %"
     speed_tau_up_s: float = 0.3         # time constant when speeding up
     speed_tau_down_s: float = 0.15      # ... and when slowing down
     speed_noise: float = 0.03           # random part of the speed (fraction)
-    car_length_cm: float = 10.0
-    car_width_cm: float = 5.0
+    car_length_cm: float = car_specs.CAR_LENGTH_CM
+    car_width_cm: float = car_specs.CAR_WIDTH_CM
     reverse_max_pct: float = 30.0       # manual driving only: fastest reverse, % of max_speed_cm_s
 
     # --- timing ---
-    fps: float = 25.0
+    fps: float = car_specs.VIDEO_FPS
     video_delay_frames: int = 3         # camera -> driver
     command_delay_frames: int = 1       # driver -> car
     race_seconds: float = 60.0
 
     # --- camera (same model as driver.params._estimated_calibration) ---
-    cam_height_cm: float = 6.0
+    cam_height_cm: float = car_specs.CAMERA_HEIGHT_CM
     focal_px: float = 370.0
     horizon_row: float = 177.0
 
     # --- drawing ---
-    texture_px_per_cm: float = 8.0
+    texture_px_per_cm: float = 16.0     # the camera is low: the floor near the car needs detail
 
     # --- scene above the horizon (only for the eye; the driver looks at the floor) ---
     backdrop: str = "stadium"           # "stadium" (drawn, moving) or "hall" (photo of the lecture hall)

@@ -21,12 +21,14 @@ from typing import List, Tuple
 
 import numpy as np
 
+from core import car_specs
 from sim.track import Track
 
 A0_CM = (84.1, 118.9)
 LONG_CM = (300.0, 400.0)
 MIN_RADIUS_CM = 13.0   # the car turns in about 12 cm; the traced tracks have 13-14 cm turns
 SHEET_MARGIN_CM = 3.0
+SIZE_FOR_CAR = car_specs.TIGHTEST_TURN_CM / MIN_RADIUS_CM
 # corner radii (center line, cm): tight, medium, wide
 RADIUS_BANDS = ((13.5, 16.0), (18.0, 30.0), (35.0, 60.0))
 
@@ -61,12 +63,13 @@ def _curvature(points: np.ndarray, k: int = 5) -> np.ndarray:
     return 2 * np.abs(cross) / np.maximum(ab * bc * ca, 1e-9)
 
 
-def check_track(track: Track, min_radius_cm: float = MIN_RADIUS_CM, gap_cm: float = 6.0) -> List[str]:
+def check_track(track: Track, min_radius_cm: float = MIN_RADIUS_CM, gap_cm: float = 6.0,
+                margin_cm: float = SHEET_MARGIN_CM) -> List[str]:
     """Problems that make a track undrivable (empty list = fine)."""
     problems = []
     pts, half = track.points, track.widths / 2
     w, h = track.sheet_cm
-    margin = half + SHEET_MARGIN_CM
+    margin = half + margin_cm
     if (np.any(pts[:, 0] - margin < 0) or np.any(pts[:, 0] + margin > w)
             or np.any(pts[:, 1] - margin < 0) or np.any(pts[:, 1] + margin > h)):
         problems.append("the road does not stay on the sheet")
@@ -328,7 +331,16 @@ def has_variety(track: Track) -> bool:
 
 
 def generate_track(seed: int, kind: str = "a0") -> Track:
-    """A random drivable track (the same seed and kind give the same track)."""
+    """A random drivable track (the same seed and kind give the same track).
+
+    The sizes in this file were chosen for an earlier estimate of the car, whose
+    tightest turn was a little under MIN_RADIUS_CM. The track is scaled so that
+    MIN_RADIUS_CM becomes car_specs.TIGHTEST_TURN_CM."""
+    return generate_unscaled_track(seed, kind).scaled(SIZE_FOR_CAR)
+
+
+def generate_unscaled_track(seed: int, kind: str = "a0") -> Track:
+    """generate_track before scaling to the car."""
     k = KINDS[kind]
     rng = np.random.default_rng(seed if kind == "a0" else [seed, 1])
     sheet_cm = k.sheet_cm

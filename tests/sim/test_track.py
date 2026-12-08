@@ -48,3 +48,14 @@ def test_oval_fits_the_sheet():
     w, h = t.sheet_cm
     assert t.points[:, 0].min() >= 15 and t.points[:, 0].max() <= w - 15
     assert t.points[:, 1].min() >= 15 and t.points[:, 1].max() <= h - 15
+
+
+def test_scaled_track_is_k_times_bigger():
+    from sim.track import load_track
+    t = load_track("white_board")
+    big = t.scaled(1.5)
+    assert big.length == pytest.approx(t.length * 1.5, rel=1e-6)
+    assert big.widths[0] == pytest.approx(t.widths[0] * 1.5)
+    assert big.sheet_cm == pytest.approx((t.sheet_cm[0] * 1.5, t.sheet_cm[1] * 1.5))
+    assert big.line_cm == pytest.approx(t.line_cm * 1.5)
+    assert t.scaled(1.0) is t

@@ -1,5 +1,5 @@
 import math, cv2, numpy as np, pytest
-from driver.params import Params
+from tests.traced_world import traced_params as Params
 from driver.lane import LaneFinder, Confidence
 from tests.synth import make_bev
 
