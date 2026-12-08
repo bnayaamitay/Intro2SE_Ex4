@@ -20,6 +20,12 @@ CAR_WIDTH_CM = 3.0              # body; the wheels are 2.8 cm across (ruler)
 REAR_OVERHANG_CM = 1.3          # rear bumper behind the rear axle (photos)
 MAX_STEER_DEG = 19.0            # front-wheel angle at full lock: steering byte 64 / 192 (more turns
                                 # no further); half circles at full lock are 24-25 cm across
+# Lens, in the driver's 640x360 frame, measured from a ruler lying straight ahead on the
+# floor (output/calibration, 2026-12-08): its edges meet at row 199 (the horizon), and its
+# far end, about 17.4 cm ahead, is 52.6 rows below it -> f = 52.6 * 17.4 / 3. The ruler's
+# width (1.8 cm) grows 0.6 px per row, which gives the camera height back (3.0 cm).
+FOCAL_PX = 305.0                # ~93 deg across
+HORIZON_ROW = 199.0             # the camera looks a little down
 VIDEO_FPS = 20.0                # live stream, 1280x720 (manual)
 MAX_SPEED_CM_S = 83.0           # at speed 100 % (3 km/h, a review; not measured yet)
 

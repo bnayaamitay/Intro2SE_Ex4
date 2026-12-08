@@ -26,5 +26,6 @@ def traced_params(**changes) -> Params:
             "dark_mat": _estimated_calibration(horizon_row=177.0, h_cm=TRACED_CAMERA_HEIGHT_CM),
             "white_board": _estimated_calibration(horizon_row=174.0, h_cm=TRACED_CAMERA_HEIGHT_CM),
         },
+        default_camera="dark_mat",
     )
     return dataclasses.replace(p, **changes)

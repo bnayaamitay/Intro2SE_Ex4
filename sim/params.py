@@ -43,8 +43,8 @@ class SimParams:
 
     # --- camera (same model as driver.params._estimated_calibration) ---
     cam_height_cm: float = car_specs.CAMERA_HEIGHT_CM
-    focal_px: float = 370.0
-    horizon_row: float = 177.0
+    focal_px: float = car_specs.FOCAL_PX
+    horizon_row: float = car_specs.HORIZON_ROW
 
     # --- drawing ---
     texture_px_per_cm: float = 16.0     # the camera is low: the floor near the car needs detail

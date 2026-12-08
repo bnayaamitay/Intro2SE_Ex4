@@ -37,17 +37,16 @@ class Calibration:
     a4_near_cm: float
 
 
-# Default calibrations, estimated from the reference videos until we have a car.
-#
-# Flat floor, camera height h ~ 6 cm, focal length f ~ 370 px (640x360 frame),
+# Calibrations. Flat floor, camera height h, focal length f (640x360 frame),
 # camera looking straight ahead from column 320. A floor point Z cm ahead and
 # X cm to the side appears at   u = 320 + f*X/Z,   v = horizon + f*h/Z.
 # The horizon row is where the road's edge lines meet (vanishing point).
 # The A4 sheet is placed 20 cm ahead (near edge) to 49.7 cm (far edge).
-#   dark mat videos (2026110811*.mp4):  horizon ~ 177  -> road ~ 32 cm wide
-#   white board video (4.mp4):          horizon ~ 174  -> road ~ 18 cm wide
-# Redo this on the real car by laying an A4 sheet on the floor (or with these
-# formulas once its camera height is measured).
+# For the reference videos (another camera, h and f not known; h = 3, f ~ 370 assumed):
+#   dark mat videos (2026110811*.mp4):  horizon ~ 177  -> road ~ 16 cm wide
+#   white board video (4.mp4):          horizon ~ 174  -> road ~ 9 cm wide
+# These two are for the reference videos. "car" is our car's camera, measured
+# (core/car_specs.py), and is the default.
 
 def _estimated_calibration(horizon_row: float, h_cm: float = car_specs.CAMERA_HEIGHT_CM, f_px: float = 370.0,
                            near_cm: float = 20.0) -> Calibration:
@@ -137,11 +136,12 @@ class Params:
     # --- cameras ---
     calibrations: Dict[str, Calibration] = field(
         default_factory=lambda: {
+            "car": _estimated_calibration(horizon_row=car_specs.HORIZON_ROW, f_px=car_specs.FOCAL_PX),
             "dark_mat": _estimated_calibration(horizon_row=177.0),
             "white_board": _estimated_calibration(horizon_row=174.0),
         }
     )
-    default_camera: str = "dark_mat"
+    default_camera: str = "car"
 
     def calibration(self, name: Optional[str] = None) -> Calibration:
         """The named camera calibration (None = the default camera)."""
