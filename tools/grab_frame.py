@@ -45,7 +45,12 @@ def main() -> None:
             break
         if key == 32:
             path = OUT_DIR / f"{name}_{time.strftime('%H%M%S')}_{saved}.png"
-            cv2.imwrite(str(path), frame)
+            # cv2.imwrite fails silently on non-ASCII paths on Windows: encode here, write with Python.
+            ok, png = cv2.imencode(".png", frame)
+            if not ok:
+                print("Could not encode the frame; not saved.")
+                continue
+            path.write_bytes(png.tobytes())
             saved += 1
             print(f"saved {path} ({frame.shape[1]}x{frame.shape[0]})")
     cap.release()
