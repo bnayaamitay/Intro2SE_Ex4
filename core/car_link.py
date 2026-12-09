@@ -61,7 +61,7 @@ class CarLink:
         with self._lock:
             fresh = self._set_at is not None and self._clock() - self._set_at <= self._watchdog_s
             cmd = self._command if fresh else Command.stop()
-            self._sock.sendto(build_packet(cmd), self._address)
+            self._sendto(build_packet(cmd))
         return cmd
 
     def stop(self) -> None:
@@ -69,7 +69,13 @@ class CarLink:
         with self._lock:
             self._command, self._set_at = Command.stop(), self._clock()
             for _ in range(STOP_REPEATS):
-                self._sock.sendto(build_packet(Command.stop()), self._address)
+                self._sendto(build_packet(Command.stop()))
+
+    def _sendto(self, packet: bytes) -> None:
+        try:
+            self._sock.sendto(packet, self._address)
+        except OSError:
+            pass            # e.g. the car's WiFi is out of reach: keep sending, it may come back
 
     def close(self) -> None:
         """Stop the car and end the thread (safe to call more than once)."""
@@ -135,8 +141,8 @@ class CarCamera:
                 cap = self._open(self._url)
                 if cap.isOpened():
                     self._read_all(cap)
-            except cv2.error:
-                pass                                    # a broken stream: open it again
+            except Exception:                           # noqa: BLE001  a broken stream: open it again
+                pass
             finally:
                 if cap is not None:
                     cap.release()

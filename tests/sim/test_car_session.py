@@ -119,3 +119,44 @@ def test_recording_has_one_row_per_new_frame_with_the_sent_command(tmp_path):
     with open(next(tmp_path.glob("car_*.csv")), newline="") as f:
         rows = list(csv.DictReader(f))
     assert len(rows) == 4 and all(float(r["speed"]) == 0 for r in rows)
+
+
+def test_close_stops_the_car_even_if_the_recording_fails_to_close():
+    import pytest
+
+    class Broken:
+        def close(self):
+            raise OSError("disk full")
+
+    s, cam, link, now = setup()
+    s._recorder = Broken()
+    with pytest.raises(OSError):
+        s.close()
+    assert link.closed
+
+
+def test_emergency_stop_holds_while_w_is_still_held():
+    s, cam, link, now = setup()
+    feed(cam, now, 0)
+    for _ in range(10):
+        s.tick(Held(faster=True))
+    s.handle(Action.EMERGENCY_STOP)
+    for _ in range(10):
+        s.tick(Held(faster=True))
+    assert link.sent[-1].speed == 0
+    s.tick(Held())                       # W released once
+    for _ in range(5):
+        s.tick(Held(faster=True))
+    assert link.sent[-1].speed > 0
+
+
+def test_a_long_video_outage_ends_auto():
+    s, cam, link, now = setup()
+    s.handle(Action.TOGGLE_MODE)
+    feed(cam, now, 0)
+    s.tick(Held())
+    now[0] = 2.1
+    s.tick(Held())
+    feed(cam, now, 1)
+    s.tick(Held())
+    assert s.mode == "manual" and link.sent[-1] == Command.stop()

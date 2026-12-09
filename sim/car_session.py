@@ -30,6 +30,7 @@ from sim.session import Action, Held, ManualControl
 
 CAR_MENU_ITEMS = ("Resume", "Restart", "Quit")
 WINDOW_FPS = 30.0       # faster than the camera, so a new frame is driven on soon after it arrives
+LONG_OUTAGE_S = 2.0     # no video for this long ends Auto: someone may be walking to the car
 _MENU_ACTIONS = {Action.TOGGLE_MENU, Action.MENU_UP, Action.MENU_DOWN, Action.MENU_SELECT, Action.QUIT}
 
 
@@ -65,6 +66,7 @@ class CarSession:
         self.manual = ManualControl(SimParams(reverse_max_pct=0.0))     # no reverse on the car
         self.last: Optional[CarStep] = None
         self.wanted = Command.stop()
+        self._w_blocked = False         # after SPACE, W counts only once it was released
         self._start = self._clock()
         self._seen: Optional[int] = None
         self._count = 0
@@ -104,6 +106,12 @@ class CarSession:
             step = CarStep(self._count, t, frame.image, self.driver.step(frame.image, t))
             self._count += 1
             self.last = step
+        age = self.video_age
+        if self.mode == "auto" and age is not None and age > LONG_OUTAGE_S:
+            self._to_manual_at_rest()
+        if self._w_blocked:
+            self._w_blocked = held.faster
+            held = replace(held, faster=False)
         if self.paused or self.menu_open or self.no_video:
             self.wanted = Command.stop()
         elif self.mode == "manual":
@@ -147,9 +155,11 @@ class CarSession:
             self._recorder = None
 
     def close(self) -> None:
-        """Before the window goes away: finish the recording and stop the car."""
-        self._stop_recording()
-        self.link.close()
+        """Before the window goes away: stop the car (first), and finish the recording."""
+        try:
+            self.link.close()
+        finally:
+            self._stop_recording()
 
     # --- actions ---------------------------------------------------------------------
 
@@ -166,6 +176,7 @@ class CarSession:
                 self.mode = "auto"
         elif action == Action.EMERGENCY_STOP:
             self._to_manual_at_rest()
+            self._w_blocked = True
             self.link.stop()
         elif action == Action.RESTART:
             self._stop_recording()

@@ -88,14 +88,16 @@ switches to Auto, and stops it at any moment with one key.
    - in Auto, the driver's command;
    - in Manual, `ManualControl` from the held keys, with the speed held at 0 or more;
    - **stop** if paused, if the menu is open, or if the newest frame is older than
-     `memory_timeout_s` (0.5 s).
+     `memory_timeout_s` (0.5 s);
+   - a gap of more than 2 s without video ends Auto (Manual at speed 0), because someone may
+     be walking to the car. A shorter gap resumes in the current mode.
 4. `link.send(wanted)`, and the frame goes to the recorder if recording.
 
 ### Keys in car mode
 
 | Key | Action |
 |---|---|
-| `SPACE` | emergency stop: Manual, speed 0, wheel straight, stop sent at once |
+| `SPACE` | emergency stop: Manual, speed 0, wheel straight, stop sent at once; a `W` still held counts only after it is released |
 | `M` | Auto / Manual. Manual takes over from the driver's last command, as now |
 | `W` / `S`, `A` / `D` | manual speed and steering (no reverse) |
 | `V` | start / stop recording |

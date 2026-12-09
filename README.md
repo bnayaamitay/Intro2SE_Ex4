@@ -325,7 +325,7 @@ simulator, with these differences:
 
 | Key | On the car |
 |---|---|
-| `SPACE` | stop now: Manual, speed 0, wheel straight, stop sent at once |
+| `SPACE` | stop now: Manual, speed 0, wheel straight, stop sent at once. If `W` is still held, it counts only after it is released |
 | `S` | slows down to 0, never reverses |
 | `P`, `ESC` | the car stops while paused or in the menu, and goes on in Manual at speed 0 |
 | `R` | stops the car, forgets the lane and starts the clock from 0 |
@@ -333,9 +333,12 @@ simulator, with these differences:
 
 The car also stops by itself when:
 
-- the newest frame is older than 0.5 s (a `NO VIDEO` banner shows; driving goes on when
-  frames come back);
-- the window has not sent a command for 0.3 s (a frozen window);
+- the newest frame is older than 0.5 s (a `NO VIDEO` banner shows). Driving goes on when
+  frames come back, unless the video was gone for more than 2 s: then Auto ends, and the car
+  waits in Manual at speed 0;
+- the window has not sent a command for 0.3 s (a frozen window). A lost WiFi does not end
+  the sending: when the car is in reach again, it gets the current command (stop, if the
+  video was lost too);
 - the window is closed, the program quits or crashes, or Ctrl+C is pressed in the terminal.
 
 Recordings (`V`, or `--record`) go to `output/car_<date>_<time>_original.mp4`, `_overlay.mp4`
@@ -353,6 +356,9 @@ If no video arrives within 5 s, it exits with a hint to check the WiFi.
 4. `M` with a road in front of the camera (a sheet with two lines): the wheels turn toward
    the lane's center.
 5. Close the window while the wheels spin: they stop.
+6. In Manual with the wheels spinning, switch the car off and on again, or walk out of WiFi
+   range: when it reconnects, the wheels must stay stopped. This shows what the car does
+   when its packets stop.
 
 ## Tuning and benchmark
 

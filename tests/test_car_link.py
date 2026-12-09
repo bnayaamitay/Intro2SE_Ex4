@@ -115,3 +115,47 @@ def test_wait_first_times_out_without_frames():
     assert not cam.wait_first(0.2)
     cam.close()
     assert cam.latest() is None
+
+
+class FlakySock(FakeSock):
+    """Fails once, like sendto while the laptop has lost the car's WiFi."""
+
+    def __init__(self):
+        super().__init__()
+        self.failed = False
+
+    def sendto(self, data, address):
+        if not self.failed:
+            self.failed = True
+            raise OSError(10051, "network unreachable")
+        super().sendto(data, address)
+
+
+def test_a_socket_error_does_not_end_the_sending():
+    s = FlakySock()
+    link = CarLink(sock=s).start()
+    for _ in range(3):
+        link.send(Command(60, 30))
+        time.sleep(0.1)
+    link.close()
+    assert s.failed and len(s.sent) - STOP_REPEATS >= 3
+
+
+def test_stop_survives_a_socket_error():
+    s = FlakySock()
+    link = CarLink(sock=s)
+    link.stop()
+    assert len(s.sent) == STOP_REPEATS - 1
+
+
+def test_a_stream_that_raises_anything_is_opened_again():
+    class Weird(FakeCapture):
+        def read(self):
+            raise RuntimeError("not an OpenCV error")
+
+    caps = iter([Weird([]), FakeCapture([img(7)])])
+    cam = CarCamera(open_capture=lambda url: next(caps, FakeCapture([])), reopen_s=0.01).start()
+    assert cam.wait_first(1.0)
+    f = cam.latest()
+    cam.close()
+    assert f.image[0, 0, 0] == 7
