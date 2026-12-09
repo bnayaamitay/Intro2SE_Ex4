@@ -1,0 +1,207 @@
+"""
+The broadcast window's session on the real car: the car's camera instead of the
+simulated one, and the commands go to the car instead of to the car model.
+
+It has the attribute names the window reads from a simulator Session (mode,
+last, wanted, menu, pause, recording), without a track: no map, no laps. The
+car only moves after a key press, and stops whenever the program is not looking
+(pause, menu, old video, quit).
+
+    session = CarSession(CarCamera().start(), CarLink().start())
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Callable, Optional
+
+import cv2
+import numpy as np
+
+from core import car_specs
+from core.controls import WHEEL_CENTER, Command
+from driver.driver import DriveResult, Driver
+from driver.params import Params
+from driver.recording import Recorder
+from sim.params import SimParams
+from sim.session import Action, Held, ManualControl
+
+CAR_MENU_ITEMS = ("Resume", "Restart", "Quit")
+WINDOW_FPS = 30.0       # faster than the camera, so a new frame is driven on soon after it arrives
+_MENU_ACTIONS = {Action.TOGGLE_MENU, Action.MENU_UP, Action.MENU_DOWN, Action.MENU_SELECT, Action.QUIT}
+
+
+@dataclass
+class CarStep:
+    index: int              # frames driven on since the start (or restart)
+    t: float                # when the frame was taken, seconds since the start
+    frame: np.ndarray
+    result: DriveResult
+
+
+class CarSession:
+    has_track = False
+    fps = WINDOW_FPS
+    menu_items = CAR_MENU_ITEMS
+
+    def __init__(self, camera, link, params: Optional[Params] = None, out_dir: str = "output",
+                 record: bool = False, clock: Callable[[], float] = time.monotonic):
+        self.camera, self.link = camera, link
+        self.params = params or Params()
+        self.out_dir = out_dir
+        self._clock = clock
+        self.mode = "manual"
+        self.paused = self.menu_open = self.quit = False
+        self.menu_index = 0
+        self._want_record = record
+        self._recorder: Optional[Recorder] = None
+        self._rec_size = None
+        self._reset()
+
+    def _reset(self) -> None:
+        self.driver = Driver(self.params, "car")
+        self.manual = ManualControl(SimParams(reverse_max_pct=0.0))     # no reverse on the car
+        self.last: Optional[CarStep] = None
+        self.wanted = Command.stop()
+        self._start = self._clock()
+        self._seen: Optional[int] = None
+        self._count = 0
+
+    # --- state read by the window ---------------------------------------------
+
+    @property
+    def recording(self) -> bool:
+        return self._want_record or self._recorder is not None
+
+    @property
+    def clock(self) -> float:
+        """Seconds since the start (or the last restart)."""
+        return self._clock() - self._start
+
+    @property
+    def video_age(self) -> Optional[float]:
+        """Seconds since the newest frame was taken; None before the first frame."""
+        frame = self.camera.latest()
+        return None if frame is None else self._clock() - frame.t
+
+    @property
+    def no_video(self) -> bool:
+        age = self.video_age
+        return age is None or age > self.params.memory_timeout_s
+
+    # --- one window frame -----------------------------------------------------------
+
+    def tick(self, held: Held) -> Optional[CarStep]:
+        """Drive on the newest frame if it is new, and send the command. Returns the
+        new frame's step, or None when there was no new frame."""
+        frame = self.camera.latest()
+        step = None
+        if frame is not None and frame.index != self._seen:
+            self._seen = frame.index
+            t = frame.t - self._start
+            step = CarStep(self._count, t, frame.image, self.driver.step(frame.image, t))
+            self._count += 1
+            self.last = step
+        if self.paused or self.menu_open or self.no_video:
+            self.wanted = Command.stop()
+        elif self.mode == "manual":
+            m = self.manual.update(held)
+            self.wanted = Command(m.wheel, m.speed)
+        else:
+            self.wanted = self.last.result.command if self.last is not None else Command.stop()
+        self.link.send(self.wanted)
+        if step is not None and self.recording:
+            self._record(step)
+        return step
+
+    def _to_manual_at_rest(self) -> None:
+        self.mode = "manual"
+        self.manual.speed, self.manual.wheel = 0.0, float(WHEEL_CENTER)
+
+    # --- recording ------------------------------------------------------------------
+
+    def _record(self, step: CarStep) -> None:
+        h, w = step.frame.shape[:2]
+        if self._recorder is None:
+            base = f"car_{time.strftime('%Y%m%d_%H%M%S')}"
+            stem, n = base, 1
+            while (Path(self.out_dir) / f"{stem}.csv").exists():   # never overwrite a recording
+                n += 1
+                stem = f"{base}_{n}"
+            self._recorder = Recorder(self.out_dir, stem, car_specs.VIDEO_FPS, (w, h), original=True)
+            self._rec_size = (w, h)
+        result = replace(step.result, command=self.wanted)
+        image = step.frame
+        if (w, h) != self._rec_size:                 # the stream changed size: keep the recording's
+            rw, rh = self._rec_size
+            image = cv2.resize(image, (rw, rh), interpolation=cv2.INTER_AREA)
+            result = replace(result, center_image=result.center_image * np.array([rw / w, rh / h]))
+        self._recorder.write(image, result, step.t, step.index)
+
+    def _stop_recording(self) -> None:
+        self._want_record = False
+        if self._recorder is not None:
+            self._recorder.close()
+            self._recorder = None
+
+    def close(self) -> None:
+        """Before the window goes away: finish the recording and stop the car."""
+        self._stop_recording()
+        self.link.close()
+
+    # --- actions ---------------------------------------------------------------------
+
+    def handle(self, action: Action) -> None:
+        if self.menu_open and action not in _MENU_ACTIONS:
+            return
+        if not self.menu_open and action in (Action.MENU_UP, Action.MENU_DOWN, Action.MENU_SELECT):
+            return
+        if action == Action.TOGGLE_MODE:
+            if self.mode == "auto":
+                self.manual.start_from(self.last.result.command if self.last else Command.stop())
+                self.mode = "manual"
+            else:
+                self.mode = "auto"
+        elif action == Action.EMERGENCY_STOP:
+            self._to_manual_at_rest()
+            self.link.stop()
+        elif action == Action.RESTART:
+            self._stop_recording()
+            self.paused = self.menu_open = False
+            self._reset()
+            self.mode = "manual"
+            self.link.stop()
+        elif action == Action.TOGGLE_RECORD:
+            if self.recording:
+                self._stop_recording()
+            else:
+                self._want_record = True
+        elif action == Action.TOGGLE_PAUSE:
+            self.paused = not self.paused
+            if not self.paused:
+                self._to_manual_at_rest()
+        elif action == Action.TOGGLE_MENU:
+            self.menu_open = not self.menu_open
+            self.menu_index = 0
+            if not self.menu_open:
+                self._to_manual_at_rest()
+        elif action == Action.MENU_UP:
+            self.menu_index = (self.menu_index - 1) % len(CAR_MENU_ITEMS)
+        elif action == Action.MENU_DOWN:
+            self.menu_index = (self.menu_index + 1) % len(CAR_MENU_ITEMS)
+        elif action == Action.MENU_SELECT:
+            item = CAR_MENU_ITEMS[self.menu_index]
+            self.menu_open = False
+            self._to_manual_at_rest()
+            if item == "Resume":
+                self.paused = False
+            elif item == "Restart":
+                self.handle(Action.RESTART)
+            elif item == "Quit":
+                self.handle(Action.QUIT)
+        elif action == Action.QUIT:
+            self.quit = True
+            self.close()
+        # NEXT_TRACK: there is one real track
