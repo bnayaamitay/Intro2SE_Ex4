@@ -48,3 +48,18 @@ def test_real_time_budget():
     drive(d, img, 5)
     t0 = time.perf_counter(); drive(d, img, 50)
     assert (time.perf_counter() - t0) / 50 < 0.040      # 25 frames per second
+
+@pytest.mark.parametrize("size", [(640, 360), (1920, 1080)])
+@pytest.mark.parametrize("curve", [None, lambda f: 50.0 - math.sqrt(max(50.0 ** 2 - (f - 8) ** 2, 0))])
+def test_target_image_lies_on_the_center_line(size, curve):
+    img = cv2.resize(frame(center_cm=curve) if curve else frame(), size)
+    r = drive(Driver(P), img)
+    assert r.target_image is not None
+    x, y = r.target_image
+    assert 0 <= x < size[0] and 0 <= y < size[1]
+    gap = np.hypot(*(r.center_image - np.array([x, y])).T).min()
+    assert gap < 0.015 * size[0]
+
+def test_no_target_image_when_the_lane_is_lost():
+    r = drive(Driver(P), np.zeros((360, 640, 3), np.uint8))
+    assert r.confidence == Confidence.LOST and r.target_image is None

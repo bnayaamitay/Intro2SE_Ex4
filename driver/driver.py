@@ -8,7 +8,7 @@ all of them can call it the same way:  result = driver.step(frame, t)
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Tuple
 
 import cv2
 import numpy as np
@@ -28,6 +28,7 @@ class DriveResult:
     confidence: Confidence
     bev: np.ndarray                 # bird's-eye view (for the debug view)
     lane: LaneEstimate
+    target_image: Optional[Tuple[float, float]] = None   # steering point in the frame's pixels
 
 
 class Driver:
@@ -47,8 +48,18 @@ class Driver:
 
         center = np.zeros((0, 2))
         if len(lane.center_bev):
-            pts = self.birdseye.bev_to_image(lane.center_bev)
-            pts = pts * np.array([w / FRAME_WIDTH, h / FRAME_HEIGHT])
-            keep = (pts[:, 0] >= 0) & (pts[:, 0] < w) & (pts[:, 1] >= 0) & (pts[:, 1] < h)
-            center = pts[keep]
-        return DriveResult(command, center, lane.center_offset, lane.confidence, bev, lane)
+            center = self._to_frame(lane.center_bev, w, h)
+        target = None
+        if lane.target_cm is not None:
+            lateral, forward = lane.target_cm
+            bev_px = np.array([[self.birdseye.width_px / 2 + lateral * self.birdseye.px_per_cm,
+                                self.birdseye.forward_cm_to_row(forward)]])
+            inside = self._to_frame(bev_px, w, h)
+            target = (float(inside[0, 0]), float(inside[0, 1])) if len(inside) else None
+        return DriveResult(command, center, lane.center_offset, lane.confidence, bev, lane, target)
+
+    def _to_frame(self, bev_px: np.ndarray, w: int, h: int) -> np.ndarray:
+        """BEV pixels -> pixels of a w x h frame, keeping only those inside it."""
+        pts = self.birdseye.bev_to_image(bev_px) * np.array([w / FRAME_WIDTH, h / FRAME_HEIGHT])
+        keep = (pts[:, 0] >= 0) & (pts[:, 0] < w) & (pts[:, 1] >= 0) & (pts[:, 1] < h)
+        return pts[keep]
