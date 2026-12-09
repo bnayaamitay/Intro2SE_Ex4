@@ -68,12 +68,13 @@ class Track:
     name: str
     points: np.ndarray          # (M, 2) center line, about 1 cm apart, closed (no repeated point)
     widths: np.ndarray          # (M,) road width in cm at each point
-    style: str                  # "white_paper" or "dark_mat"
+    style: str                  # "white_paper", "pink_paper" or "dark_mat"
     sheet_cm: Tuple[float, float]   # paper / mat size; the track lies inside [0, w] x [0, h]
     floor: str                  # what is around the sheet: "dark_mat", "tiles" or "wood"
     line_cm: float = 1.0        # edge line width
     control_points: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
     control_widths: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
+    center_line: bool = True    # a dashed line in the middle of the road
 
     def __post_init__(self):
         self.points = np.asarray(self.points, float)
@@ -117,7 +118,8 @@ class Track:
         ctrl = None if self.control_points is None else self.control_points * k
         cw = None if self.control_widths is None else self.control_widths * k
         return Track(self.name, self.points * k, self.widths * k, self.style,
-                     (self.sheet_cm[0] * k, self.sheet_cm[1] * k), self.floor, self.line_cm * k, ctrl, cw)
+                     (self.sheet_cm[0] * k, self.sheet_cm[1] * k), self.floor, self.line_cm * k, ctrl, cw,
+                     self.center_line)
 
     # --- questions about the track --------------------------------------------
 

@@ -282,7 +282,7 @@ def _start_on_straight(track: Track) -> Track:
     track, the car starts on a straight, not at the entry of a turn."""
     start = int(np.argmin([_turning(track, s) for s in track.s]))
     return Track(track.name, np.roll(track.points, -start, axis=0), np.roll(track.widths, -start), track.style,
-                 track.sheet_cm, track.floor, track.line_cm)
+                 track.sheet_cm, track.floor, track.line_cm, center_line=track.center_line)
 
 
 def _radii(kind: Kind, n: int, rng: np.random.Generator) -> np.ndarray:
