@@ -34,3 +34,40 @@ def test_texture_covers_sheet_and_border():
     t = oval_track()
     tex = render_texture(t, ppc=4.0)
     assert tex.image.shape[1] == round((84.1 + 120) * 4) and tex.origin_cm == (-60.0, -60.0)
+
+
+def _center_samples(t, tex, n=40):
+    return np.array([sample(tex, t.pose_at(s)[:2]) for s in np.linspace(0, t.length, n, endpoint=False)])
+
+
+def test_pink_paper_is_pink():
+    t = oval_track()
+    t.style = "pink_paper"
+    tex = render_texture(t, ppc=8.0, seed=1)
+    b, g, r = sample(tex, (t.sheet_cm[0] / 2, t.sheet_cm[1] / 2))
+    assert r >= g + 20 and r >= b + 20
+
+
+def test_no_center_line_means_no_ink_on_it():
+    t = oval_track()
+    t.center_line = False
+    tex = render_texture(t, ppc=8.0, seed=1)
+    paper = sample(tex, (t.sheet_cm[0] / 2, t.sheet_cm[1] / 2))
+    assert (np.abs(_center_samples(t, tex) - paper).max(axis=1) < 30).all()
+    t.center_line = True
+    tex = render_texture(t, ppc=8.0, seed=1)
+    assert (np.abs(_center_samples(t, tex) - paper).max(axis=1) > 60).any()
+
+
+def test_every_ink_stands_out_on_the_lightest_pink():
+    from driver.params import Params
+    from sim.draw import INKS, PINK_RANGE
+    lightest = np.array([hi for _, hi in PINK_RANGE], float)
+    for ink in INKS:
+        assert np.abs(lightest - np.array(ink, float)).mean() > Params().line_diff_threshold, ink
+
+
+def test_scaled_keeps_center_line():
+    from dataclasses import replace
+    t = replace(oval_track(), center_line=False)
+    assert t.scaled(2.0).center_line is False

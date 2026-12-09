@@ -1,9 +1,11 @@
 """
 Draw a track as a top-down picture of the floor (the "texture" the camera sees).
 
-Two styles:
+Three styles:
   white_paper   a hand-drawn track on a white sheet: marker lines that wobble a
                 little and change thickness, uneven dashes, faint creases.
+  pink_paper    the same on a light pink board.
+A track may have no dashed center line (track.center_line).
   dark_mat      the printed race mat: dark road, white lines, red/white curbs in
                 turns, sand and grass around it, a checkered start line, chevrons
                 and crossing stripes (markings the driver must not follow).
@@ -34,6 +36,7 @@ GRASS = (70, 165, 95)
 WHITE = (235, 235, 235)
 CURB_RED = (50, 50, 205)
 INKS = [(30, 30, 30), (150, 60, 20), (40, 40, 170), (40, 120, 40)]   # black, blue, red, green
+PINK_RANGE = ((193, 230), (182, 220), (245, 255))   # BGR from the darker to the lighter pink
 FLOORS = {"tiles": (182, 184, 186), "wood": (70, 110, 160), "dark_mat": (60, 50, 45)}
 
 
@@ -126,8 +129,12 @@ def _floor(pen: _Pen, track: Track, rng) -> None:
 
 def _paper(pen: _Pen, track: Track, rng) -> None:
     w, h = track.sheet_cm
-    tint = rng.uniform(-10, 4)
-    paper = tuple(int(v + tint) for v in (238, 240, 242))
+    if track.style == "pink_paper":
+        light = rng.uniform(0, 1)
+        paper = tuple(int(lo + light * (hi - lo)) for lo, hi in PINK_RANGE)
+    else:
+        tint = rng.uniform(-10, 4)
+        paper = tuple(int(v + tint) for v in (238, 240, 242))
     pen.rect(0, 0, w, h, paper)
     for _ in range(int(rng.integers(1, 4))):               # faint creases
         a = np.array([rng.uniform(0, w), 0.0]); b = np.array([rng.uniform(0, w), h])
@@ -142,6 +149,8 @@ def _paper(pen: _Pen, track: Track, rng) -> None:
         thick = track.line_cm * (1 + 0.3 * _smooth_noise(track.s, track.length, 1.0, rng))
         pts = track.points + right * (side * track.widths / 2 + wobble)[:, None]
         pen.polyline(_closed(pts), ink, np.append(thick, thick[0]))
+    if not track.center_line:
+        return
     wobble = _smooth_noise(track.s, track.length, 0.3, rng)
     center = track.points + right * wobble[:, None]
     for i0, i1 in _dashes(track, rng):
@@ -235,7 +244,7 @@ def render_texture(track: Track, ppc: float = 8.0, seed: int = 0) -> Texture:
     tex = Texture(np.zeros(size, np.uint8), float(ppc), (-BORDER_CM, -BORDER_CM), FLOORS[track.floor])
     pen = _Pen(tex)
     _floor(pen, track, rng)
-    if track.style == "white_paper":
+    if track.style in ("white_paper", "pink_paper"):
         _paper(pen, track, rng)
     elif track.style == "dark_mat":
         _mat(pen, track, rng)

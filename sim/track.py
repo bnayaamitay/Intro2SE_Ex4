@@ -68,12 +68,13 @@ class Track:
     name: str
     points: np.ndarray          # (M, 2) center line, about 1 cm apart, closed (no repeated point)
     widths: np.ndarray          # (M,) road width in cm at each point
-    style: str                  # "white_paper" or "dark_mat"
+    style: str                  # "white_paper", "pink_paper" or "dark_mat"
     sheet_cm: Tuple[float, float]   # paper / mat size; the track lies inside [0, w] x [0, h]
     floor: str                  # what is around the sheet: "dark_mat", "tiles" or "wood"
     line_cm: float = 1.0        # edge line width
     control_points: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
     control_widths: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
+    center_line: bool = True    # a dashed line in the middle of the road
 
     def __post_init__(self):
         self.points = np.asarray(self.points, float)
@@ -117,7 +118,8 @@ class Track:
         ctrl = None if self.control_points is None else self.control_points * k
         cw = None if self.control_widths is None else self.control_widths * k
         return Track(self.name, self.points * k, self.widths * k, self.style,
-                     (self.sheet_cm[0] * k, self.sheet_cm[1] * k), self.floor, self.line_cm * k, ctrl, cw)
+                     (self.sheet_cm[0] * k, self.sheet_cm[1] * k), self.floor, self.line_cm * k, ctrl, cw,
+                     self.center_line)
 
     # --- questions about the track --------------------------------------------
 
@@ -186,7 +188,7 @@ def oval_track(sheet_cm=(84.1, 118.9), width_cm: float = 20.0, margin_cm: float 
 
 
 TRACKS_DIR = Path(__file__).parent / "tracks"
-TRACK_NAMES = "dark_mat, white_board, oval, wide_oval, random:<number>, long:<number>"
+TRACK_NAMES = "dark_mat, white_board, oval, wide_oval, random:<number>, long:<number>, board:<number>"
 
 
 def tightest_turn_cm(track: Track) -> float:
@@ -202,7 +204,8 @@ def fit_to_car(track: Track) -> Track:
 
 def load_track(name: str) -> Track:
     """A track by name: "dark_mat", "white_board", "oval", "wide_oval", "random:<seed>"
-    (a random A0 track) or "long:<seed>" (a long random track on a 3 x 4 m mat).
+    (a random A0 track), "long:<seed>" (a long random track on a 3 x 4 m mat) or
+    "board:<seed>" (a hand-drawn 70 x 100 cm board, light pink or white).
 
     wide_oval is a bigger oval (120 x 160 cm sheet, turns of about 31 cm radius); the
     others have tighter turns."""
@@ -214,7 +217,7 @@ def load_track(name: str) -> Track:
         track = oval_track(sheet_cm=(120.0, 160.0), width_cm=18.0)
         track.name = "wide_oval"
         return track
-    for prefix, kind in (("random:", "a0"), ("long:", "long")):
+    for prefix, kind in (("random:", "a0"), ("long:", "long"), ("board:", "board")):
         if name.startswith(prefix) and name[len(prefix):].isdigit():
             from sim.generate import generate_track
             return generate_track(int(name[len(prefix):]), kind)

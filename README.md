@@ -199,7 +199,8 @@ python -m sim.run --track random:7 --record     # also save original video, over
 ```
 
 Tracks: `dark_mat` and `white_board` (traced from the reference footage), `oval`,
-`wide_oval` (a bigger oval with gentle turns), `random:<number>` and `long:<number>`. The
+`wide_oval` (a bigger oval with gentle turns), `random:<number>`, `long:<number>` and
+`board:<number>`. The
 same number is always the same track, and a random track starts where the road is
 straightest.
 
@@ -209,6 +210,17 @@ straightest.
   dark-mat style, for driving in the window: a lap of 12-22 m with 14-30 corners, at least
   one hairpin and one S-bend. The road follows the outline of a random shape grown from 45 cm grid cells, so
   arms of the shape become hairpins and dents become S-bends.
+- `board:<number>`: a hand-drawn track on a 70 x 100 cm board, like the boards the race may
+  use. One in two boards is light pink (in different shades) and the others white. The lines
+  are ink, mostly black, sometimes blue, red or green, and 3 in 4 boards have a dashed center
+  line. The road is 15-24 cm wide, varying by up to 15 % along the lap.
+
+  One lap, seed 0, default driver: 99 of `board:1` ... `board:100` are lapped. All 50 pink
+  ones and all 24 without a center line make it. The one failure, `board:89`, is a 184°
+  hairpin of 14.4 cm radius where the road is narrowest (14.5 cm), the same limit as on the
+  random tracks. The benchmark has a `board` group of 20 boards. How the real camera sees
+  pink, with its white balance and exposure, still has to be checked on a real board
+  (`tools/grab_frame.py`).
 
 A race ends at the first time the car leaves the track, as in the real rule. With the
 default driver (seed 0), 26 of `random:1` ... `random:30` are lapped without leaving the road;

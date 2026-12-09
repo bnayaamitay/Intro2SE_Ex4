@@ -9,7 +9,8 @@ ROOT = pathlib.Path(__file__).parents[2]
 
 def test_benchmark_groups_are_the_held_out_scenarios():
     groups = benchmark_scenarios()
-    assert [len(groups[g]) for g in ("random", "dark_mat", "white_board")] == [20, 10, 10]
+    assert [len(groups[g]) for g in ("random", "dark_mat", "white_board", "board")] == [20, 10, 10, 20]
+    assert all(s.track.startswith("board:") for s in groups["board"])
     assert all(s.track.startswith("random:") and int(s.track[7:]) >= 2000 for s in groups["random"])
     assert {s.seed for s in groups["white_board"]} == set(range(10))
 

@@ -109,3 +109,40 @@ def test_generated_tracks_are_sized_for_the_car():
     a, b = generate_unscaled_track(5), generate_track(5)
     assert b.length == pytest.approx(a.length * SIZE_FOR_CAR, rel=1e-6)
     assert min(tightest_turn_cm(generate_track(s)) for s in range(20)) >= car_specs.TIGHTEST_TURN_CM * 0.98
+
+
+def test_existing_kinds_are_unchanged():
+    from sim.track import load_track
+    for name, pts, widths in (("random:7", 23470.26, 3843.087), ("random:2000", 23646.849, 4931.101),
+                              ("long:3", 689469.077, 43776.079)):
+        t = load_track(name)
+        assert (round(float(t.points.sum()), 2), round(float(t.widths.sum()), 2)) == \
+            (round(pts, 2), round(widths, 2)), name
+
+
+def boards(n=40):
+    from sim.track import load_track
+    return [load_track(f"board:{i}") for i in range(1, n + 1)]
+
+
+def test_boards_are_drivable_and_sized():
+    from sim.generate import SIZE_FOR_CAR
+    for t in boards():
+        unscaled = t.scaled(1 / SIZE_FOR_CAR)
+        assert check_track(unscaled) == [], (t.name, check_track(unscaled))
+        assert abs(t.sheet_cm[0] - 70) < 0.5 and abs(t.sheet_cm[1] - 100) < 0.5
+        assert 15 * 0.85 - 0.5 <= t.widths.min() and t.widths.max() <= 24 * 1.15 + 0.5   # base 15-24, +-15 %
+
+
+def test_boards_mix_pink_and_white_and_center_lines():
+    ts = boards()
+    assert {t.style for t in ts} == {"pink_paper", "white_paper"}
+    assert 12 <= sum(t.style == "pink_paper" for t in ts) <= 28
+    assert 22 <= sum(t.center_line for t in ts) <= 38
+
+
+def test_board_seed_is_stable_and_differs_from_other_kinds():
+    from sim.track import load_track
+    a, b = load_track("board:7"), load_track("board:7")
+    assert np.array_equal(a.points, b.points) and a.style == b.style and a.center_line == b.center_line
+    assert a.sheet_cm != load_track("random:7").sheet_cm
