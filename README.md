@@ -25,17 +25,18 @@ in 1 minute without leaving the lane. Nobody touches the controls while it drive
 | 1 | README: problem and scope | in progress |
 | 2 | SRS (Software Requirements Spec) | todo |
 | 3 | Short technical review of FPV car simulations | todo |
-| 4 | A simulation as close as possible to the real car and video | todo |
-| 5 | Control loop that drives the car in the simulation | todo |
-| 6 | Overlay on real FPV video: lane center (yellow) + `Wheel %` / `Speed %` | todo |
-| 7 | Training mechanism and benchmark (simulation and real video) | todo |
+| 4 | A simulation as close as possible to the real car and video | done |
+| 5 | Control loop that drives the car in the simulation | done |
+| 6 | Overlay on real FPV video: lane center (yellow) + `Wheel %` / `Speed %` | done |
+| 7 | Training mechanism and benchmark (simulation and real video) | done |
 | 8 | Testing strategy | todo |
 | 9 | Recorded races: original video, overlay video, CSV `time, frame, wheel, speed` at the original frame rate | todo |
 | 10 | Live demo in class | todo |
 | 11 | Summary of results | todo |
 
-**Before we get a car** we have to show items 4–6: the yellow lane-center overlay with
-the controls printed on a real FPV video, and the same controller driving in a simulation.
+Items 4–7 run without the car: the simulator, the driver in it, the overlay on the reference
+FPV videos, and the tuner with its benchmark. The car has been measured (see [The car](#the-car));
+driving it autonomously is the next step.
 
 **Out of scope:** reverse driving by the driver (manual driving in the simulator may
 reverse), obstacle avoidance, other cars on the track.
@@ -64,11 +65,13 @@ can run it.
 drive.py                          # run the driver on a video -> overlay video + CSV
 simulate.py                       # the race broadcast window (watch the driver, or drive)
 core/controls.py                  # shared control units: wheel, speed, CSV row, car packet
+core/car_specs.py                 # the real car's measurements (size, steering, camera, lens)
 driver/                           # the lane-following driver (frame in -> wheel, speed out)
 sim/                              # the race simulator: tracks, car, camera, race (python -m sim.run)
 tune.py, benchmark.py            # parameter search and the benchmark (see below)
 params/                           # search space, tuned values, tuning report and benchmark table
 tests/                            # pytest tests (run: python -m pytest)
+tools/                            # calibration helpers for the real car (see The car)
 starter/beginner_car_control.py   # course starting point: connect to the car and drive it with the keyboard
 docs/                             # design notes and plans
 requirements.txt
@@ -93,6 +96,45 @@ empty when no lane was found.
 
 Calibration values for the real car (`STEERING_REVERSED`, `SPEED_MAX_BYTE`) sit at the
 bottom of `core/controls.py` and will be set once we test the car.
+
+## The car
+
+A WLtoys 6401 (1:64) with a WiFi camera on its roof. It was measured with a ruler and from
+photos; the values live in [core/car_specs.py](core/car_specs.py), and both the simulator and
+the driver read them from there.
+
+| | Value |
+|---|---|
+| Size | 6.2 x 3.0 cm, wheelbase 3.8 cm |
+| Camera | 3.0 cm above the floor, just ahead of the front axle |
+| Lens | f = 305 px in the driver's 640x360 frame (about 93° across), horizon at row 199 |
+| Steering | full lock 19° at steering bytes `0x40` / `0xC0` (further values turn no further); tightest turn about 11 cm radius |
+| Video | RTSP, 1280x720, 20 fps |
+| Top speed | about 83 cm/s at 100 % (from a review, not measured yet) |
+
+**Lens.** A ruler lying straight ahead on the floor: its edges meet at row 199 (the horizon),
+and its far end, 17.4 cm ahead, is 52.6 rows below that, so f = 52.6 × 17.4 / 3 ≈ 305 px. The
+ruler's width grows 0.6 px per row, which gives the camera height back (3.0 cm). The driver's
+default camera calibration, `car`, uses these values. `dark_mat` and `white_board` are
+estimates for the reference videos, which may come from another car.
+
+The camera is very low: it sees about as far to each side as it sees ahead. The edges of a
+32 cm road only come into view about 15 cm ahead of the car, so close to the car the driver
+mostly sees the markings on the road (dashes, start line, crossings).
+
+**Track size.** The size of the real track is not known yet. The simulated tracks are
+therefore sized for this car: every traced and generated track is scaled so that its tightest
+turn has a 13.8 cm radius on the center line, 1.25 times the car's tightest turn
+(`TRACK_MARGIN` in `core/car_specs.py`). At that scale the dark mat has a 32 cm road and a
+9.5 m lap, and the white board a 19 cm road and a 3.2 m lap. Once the real track is measured,
+`TRACK_MARGIN` resizes all of them.
+
+**Tools** (in `tools/`, for the real car):
+
+| Command | What it does |
+|---|---|
+| `python tools/grab_frame.py [name]` | shows the live camera; `SPACE` saves a frame to `output/calibration/`, `ESC` quits. Only reads the video, sends nothing to the car. |
+| `python tools/steering_range.py` | with the wheels in the air, sends one steering byte at a time (throttle always at stop) and waits for Enter, to find full lock. Ends with "straight + stop". |
 
 ## Run the driver on a video
 
@@ -119,29 +161,28 @@ At the end it prints the processing speed and how sure the driver was:
 - `ONE_EDGE`: only one edge line, center = edge ± half the road width
 - `LOST`: nothing usable; keeps the last wheel slowly, stops after 0.5 s
 
-### Results on the reference videos (2026-12-07)
+### Results on the reference videos (2026-12-09)
 
 FPV videos from the course folder, default parameters, estimated calibrations
 (`dark_mat`, `white_board`; see `driver/params.py`). Share of frames per confidence level:
 
-| Video | Track | Frames | Whole run fps | BOTH_EDGES | DASHES | ONE_EDGE | LOST |
-|---|---|---|---|---|---|---|---|
-| `2026110811243200.mp4` | dark mat | 893 | 28 | 0% | 58% | 31% | 11% |
-| `2026110811251900.mp4` | dark mat | 712 | 28 | 0% | 55% | 34% | 11% |
-| `2026110811270800.mp4` | dark mat | 736 | 28 | 1% | 60% | 29% | 10% |
-| `4.mp4` | white board | 818 | 51 | 49% | 8% | 42% | 0% |
+| Video | Track | Frames | BOTH_EDGES | DASHES | ONE_EDGE | LOST |
+|---|---|---|---|---|---|---|
+| `2026110811243200.mp4` | dark mat | 893 | 0% | 40% | 52% | 8% |
+| `2026110811251900.mp4` | dark mat | 712 | 1% | 53% | 39% | 7% |
+| `2026110811270800.mp4` | dark mat | 736 | 0% | 62% | 33% | 5% |
+| `4.mp4` | white board | 818 | 49% | 11% | 40% | 0% |
 
 What this means:
 
-- The driver itself takes about 16-18 ms per frame (55+ fps), well within real time.
-  "Whole run fps" also includes decoding the 1080p file and writing a 1080p overlay video
-  (about 26 ms per frame together); the live car loop does not have to write video.
-- On the dark mat the camera is so low that, right in front of the car, it sees only about
-  ±11 cm to the side while the road is ~30 cm wide, so it mostly follows the dashed line or
-  one edge.
+- The driver itself takes about 10-12 ms per frame (80+ fps), well within real time. The
+  whole `drive.py` run, which also decodes the file and writes the overlay video at the file's
+  size, does 37 fps on a 1080p dark mat video and 66 fps on the white board video; the live
+  car loop does not have to write video.
+- On the dark mat the camera is so low that, close to the car, it sees only the dashed line
+  and one edge of the road, so it mostly follows those.
 - Many `LOST` frames are moments where the (manually driven) car left the mat or looked at
   the floor; the driver then holds the wheel and slows down, as designed.
-- Tuning the parameters is the next step (training in the simulation).
 
 ## Simulator (engine)
 
@@ -169,8 +210,9 @@ straightest.
   arms of the shape become hairpins and dents become S-bends.
 
 A race ends at the first time the car leaves the track, as in the real rule. With the
-default driver (seed 0), 21 of `random:1` ... `random:30` and 6 of `long:1` ... `long:30`
-are lapped without leaving the road; the others have narrow roads and tight turns in a row.
+default driver (seed 0), 26 of `random:1` ... `random:30` are lapped without leaving the road;
+the others have narrow roads and tight turns in a row. A lap of a `long` track takes the
+driver more than a minute, so those are for driving in the window.
 Design: [docs/superpowers/specs/2026-12-07-long-tracks-design.md](docs/superpowers/specs/2026-12-07-long-tracks-design.md).
 
 <p align="center">
@@ -180,54 +222,52 @@ Design: [docs/superpowers/specs/2026-12-07-long-tracks-design.md](docs/superpowe
 The result line, for example on `wide_oval` (tightest turn about 31 cm radius):
 
 ```
-laps 6 (6.34), best lap 8.6 s, off-track no, LOST 0% ONE_EDGE 35% DASHES 28% BOTH_EDGES 37%, 1500 frames in 31.4 s
+laps 3 (3.71), best lap 15.7 s, off-track no, LOST 0% ONE_EDGE 21% DASHES 33% BOTH_EDGES 46%, 1200 frames in 18.2 s
 ```
 
 `laps` counts full laps (the number in brackets includes the part of the current lap),
 `off-track` says whether and when the car left the road, then the share of frames per
 confidence level (as in the table above) and how long the run took.
 
-**Tight turns.** In a hairpin the low camera loses the road: it sees only about 11 cm to
+**Tight turns.** In a hairpin the low camera loses the road: it sees only about 14 cm to
 each side at 13 cm ahead, and in a 180° turn the road after the turn is out of view. The
 driver handles this as follows:
 
 - with one edge seen, the center is half a road width along the edge's normal, not sideways;
-- it steers toward the point of the center line 18 cm *away* (not 18 cm straight ahead;
+- it steers toward the point of the center line 9 cm *away* (not 9 cm straight ahead;
   a short look-ahead cuts tight turns less);
   where the rows of the top-down view stop cutting across the road, it follows the road
   along its own direction to find that point;
 - the road width is measured across the road and only from parallel edges, edge pairs that
   are not parallel are ignored, and the center line is cut where it jumps sideways (a sign
   that the scan switched to another piece of road);
-- the width is set or changed only from several rows of a frame, and never below 12 cm: a
+- the width is set or changed only from several rows of a frame, and never below 6 cm: a
   marking joined to the edge lines (the start line's squares, crossing bars) can pass for
-  both edges in a row or two, and a wrong width would make the real edges unfindable;
+  both edges in a row or two, and a wrong width would make the real edges unfindable. Once
+  the width is known, two lines closer than 0.75 of it are not the road's sides either (a
+  row never cuts a road narrower than it is); their width still counts, so a road that
+  really narrows is learned after a few frames;
 - turn memory: when the lane suddenly jumps toward straight in the middle of a tight turn
   (a wheel of 65 or more, or 35 or less, for a few frames), it keeps turning the same way,
   slowly, for up to 0.8 s until the lane agrees again.
 
-Results in the simulator (60 s, default parameters):
+Results in the simulator (60 s, default parameters, seed 0, tracks sized as in
+[The car](#the-car)):
 
 | Track | Tightest turn | Result |
 |---|---|---|
-| `wide_oval` | ~31 cm | 6 laps, best lap 8.6 s, never off the track |
-| `oval` (A0) | ~16 cm | 7 laps, best lap 7.9 s, never off the track |
-| `dark_mat` | ~14 cm | 1 lap (1.88), best lap 31.6 s, never off the track |
-| `white_board` | ~13 cm | no lap (0.54), off the track at 6.8 s |
+| `wide_oval` | ~31 cm | 3 laps, best lap 15.7 s, never off the track |
+| `oval` (A0) | ~16 cm | 4 laps, best lap 13.3 s, never off the track |
+| `dark_mat` | ~14 cm | 1 lap (1.22), best lap 49.3 s, never off the track |
+| `white_board` | ~14 cm | 3 laps, best lap 18.5 s, never off the track |
 
 A single run depends a lot on chance (drawing details, steering offset, noise), so the
-driver is judged over 20 seeds per track: one lap without leaving the track succeeds 20/20
-on both ovals, 18/20 on the dark mat and 13/20 on the white board. The white board failures
-are in the S of a hairpin into a 13 cm one and at a corner where the car looks past the edge
-of the sheet; there pure pursuit has almost no room left (issue #10). The camera shake
-matches the reference videos: smooth, growing with speed, none when the car stands still.
-Turn speeds are still low, so the lap times are slow; the tuner (the next part of the
-simulator) is meant to raise them. Details:
+driver is judged over many seeds per track. One lap without leaving the track, 40 seeds:
+36/40 on the dark mat and 40/40 on the white board (with 40 seeds, a difference of 3 or less
+is within chance). Two of the four dark mat failures are at a pedestrian crossing right
+after a turn, where the crossing's stripes are taken for a road edge. The camera shake matches the
+reference videos: smooth, growing with speed, none when the car stands still. Details:
 [docs/superpowers/specs/2026-12-06-tight-turns-design.md](docs/superpowers/specs/2026-12-06-tight-turns-design.md).
-
-The sizes of the traced tracks come from the estimated camera height (6 cm), while the
-car's turning circle and the look-ahead are fixed in cm. So the real camera height, measured
-on the car, decides how tight these turns really are.
 
 ## Simulator: broadcast window
 
@@ -267,9 +307,9 @@ in Manual the driver keeps running, so the yellow line still shows what it sees.
 ## Tuning and benchmark
 
 ```bash
-python tune.py --workers 12                          # writes params/tuned.json + params/tuned_report.md
-python tune.py --workers 12 --resume                 # go on after an interruption
-python benchmark.py --params params/tuned.json --videos <folder> --workers 12 --out params/benchmark.md
+python tune.py --workers 4                           # writes params/tuned.json + params/tuned_report.md
+python tune.py --workers 4 --resume                  # go on after an interruption
+python benchmark.py --params params/tuned.json --videos <folder> --workers 4 --out params/tuned_benchmark.md
 ```
 
 The tuner searches the ranges in `params/search_space.json` (random search, then a local
@@ -281,34 +321,31 @@ every batch, so `--resume` goes on from the last saved candidate.
 The benchmark compares parameter sets on scenarios the tuner never sees: other random tracks,
 the dark mat, the white board and the reference videos.
 
-### Latest run (2026-12-08)
+`--workers` is the number of races run in parallel. Each one is a full process, so keep it
+well below the number of CPU cores: on a laptop, 4 is safe. A full tuner run (200
+candidates) takes about 3 hours with 4 workers.
 
-The tuned values are **not** the defaults. They do better on the training tracks (4.58 laps
-against 2.91), mostly by driving slower, but they break the white board. One-lap success over
-20 seeds:
+### Latest run (2026-12-09)
 
-| Parameters | Dark mat | White board | Videos (BOTH_EDGES + DASHES / LOST) |
-|---|---|---|---|
-| defaults | 18/20 | 13/20 | 59/11, 55/11, 60/10, 58/0 |
-| `params/tuned.json` | 19/20 | 4/20 | 56/11, 54/11, 58/10, 61/0 |
+With the measured car and lens, and the look-ahead range widened to 6-16 cm. The tuned values
+are **not** the defaults: they score much better on the training tracks (4.46 laps against
+2.73), but on the held-out tracks they are not clearly better where it matters, and on the
+reference videos they see both edges or the dashes less often.
 
-Applying the tuned values one at a time to the defaults shows how sensitive the white board
-is: look-ahead 18 → 14.5 cm gives 0/20, steering gain 1.0 → 0.96 gives 4/20, and turn memory
-0.8 → 1.1 s gives 5/20. Full tables: [params/tuned_report.md](params/tuned_report.md),
-[params/benchmark.md](params/benchmark.md).
+| Parameters | Random tracks, mean laps (20) | Dark mat, one lap (40 seeds) | White board, one lap (40 seeds) | Videos (BOTH_EDGES + DASHES / LOST) |
+|---|---|---|---|---|
+| defaults | 4.05 | 36/40 | 40/40 | 40/8, 54/7, 62/5, 60/0 |
+| `params/tuned.json` | 6.20 | 37/40 | 38/40 | 52/8, 51/7, 49/5, 52/0 |
 
-Which set is better depends on the real size of the white board. Its traced size rests on
-estimates (an A0 sheet, an 18 cm road, a 6 cm camera height), and its hairpins have a 13 cm
-radius against the car's tightest turn of about 12 cm. White board, one-lap success over 20
-seeds, with the whole track scaled:
+The tuned set drives faster and steers toward a point farther away (look-ahead 15.9 cm, at
+the top of its range, against 9 cm), with a stronger steering gain (1.23) and a stronger
+turn memory. On the dark mat and the white board the one-lap differences are within chance.
+Full tables: [params/tuned_report.md](params/tuned_report.md),
+[params/tuned_benchmark.md](params/tuned_benchmark.md).
 
-| Scale | 0.9 | 1.0 | 1.05 | 1.1 | 1.2 |
-|---|---|---|---|---|---|
-| defaults | 0/20 | 13/20 | 14/20 | 14/20 | 20/20 |
-| `params/tuned.json` | 0/20 | 4/20 | 13/20 | 19/20 | 19/20 |
-
-So measuring the real track (road width, tightest turn) and the camera height comes before
-more work on the white board.
+The real track's size decides which set is better: the traced tracks are scaled to a guess
+(see [The car](#the-car)), and the white board earlier turned out to be very sensitive to it.
+So measuring the real track comes before changing the defaults.
 
 ## Quick start: drive the car manually
 
@@ -352,12 +389,14 @@ Our autonomous controller will reuse this same packet format; only the source of
 `steering` / `throttle` values changes from the keyboard to the lane-following code.
 It never sends reverse: `speed` is 0–100 and `speed_to_byte` never goes below `0x80`.
 
-## Open questions for calibration day (when we get the car)
+## Open questions for the real car
 
 - [ ] `STEERING_REVERSED`: does wheel > 90 really turn right?
 - [ ] `SPEED_MAX_BYTE`: the fastest throttle byte that is still controllable on the track.
-- [ ] Camera: height above the floor, and an A4 sheet on the floor to replace the estimated
-      calibrations in `driver/params.py`.
+- [x] Camera: height above the floor (3.0 cm) and the lens (f = 305 px, horizon row 199),
+      measured from a ruler on the floor (see [The car](#the-car)).
+- [x] Steering range: full lock at bytes `0x40` / `0xC0`, 19° (`tools/steering_range.py`).
+- [ ] The real track: road width and tightest turn, to size the simulated tracks.
 - [ ] Is steering proportional, or only left / straight / right?
 - [ ] **Braking with reverse.** The car can drive backward (throttle below `0x80`). When the
       controller lowers the speed before a hairpin, the real car keeps rolling. Check whether
