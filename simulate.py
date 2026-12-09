@@ -30,6 +30,8 @@ FIRST_FRAME_WAIT_S = 5.0
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Race broadcast window (simulator or the real car).")
     ap.add_argument("--car", action="store_true", help="drive the real car (camera and commands over its WiFi)")
+    ap.add_argument("--allow-reverse", action="store_true",
+                    help="with --car: let the driver back up to find the road (check reverse with the wheels in the air first)")
     ap.add_argument("--track", default=None,
                     help=f"{TRACK_NAMES}, a saved track's title or a .json file (default: the track screen)")
     ap.add_argument("--params", default=None, help="driver parameters JSON (default: built-in)")
@@ -39,6 +41,8 @@ def main(argv=None) -> int:
     ap.add_argument("--out-dir", default="output", help="where recordings go (default: output)")
     args = ap.parse_args(argv)
 
+    if args.allow_reverse and not args.car:
+        return _fail("--allow-reverse needs --car (the simulated car always may reverse)")
     if args.car and (args.track is not None or args.seed is not None or args.sim_params is not None):
         return _fail("--car drives the real car; --track, --seed and --sim-params are for the simulator")
     seed = args.seed if args.seed is not None else 0
@@ -69,7 +73,10 @@ def main(argv=None) -> int:
     try:
         if not camera.wait_first(FIRST_FRAME_WAIT_S):
             return _fail(f"no video from {RTSP_URL}. Is the computer on the car's WiFi?")
-        broadcast.run_window(CarSession(camera, CarLink().start(), params, args.out_dir, args.record))
+        if args.allow_reverse:
+            print("warning: reverse has not been checked on this car", file=sys.stderr)
+        link = CarLink(allow_reverse=args.allow_reverse).start()
+        broadcast.run_window(CarSession(camera, link, params, args.out_dir, args.record))
     finally:
         camera.close()
     return 0

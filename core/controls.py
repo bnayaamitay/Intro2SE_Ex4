@@ -9,7 +9,9 @@ the real car) talks about driving in the same two numbers:
                         assignment's example "Wheel: 55%" = a bit right.
 
     speed   0 .. 100    percent of the calibrated max speed, 0 = stopped.
-                        No reverse.
+                        Down to -30 only when the driver backs up to find the
+                        road again; the real car reverses only when allowed
+                        (speed_to_byte(..., allow_reverse=True)).
 
 Values outside these ranges are clamped to the nearest limit. A value that is
 not a real number (NaN / infinity) is a bug somewhere upstream, so it raises
@@ -29,6 +31,7 @@ WHEEL_MAX = 100
 
 SPEED_MIN = 0
 SPEED_MAX = 100
+REVERSE_MAX_PCT = 30     # the most the driver backs up at (% of max speed)
 
 # --- Shared loop settings ---------------------------------------------------
 COMMAND_RATE_HZ = 20  # commands sent to the car per second
@@ -62,7 +65,7 @@ class Command:
         _require_finite("wheel", self.wheel)
         _require_finite("speed", self.speed)
         object.__setattr__(self, "wheel", _clamp(self.wheel, WHEEL_MIN, WHEEL_MAX))
-        object.__setattr__(self, "speed", _clamp(self.speed, SPEED_MIN, SPEED_MAX))
+        object.__setattr__(self, "speed", _clamp(self.speed, -REVERSE_MAX_PCT, SPEED_MAX))
 
     @classmethod
     def stop(cls) -> Command:
@@ -137,23 +140,26 @@ def wheel_to_byte(wheel: float, reversed_: Optional[bool] = None) -> int:
     return _to_byte(byte)
 
 
-def speed_to_byte(speed: float, max_byte: Optional[int] = None) -> int:
-    """Speed 0..100 -> throttle byte, linear from THROTTLE_STOP_BYTE to max_byte.
+def speed_to_byte(speed: float, max_byte: Optional[int] = None, allow_reverse: bool = False) -> int:
+    """Speed -100..100 -> throttle byte, linear from THROTTLE_STOP_BYTE to max_byte, and
+    the same span below THROTTLE_STOP_BYTE for reverse.
 
-    Never goes below THROTTLE_STOP_BYTE (no reverse). max_byte=None uses SPEED_MAX_BYTE.
+    A negative speed sends THROTTLE_STOP_BYTE (stop) unless allow_reverse: reverse has not
+    been checked on the car yet. max_byte=None uses SPEED_MAX_BYTE.
     """
     if max_byte is None:
         max_byte = SPEED_MAX_BYTE
-    speed = _clamp(speed, SPEED_MIN, SPEED_MAX)
+    speed = _clamp(speed, -SPEED_MAX if allow_reverse else SPEED_MIN, SPEED_MAX)
     span = max_byte - THROTTLE_STOP_BYTE
-    return _to_byte(THROTTLE_STOP_BYTE + (speed - SPEED_MIN) * span / (SPEED_MAX - SPEED_MIN))
+    return _to_byte(THROTTLE_STOP_BYTE + speed * span / SPEED_MAX)
 
 
-def build_packet(cmd: Command) -> bytes:
-    """The 16-byte UDP packet that tells the real car to do `cmd`."""
+def build_packet(cmd: Command, allow_reverse: bool = False) -> bytes:
+    """The 16-byte UDP packet that tells the real car to do `cmd` (a negative speed
+    reverses only with allow_reverse; otherwise it stops)."""
     packet = bytearray(BASE_PACKET)
     packet[STEERING_BYTE_OFFSET] = wheel_to_byte(cmd.wheel)
-    packet[THROTTLE_BYTE_OFFSET] = speed_to_byte(cmd.speed)
+    packet[THROTTLE_BYTE_OFFSET] = speed_to_byte(cmd.speed, allow_reverse=allow_reverse)
     checksum = 0
     for offset in CHECKSUM_INPUT_OFFSETS:
         checksum ^= packet[offset]
