@@ -93,7 +93,9 @@ def load(path: PathLike) -> Tuple[Track, List[str]]:
         raise TrackFileError(f"{path.name}: missing field {exc}") from None
     except (OSError, ValueError, TypeError, IndexError) as exc:
         raise TrackFileError(f"{path.name}: not a track file ({exc})") from None
-    problems = check_track(track, min_radius_cm=0.1, gap_cm=0.0, margin_cm=0.0)
+    # a crossing: two parts of the center line closer than half a road (neighbouring arms
+    # that share an edge line, as on the dark mat, are allowed)
+    problems = check_track(track, min_radius_cm=0.1, gap_cm=-0.5 * float(track.widths.max()), margin_cm=0.0)
     if problems:
         raise TrackFileError(f"{path.name}: {'; '.join(problems)}")
     warnings = []

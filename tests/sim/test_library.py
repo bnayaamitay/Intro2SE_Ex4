@@ -68,3 +68,10 @@ def test_a_too_tight_turn_loads_with_a_warning(tmp_path):
     path = save(t, "Tight", tmp_path)
     _, warnings = load(path)
     assert any(w.startswith("tight turn") for w in warnings)
+
+
+def test_every_built_in_track_loads(tmp_path):
+    names = ["dark_mat", "white_board", "oval", "wide_oval", "random:3", "board:3", "long:1"]
+    for name in names:
+        track, _ = load(save(load_track(name), name, tmp_path))
+        assert track.name == name
