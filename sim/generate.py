@@ -1,7 +1,9 @@
 """
 Random race tracks, hand-drawn style.
 
-Two kinds:
+Three kinds:
+- "board": a hand-drawn board of 70 x 100 cm, light pink or white, with or without a
+  dashed center line ("board:<n>"), like the boards the real race may use.
 - "a0": one A0 sheet. Race tracks are expected to be drawn on A0 paper, and the real
   one is not known in advance, so the driver is tuned on many random ones ("random:<n>").
 - "long": a large mat (3 x 4 m) with corners of every kind, for driving
@@ -26,9 +28,12 @@ from sim.track import Track
 
 A0_CM = (84.1, 118.9)
 LONG_CM = (300.0, 400.0)
+BOARD_CM = (70.0, 100.0)     # once sized for the car
 MIN_RADIUS_CM = 13.0   # the car turns in about 12 cm; the traced tracks have 13-14 cm turns
 SHEET_MARGIN_CM = 3.0
 SIZE_FOR_CAR = car_specs.TIGHTEST_TURN_CM / MIN_RADIUS_CM
+PINK_SHARE = 0.5             # boards: share of light pink ones (the others are white)
+CENTER_LINE_SHARE = 0.75     # boards: share with a dashed center line
 # corner radii (center line, cm): tight, medium, wide
 RADIUS_BANDS = ((13.5, 16.0), (18.0, 30.0), (35.0, 60.0))
 
@@ -51,7 +56,11 @@ class Kind:
 KINDS = {
     "a0": Kind(A0_CM, (4, 7), 0.35, (0.2, 0.6), (0.35, 0.45, 0.20), (15.0, 30.0), 0.2, 200, False, 160.0),
     "long": Kind(LONG_CM, (0, 0), 0.0, (0.0, 0.0), (0.30, 0.40, 0.30), (18.0, 26.0), 0.7, 400, True, 1200.0),
+    "board": Kind((BOARD_CM[0] / SIZE_FOR_CAR, BOARD_CM[1] / SIZE_FOR_CAR), (4, 6), 0.35, (0.2, 0.6),
+                  (0.35, 0.45, 0.20), (15.0 / SIZE_FOR_CAR, 24.0 / SIZE_FOR_CAR), 0.0, 300, False, 120.0),
 }
+NAME_PREFIX = {"a0": "random", "long": "long", "board": "board"}
+SEED_STREAM = {"a0": None, "long": 1, "board": 2}
 
 
 def _curvature(points: np.ndarray, k: int = 5) -> np.ndarray:
@@ -342,22 +351,27 @@ def generate_track(seed: int, kind: str = "a0") -> Track:
 def generate_unscaled_track(seed: int, kind: str = "a0") -> Track:
     """generate_track before scaling to the car."""
     k = KINDS[kind]
-    rng = np.random.default_rng(seed if kind == "a0" else [seed, 1])
+    rng = np.random.default_rng(seed if SEED_STREAM[kind] is None else [seed, SEED_STREAM[kind]])
     sheet_cm = k.sheet_cm
     style = "dark_mat" if rng.random() < k.dark_share else "white_paper"
     floor = str(rng.choice(["dark_mat", "tiles", "wood"]))
     line_cm = float(rng.uniform(0.6, 1.5))
-    name = f"random:{seed}" if kind == "a0" else f"long:{seed}"
+    name = f"{NAME_PREFIX[kind]}:{seed}"
+    center_line = True
+    if kind == "board":                     # drawn only for boards: the other kinds stay as they were
+        style = "pink_paper" if rng.random() < PINK_SHARE else "white_paper"
+        center_line = bool(rng.random() < CENTER_LINE_SHARE)
 
     def build(ctrl, width):
         t = Track.from_control_points(name, ctrl, width, style, sheet_cm, floor, line_cm)
+        t.center_line = center_line
         t.widths = _width_profile(t, width, rng)
         t.control_points = t.control_widths = None      # the seed, not the file, defines it
         return t
 
     for _ in range(k.attempts):
         width = float(rng.uniform(*k.width_cm))
-        corners = _random_corners(k, width, rng) if kind == "a0" else _winding_corners(k, width, rng)
+        corners = _winding_corners(k, width, rng) if kind == "long" else _random_corners(k, width, rng)
         radii = _radii(k, len(corners), rng)
         if kind == "long":
             radii = np.minimum(radii, _room(corners))
