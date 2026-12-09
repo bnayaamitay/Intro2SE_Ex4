@@ -144,3 +144,49 @@ def test_a_shortcut_to_another_part_of_the_track_is_not_back():
     while not r.finished:
         info = put(r, t, 50.0 + t.length / 2)    # on the road, but half a lap away
     assert info.off_track and r.result().stuck
+
+
+@pytest.mark.parametrize("side", [1.0, -1.0])
+def test_riding_the_line_through_a_turn_comes_back(side):
+    r, t = parked()
+    s = 50.0
+    for _ in range(45):                       # 90 cm with the car's middle just over the line
+        s += 2.0
+        put(r, t, s, side * (t.half_width_at(0) + 1.0))
+    for _ in range(30):
+        s += 2.0
+        put(r, t, s)
+    res = r.result()
+    assert res.exits == 1 and r.off_since is None and not res.stuck
+
+
+def test_a_shortcut_across_the_floor_gains_nothing():
+    r, t = parked()
+    put(r, t, 50.0, 40.0)
+    infos = [put(r, t, 110.0) for _ in range(30)]      # back on the road 60 cm further on
+    assert all(i.progress_cm == pytest.approx(50.0, abs=0.5) for i in infos)
+
+
+def test_marshal_put_back_does_not_count_the_same_road_twice():
+    r, t = parked("marshal")
+    s = 50.0
+    put(r, t, s, 40.0)
+    for _ in range(6):                        # short returns, driving on, within one exit
+        for _ in range(10):
+            s += 3.0
+            info = put(r, t, s)
+        s += 3.0
+        info = put(r, t, s, 40.0)
+    while not info.put_back:
+        info = put(r, t, s, 40.0)
+    assert info.progress_cm <= 50.0 + 1.0     # back at the exit point, with its progress
+
+
+def test_the_put_back_makes_the_driver_forget_its_motion():
+    r, t = parked("marshal")
+    seen = []
+    r.driver.forget_motion = lambda cmd: seen.append(cmd)
+    info = put(r, t, 50.0, 40.0)
+    while not info.put_back:
+        info = put(r, t, 50.0, 40.0)
+    assert seen == [Command.stop()]

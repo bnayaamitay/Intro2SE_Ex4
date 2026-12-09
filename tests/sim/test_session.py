@@ -288,3 +288,26 @@ def test_restart_on_a_saved_track_whose_file_was_deleted_keeps_racing(tmp_path):
     library.delete(path)
     s.handle(Action.RESTART)
     assert s.race.index == 0 and s.tick(Held()) is not None
+
+
+def test_switching_to_auto_does_not_replay_what_the_driver_wanted_in_manual():
+    s = session(sim=SimParams(effects=False, race_seconds=30.0))
+    s.handle(Action.TOGGLE_MODE)
+    s.manual.speed = 40.0
+    for k in range(200):
+        s.tick(Held(right=True) if k > 40 else Held())
+        if s.race.driver.controller.rewinding:
+            break
+    assert s.race.driver.controller.rewinding          # the driver alone thinks it is lost
+    s.handle(Action.TOGGLE_MODE)
+    speeds = [s.tick(Held()).result.command.speed for _ in range(5)]
+    assert all(v >= 0 for v in speeds), speeds
+
+
+def test_taking_over_from_a_backing_up_driver_keeps_the_reverse_limit():
+    m = ManualControl(SimParams(reverse_max_pct=0.0))     # the real car's manual control
+    m.start_from(Command(60, -25))
+    assert m.update(Held()).speed == 0.0
+    m = ManualControl(SimParams())
+    m.start_from(Command(60, -25))
+    assert m.update(Held()).speed == -25.0

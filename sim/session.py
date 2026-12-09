@@ -53,7 +53,8 @@ class ManualControl:
 
     def start_from(self, cmd: Command) -> None:
         """Take over from the driver's last command, so the car does not jerk."""
-        self.wheel, self.speed = float(cmd.wheel), float(cmd.speed)
+        self.wheel = float(cmd.wheel)
+        self.speed = max(-self.sim.reverse_max_pct, min(100.0, float(cmd.speed)))
 
     def stop(self) -> None:
         """Throttle to 0 (the car was put back on the road, stopped)."""
@@ -241,6 +242,7 @@ class Session:
                 self.manual.start_from(self.last.result.command if self.last else Command.stop())
                 self.mode = "manual"
             else:
+                self.race.driver.forget_motion(Command(self.wanted.wheel, self.wanted.speed))
                 self.mode = "auto"
         elif action == Action.RESTART:
             self._new_race(self.track_name)

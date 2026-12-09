@@ -88,6 +88,17 @@ class Controller:
         """Backing up along the way we came."""
         return self._rewinding
 
+    def forget_motion(self, running: Command) -> None:
+        """Someone else drove the car (manual, a pause, a put-back): the history is not
+        its path any more. Drop it, end a rewind or a memory mode, and go on from the
+        command the car was running (never from a reverse)."""
+        self._history.clear()
+        self._rewinding, self._rewind_good, self._rewind_spent = False, 0, False
+        self._entry, self._carry = None, 0.0
+        self.lost_since, self.good_frames = None, 0
+        self.turn_since, self.tight_frames, self.turn_blocked = None, 0, False
+        self.last = Command(wheel=running.wheel, speed=max(0.0, running.speed))
+
     # --- backing up -------------------------------------------------------------------
 
     def _frame_dt(self) -> float:

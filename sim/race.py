@@ -106,14 +106,29 @@ class Race:
         self._was_off = False
         self._back_frames = 0
         self._exit_s = 0.0
+        self._exit_progress = 0.0
         self._confidence: Counter = Counter()
         self._offsets: List[float] = []
 
     # --- helpers ----------------------------------------------------------------
 
     def _locate(self, point, hint):
+        """(index, s, lateral) within LOCATE_WINDOW_CM of the hint. Beyond the searched
+        part of the track the lateral is the distance to its nearest end, so a point
+        further along the road than the window is never "on the road"."""
         i, s, lat = self.track.locate(point, hint=hint, window_cm=LOCATE_WINDOW_CM)
-        return i, s, lat
+        x, y, _ = self.track.pose_at(s)
+        dist = math.hypot(point[0] - x, point[1] - y)
+        return i, s, math.copysign(max(abs(lat), dist), lat)
+
+    def _follow_off_road(self) -> None:
+        """While off the road but still beside it (riding the edge line, a wide turn),
+        keep locating the car near where it is, so it can come back there. A car
+        further from the road (crossing the floor) leaves the hint where it was."""
+        st = self.car.state
+        i, _, lat = self._locate(np.array([st.x, st.y]), self._hint)
+        if abs(lat) <= self.track.half_width_at(i) + self.track.line_cm / 2 + self.sim.car_length_cm:
+            self._hint = i
 
     def place(self, x: float, y: float, heading: float, progress_cm: Optional[float] = None) -> None:
         """Put the car at a pose, stopped and with straight wheels. With progress_cm,
@@ -153,6 +168,8 @@ class Race:
         x, y, h = self.track.pose_at(self._exit_s)
         self.place(x, y, h)
         self._hint, self._last_s, _ = self._locate(np.array([x, y]), None)
+        self._progress = min(self._progress, self._exit_progress)   # that road is driven again
+        self.driver.forget_motion(Command.stop())
 
     def _judge(self, off: bool, now: float) -> bool:
         """Count exits and apply the time limit; True if the car was put back."""
@@ -164,6 +181,7 @@ class Race:
                 self.exits += 1
                 self.off_since = now
                 self._exit_s = self._last_s
+                self._exit_progress = self._progress
                 if self.first_exit_time is None:
                     self.first_exit_time = now
         elif self.off_since is not None:
@@ -210,6 +228,8 @@ class Race:
         off = self._is_off_track()
         if not off:
             self._update_progress(t + dt, came_back=self._was_off)
+        else:
+            self._follow_off_road()
         self._was_off = off
         put_back = self._judge(off, t + dt)
         if put_back:

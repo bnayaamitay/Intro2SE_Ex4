@@ -37,6 +37,10 @@ class Driver:
         self.lane_finder = LaneFinder(params, self.birdseye.px_per_cm, self.birdseye.near_cm)
         self.controller = Controller(params)
 
+    def forget_motion(self, running: Command) -> None:
+        """The car was driven by someone else: see Controller.forget_motion."""
+        self.controller.forget_motion(running)
+
     def step(self, frame: np.ndarray, t: float) -> DriveResult:
         """Process one BGR frame of any size, taken at time t (seconds)."""
         h, w = frame.shape[:2]

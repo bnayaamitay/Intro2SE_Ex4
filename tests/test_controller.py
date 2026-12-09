@@ -156,3 +156,21 @@ def test_no_rewind_during_turn_memory():
             break
     assert seen_memory and c.rewinding
     assert k * DT >= P.turn_commit_s * 0.9                          # only after the turn memory ...
+
+
+def test_forget_motion_drops_the_history_and_an_ongoing_rewind():
+    """After someone else drove (manual, a pause, a put-back), the history is not the
+    car's path: nothing to replay, and the next command starts from what the car ran."""
+    c = Controller(replace(P, rewind_speed=15.0))
+    t = 0.0
+    for _ in range(30):
+        c.step(lane(conf=Confidence.ONE_EDGE), t); t += DT
+    while not c.rewinding:
+        c.step(lane(conf=Confidence.LOST), t); t += DT
+    c.forget_motion(Command(wheel=70, speed=40))
+    assert not c.rewinding and c.last == Command(wheel=70, speed=40)
+    cmds = [c.step(lane(conf=Confidence.LOST), t + k * DT) for k in range(60)]
+    back = [cmd for cmd in cmds if cmd.speed < 0]
+    assert back and all(cmd.wheel == 70 for cmd in back)       # only what it drove since
+    c.forget_motion(Command(wheel=50, speed=-25))
+    assert c.last.speed == 0                                    # never carries a reverse on
