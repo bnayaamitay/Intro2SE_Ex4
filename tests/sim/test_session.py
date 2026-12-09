@@ -261,3 +261,14 @@ def test_emergency_stop_switches_to_manual_at_rest():
 def test_session_tells_the_window_its_kind():
     s = Session(sim=SimParams())
     assert s.has_track and s.fps == SimParams().fps and s.menu_items == MENU_ITEMS
+
+
+def test_recording_name_is_ascii_for_a_hebrew_title(tmp_path):
+    from sim import library
+    from sim.track import load_track
+    path = library.save(load_track("oval"), "מסלול שלי", tmp_path / "tracks")
+    s = session(track=str(path), out_dir=str(tmp_path / "out"), record=True)
+    ticks(s, 3)
+    s.close()
+    names = [p.name for p in (tmp_path / "out").iterdir()]
+    assert len(names) == 3 and all(n.isascii() for n in names)

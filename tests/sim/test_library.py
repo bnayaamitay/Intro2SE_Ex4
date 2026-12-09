@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -75,3 +76,12 @@ def test_every_built_in_track_loads(tmp_path):
     for name in names:
         track, _ = load(save(load_track(name), name, tmp_path))
         assert track.name == name
+
+
+def test_the_readme_example_track_loads_without_warnings(tmp_path):
+    import re
+    readme = (Path(__file__).parents[2] / "README.md").read_text(encoding="utf-8")
+    section = readme[readme.index("## Simulator: choosing, saving and loading tracks"):]
+    (tmp_path / "example.json").write_text(re.search(r"```json\n(.*?)```", section, re.S).group(1), encoding="utf-8")
+    track, warnings = library.load(tmp_path / "example.json")
+    assert track.name == "My first track" and warnings == []

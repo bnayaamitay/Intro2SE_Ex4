@@ -208,7 +208,8 @@ def fit_to_car(track: Track) -> Track:
 def load_track(name: str) -> Track:
     """A track by name: "dark_mat", "white_board", "oval", "wide_oval", "random:<seed>"
     (a random A0 track), "long:<seed>" (a long random track on a 3 x 4 m mat) or
-    "board:<seed>" (a hand-drawn 70 x 100 cm board, light pink or white).
+    "board:<seed>" (a hand-drawn 70 x 100 cm board, light pink or white), the title of a
+    saved track (tracks/, see sim/library.py) or the path of a track .json file.
 
     wide_oval is a bigger oval (120 x 160 cm sheet, turns of about 31 cm radius); the
     others have tighter turns."""
@@ -224,4 +225,10 @@ def load_track(name: str) -> Track:
         if name.startswith(prefix) and name[len(prefix):].isdigit():
             from sim.generate import generate_track
             return generate_track(int(name[len(prefix):]), kind)
-    raise ValueError(f"unknown track {name!r}; use one of: {TRACK_NAMES}")
+    from sim import library
+    if name.lower().endswith(".json") and Path(name).is_file():
+        return library.load(name)[0]
+    saved = library.find(name, library.TRACKS_HOME)
+    if saved is not None:
+        return library.load(saved)[0]
+    raise ValueError(f"unknown track {name!r}; use one of: {TRACK_NAMES}, a saved track's title or a .json file")

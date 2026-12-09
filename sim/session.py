@@ -8,6 +8,7 @@ session and draws what it holds, so all of this can be tested without a screen.
 
 from __future__ import annotations
 
+import re
 import time
 from collections import deque
 from dataclasses import dataclass, replace
@@ -71,6 +72,12 @@ class ManualControl:
             back = WHEEL_CENTER - self.wheel
             self.wheel += max(-WHEEL_STEP, min(WHEEL_STEP, back))
         return ManualCommand(self.wheel, self.speed)
+
+
+def _file_safe(name: str) -> str:
+    """The name with only ASCII letters, digits, _ and - (OpenCV cannot write to other
+    file names on Windows); "track" if nothing is left."""
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_") or "track"
 
 
 def track_after(name: str) -> str:
@@ -190,7 +197,7 @@ class Session:
     # --- recording ------------------------------------------------------------------
 
     def _start_recording(self) -> None:
-        base = f"{self.track_name.replace(':', '_')}_{self.seed}_{time.strftime('%Y%m%d_%H%M%S')}"
+        base = f"{_file_safe(self.race.track.name)}_{self.seed}_{time.strftime('%Y%m%d_%H%M%S')}"
         stem, n = base, 1
         while (Path(self.out_dir) / f"{stem}.csv").exists():   # never overwrite a recording
             n += 1
