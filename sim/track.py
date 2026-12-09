@@ -102,14 +102,17 @@ class Track:
         width = float(cw[0]) if np.all(cw == cw[0]) else [float(w) for w in cw]
         data = {"name": self.name, "style": self.style, "floor": self.floor,
                 "sheet_cm": list(self.sheet_cm), "line_cm": self.line_cm, "width_cm": width,
+                "center_line": self.center_line,
                 "control_points": [[float(x), float(y)] for x, y in ctrl]}
         Path(path).write_text(json.dumps(data, indent=1), encoding="utf-8")
 
     @classmethod
     def from_json(cls, path: Union[str, Path]) -> "Track":
         d = json.loads(Path(path).read_text(encoding="utf-8"))
-        return cls.from_control_points(d["name"], d["control_points"], d["width_cm"], d["style"],
-                                       d["sheet_cm"], d["floor"], d.get("line_cm", 1.0))
+        track = cls.from_control_points(d["name"], d["control_points"], d["width_cm"], d["style"],
+                                        d["sheet_cm"], d["floor"], d.get("line_cm", 1.0))
+        track.center_line = bool(d.get("center_line", True))
+        return track
 
     def scaled(self, k: float) -> "Track":
         """The same track k times bigger (sheet, road, edge lines and center line)."""
