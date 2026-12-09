@@ -50,7 +50,7 @@ def test_bad_search_space_is_a_clean_error(tmp_path, ranges, word):
 def test_the_shipped_search_space_loads():
     sp = SearchSpace.load("params/search_space.json")
     sp.apply(Params(), sp.sample(np.random.default_rng(0)))
-    assert len(sp.names) >= 8
+    assert len(sp.names) >= 8 and {"rewind_s", "rewind_speed"} <= set(sp.names)
 
 
 # --- the search ----------------------------------------------------------------

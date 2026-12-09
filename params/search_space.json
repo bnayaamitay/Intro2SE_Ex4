@@ -10,5 +10,7 @@
   "turn_commit_wheel": [10, 35],
   "turn_commit_s": [0.4, 1.2],
   "turn_commit_ramp": [0, 4],
-  "turn_commit_speed": [12, 30]
+  "turn_commit_speed": [12, 30],
+  "rewind_s": [0.5, 4],
+  "rewind_speed": [10, 30]
 }
