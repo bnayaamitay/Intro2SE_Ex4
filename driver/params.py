@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Union
 
+from core import car_specs
+
 A4_WIDTH_CM = 21.0
 A4_LENGTH_CM = 29.7
 
@@ -35,19 +37,18 @@ class Calibration:
     a4_near_cm: float
 
 
-# Default calibrations, estimated from the reference videos until we have a car.
-#
-# Flat floor, camera height h ~ 6 cm, focal length f ~ 370 px (640x360 frame),
+# Calibrations. Flat floor, camera height h, focal length f (640x360 frame),
 # camera looking straight ahead from column 320. A floor point Z cm ahead and
 # X cm to the side appears at   u = 320 + f*X/Z,   v = horizon + f*h/Z.
 # The horizon row is where the road's edge lines meet (vanishing point).
 # The A4 sheet is placed 20 cm ahead (near edge) to 49.7 cm (far edge).
-#   dark mat videos (2026110811*.mp4):  horizon ~ 177  -> road ~ 32 cm wide
-#   white board video (4.mp4):          horizon ~ 174  -> road ~ 18 cm wide
-# Redo this on the real car by laying an A4 sheet on the floor (or with these
-# formulas once its camera height is measured).
+# For the reference videos (another camera, h and f not known; h = 3, f ~ 370 assumed):
+#   dark mat videos (2026110811*.mp4):  horizon ~ 177  -> road ~ 16 cm wide
+#   white board video (4.mp4):          horizon ~ 174  -> road ~ 9 cm wide
+# These two are for the reference videos. "car" is our car's camera, measured
+# (core/car_specs.py), and is the default.
 
-def _estimated_calibration(horizon_row: float, h_cm: float = 6.0, f_px: float = 370.0,
+def _estimated_calibration(horizon_row: float, h_cm: float = car_specs.CAMERA_HEIGHT_CM, f_px: float = 370.0,
                            near_cm: float = 20.0) -> Calibration:
     far_cm = near_cm + A4_LENGTH_CM
     half = A4_WIDTH_CM / 2
@@ -62,14 +63,15 @@ def _estimated_calibration(horizon_row: float, h_cm: float = 6.0, f_px: float = 
 @dataclass
 class Params:
     # --- bird's-eye view (top-down picture of the floor in front of the car) ---
-    bev_px_per_cm: float = 4.0
-    bev_width_cm: float = 80.0
-    bev_length_cm: float = 100.0
-    bev_near_cm: float = 13.0  # forward distance of the bottom row from the camera (must be in view)
+    bev_px_per_cm: float = 8.0
+    bev_width_cm: float = 40.0
+    bev_length_cm: float = 50.0
+    bev_near_cm: float = 6.5  # forward distance of the bottom row from the camera (must be in view)
 
     # --- line detection ---
     line_diff_threshold: float = 60.0  # how different from the road a pixel must be
-    surface_patch_frac: float = 0.1    # bottom part of the view used to measure the road color
+    surface_patch_frac: float = 0.25   # bottom part of the view used to measure the road color (large enough that
+                                       # stripes under the car, like the start line, are not taken for the road)
 
     # --- tracking (fractions of the road width W) ---
     row_step_px: int = 4
@@ -91,10 +93,13 @@ class Params:
     sanity_max_frac: float = 0.2
     center_max_step_frac: float = 0.15 # a sideways jump of the center line this big ends it
     march_min_tilt: float = 0.5       # follow the road along its direction once |dx/drow| is this...
-    march_max_cm: float = 40.0        # ...for at most this far
+    march_max_cm: float = 20.0        # ...for at most this far
     pair_max_slope_diff: float = 0.25  # two edges whose directions (dx/drow) differ more are not one road
-    min_road_width_cm: float = 12.0    # two lines closer than this are not the sides of a road (they are
+    min_road_width_cm: float = 6.0     # two lines closer than this are not the sides of a road (they are
                                        # pieces of a marking, like the start line's squares)
+    pair_min_width_frac: float = 0.75  # once the road width is known, two lines closer than this part
+                                       # of it are not the road's sides: a row never cuts a road
+                                       # narrower than it is (start-line squares, crossing stripes)
     max_jump_frac: float = 0.25
     max_rejected_frames: int = 3       # after this many rejected jumps, believe the new lane
     width_smoothing: float = 0.2
@@ -105,18 +110,18 @@ class Params:
     min_center_points: int = 5
 
     # --- steering (cm) ---
-    steer_lookahead_cm: float = 18.0
-    near_window_cm: float = 25.0      # the lane counts as found only with center points this near
-    speed_lookahead_cm: float = 60.0
-    wheelbase_cm: float = 7.0
-    camera_to_rear_axle_cm: float = 4.0
-    max_steer_deg: float = 30.0
+    steer_lookahead_cm: float = 9.0
+    near_window_cm: float = 18.0      # the lane counts as found only with center points this near (both edges of a 32 cm road show from ~15 cm)
+    speed_lookahead_cm: float = 30.0
+    wheelbase_cm: float = car_specs.WHEELBASE_CM
+    camera_to_rear_axle_cm: float = car_specs.CAMERA_TO_REAR_AXLE_CM
+    max_steer_deg: float = car_specs.MAX_STEER_DEG
     steer_gain: float = 1.0
 
     # --- speed (%) ---
-    # [curvature in 1/cm, speed %] pairs; straight = 0 curvature, hairpin ~ 0.06
+    # [curvature in 1/cm, speed %] pairs; straight = 0 curvature, hairpin ~ 0.12
     speed_table: List[List[float]] = field(
-        default_factory=lambda: [[0.0, 70.0], [0.02, 45.0], [0.06, 20.0]]
+        default_factory=lambda: [[0.0, 70.0], [0.04, 45.0], [0.12, 20.0]]
     )
     cap_dashes: float = 25.0
     cap_one_edge: float = 15.0
@@ -126,7 +131,7 @@ class Params:
     recover_frames: int = 3
 
     # --- turn memory: a hairpin whose exit is out of view ---
-    turn_commit_wheel: float = 15.0   # a turn is "tight" when |wheel - 50| is at least this (radius ~45 cm)
+    turn_commit_wheel: float = 15.0   # a turn is "tight" when |wheel - 50| is at least this (radius ~25 cm)
     turn_commit_drop: float = 12.0    # a sudden change of the wanted wheel by more than this starts it
     turn_commit_s: float = 0.8        # longest time it lasts
     turn_commit_ramp: float = 1.5     # wheel units per frame added toward full lock meanwhile
@@ -135,11 +140,12 @@ class Params:
     # --- cameras ---
     calibrations: Dict[str, Calibration] = field(
         default_factory=lambda: {
+            "car": _estimated_calibration(horizon_row=car_specs.HORIZON_ROW, f_px=car_specs.FOCAL_PX),
             "dark_mat": _estimated_calibration(horizon_row=177.0),
             "white_board": _estimated_calibration(horizon_row=174.0),
         }
     )
-    default_camera: str = "dark_mat"
+    default_camera: str = "car"
 
     def calibration(self, name: Optional[str] = None) -> Calibration:
         """The named camera calibration (None = the default camera)."""

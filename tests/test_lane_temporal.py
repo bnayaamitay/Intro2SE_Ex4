@@ -1,5 +1,5 @@
 import numpy as np, pytest
-from driver.params import Params
+from tests.traced_world import traced_params as Params
 from driver.lane import LaneFinder, Confidence
 from tests.synth import make_bev
 
@@ -77,3 +77,11 @@ def test_road_width_follows_a_change_that_lasts():
     for _ in range(5): lf.find(make_bev(P), V)
     for _ in range(40): lf.find(make_bev(P, width_cm=50.0, dash_len_cm=10.0), V)
     assert lf.width_px / 4.0 == pytest.approx(48.5, rel=0.1)
+
+
+def test_road_width_follows_a_narrowing_that_lasts():
+    lf = f()
+    for _ in range(5): lf.find(make_bev(P, width_cm=50.0, dash_len_cm=10.0), V)
+    for _ in range(40): est = lf.find(make_bev(P), V)               # 30 cm, a much narrower road
+    assert lf.width_px / 4.0 == pytest.approx(28.5, rel=0.1)
+    assert est.confidence == Confidence.BOTH_EDGES

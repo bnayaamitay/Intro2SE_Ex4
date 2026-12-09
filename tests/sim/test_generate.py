@@ -1,17 +1,17 @@
 import pytest
 import math
 import numpy as np
-from sim.generate import generate_track, check_track, A0_CM
+from sim.generate import generate_unscaled_track, check_track, A0_CM
 from sim.track import oval_track
 
 def test_many_seeds_are_drivable():
     for seed in range(40):
-        t = generate_track(seed)
+        t = generate_unscaled_track(seed)
         assert check_track(t) == [], (seed, check_track(t))
         assert t.sheet_cm == A0_CM
 
 def test_same_seed_same_track_and_seeds_differ():
-    a, b, c = generate_track(7), generate_track(7), generate_track(8)
+    a, b, c = generate_unscaled_track(7), generate_unscaled_track(7), generate_unscaled_track(8)
     assert np.array_equal(a.points, b.points) and a.style == b.style
     assert not (len(a.points) == len(c.points) and np.allclose(a.points, c.points))
 
@@ -21,7 +21,7 @@ def turns_both_ways(t):
     return (cross > 1e-3).any() and (cross < -1e-3).any()
 
 def test_widths_and_styles_cover_the_ranges():
-    ts = [generate_track(s) for s in range(60)]
+    ts = [generate_unscaled_track(s) for s in range(60)]
     widths = np.concatenate([t.widths for t in ts])
     assert widths.min() >= 15 * 0.85 - 1e-6 and widths.max() <= 30 * 1.15 + 1e-6
     share_paper = np.mean([t.style == "white_paper" for t in ts])
@@ -46,7 +46,7 @@ def test_the_start_is_the_straightest_place():
     # like a real track (and the traced ones): the car starts where the road is straightest,
     # not at the entry of a turn
     for seed in range(20):
-        t = generate_track(seed)
+        t = generate_unscaled_track(seed)
         best = min(start_turning(t, s) for s in np.arange(0, t.length, 1.0))
         # the start sits on a track point (2 cm apart), the search here every 1 cm
         assert start_turning(t) <= best + 3.0, (seed, start_turning(t), best)
@@ -59,12 +59,12 @@ from sim.track import load_track
 
 
 def test_a0_tracks_are_not_tiny_rings():
-    assert min(generate_track(s).length for s in range(40)) >= 160
+    assert min(generate_unscaled_track(s).length for s in range(40)) >= 160
 
 
 def test_a0_tracks_have_tight_turns():
     # like the traced tracks (13-14 cm), so tuning sees them
-    radii = [1 / _curvature(generate_track(s).points).max() for s in range(40)]
+    radii = [1 / _curvature(generate_unscaled_track(s).points).max() for s in range(40)]
     assert sum(r < 15 for r in radii) >= 10
     assert min(radii) >= MIN_RADIUS_CM - 0.5
 
@@ -73,13 +73,13 @@ def test_long_tracks_are_long_drivable_and_varied():
     import time
     for seed in range(30):
         started = time.perf_counter()
-        t = generate_track(seed, "long")
+        t = generate_unscaled_track(seed, "long")
         assert time.perf_counter() - started < 1.0, seed
         assert check_track(t) == [], (seed, check_track(t))
         assert t.sheet_cm == LONG_CM
         assert 1200 <= t.length <= 2500, (seed, t.length)
         assert has_variety(t), seed
-    lengths = [generate_track(s, "long").length for s in range(30)]
+    lengths = [generate_unscaled_track(s, "long").length for s in range(30)]
     assert np.median(lengths) >= 1500
 
 
@@ -91,7 +91,7 @@ def test_long_seed_is_stable_and_not_the_a0_track():
 
 def test_long_tracks_start_on_the_straightest_place():
     for seed in range(5):
-        t = generate_track(seed, "long")
+        t = generate_unscaled_track(seed, "long")
         best = min(start_turning(t, s) for s in np.arange(0, t.length, 2.0))
         assert start_turning(t) <= best + 3.0, (seed, start_turning(t), best)
 
@@ -100,3 +100,12 @@ def test_corner_turns_of_an_oval_add_up_to_one_turn():
     t = oval_track()
     assert abs(sum(c[0] for c in corner_turns(t))) == pytest.approx(360, abs=5)
     assert not has_variety(t)                       # no S-bend on an oval
+
+
+def test_generated_tracks_are_sized_for_the_car():
+    from core import car_specs
+    from sim.generate import SIZE_FOR_CAR, generate_track
+    from sim.track import tightest_turn_cm
+    a, b = generate_unscaled_track(5), generate_track(5)
+    assert b.length == pytest.approx(a.length * SIZE_FOR_CAR, rel=1e-6)
+    assert min(tightest_turn_cm(generate_track(s)) for s in range(20)) >= car_specs.TIGHTEST_TURN_CM * 0.98

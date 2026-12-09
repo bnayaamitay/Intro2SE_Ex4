@@ -1,5 +1,5 @@
 import math, time, cv2, numpy as np, pytest
-from driver.params import Params
+from tests.traced_world import traced_params as Params
 from driver.birdseye import BirdsEye
 from driver.driver import Driver
 from driver.overlay import draw

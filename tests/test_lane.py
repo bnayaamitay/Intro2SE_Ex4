@@ -1,5 +1,5 @@
 import math, cv2, numpy as np, pytest
-from driver.params import Params
+from tests.traced_world import traced_params as Params
 from driver.lane import LaneFinder, Confidence
 from tests.synth import make_bev
 
@@ -107,6 +107,20 @@ def test_startup_ignores_markings_in_front_when_edges_are_out_of_view(extra):
     est = finder().find(img, camera_view())
     assert est.confidence == Confidence.BOTH_EDGES
     assert est.road_width_cm == pytest.approx(34.0, rel=0.1)
+
+
+def test_two_lines_much_closer_than_the_known_width_are_not_the_road():
+    # like the start line under a low camera: its squares join into two parallel lines
+    # right in front of the car, much closer together than the road is wide
+    from driver.lane import _Row
+    W = 40.0 * PPC                                  # the pair is 25 cm apart
+    narrow = [_Row(y, left=100.0, right=200.0, dash=150.0) for y in range(399, 370, -4)]
+    road = [_Row(y, left=100.0, right=100.0 + W) for y in range(370, 340, -4)]
+    widths = finder()._drop_false_pairs(narrow + road, W)
+    assert all(q.left is None and q.right is None for q in narrow)
+    assert all(q.center == 150.0 and q.rule == Confidence.DASHES for q in narrow)
+    assert all(q.left == 100.0 and q.right == 100.0 + W for q in road)
+    assert widths == pytest.approx([100.0] * len(narrow))   # still measured, for a road that narrows
 
 
 def test_border_of_the_camera_view_is_not_an_edge():

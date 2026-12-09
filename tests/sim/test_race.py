@@ -19,7 +19,7 @@ def test_delays_shift_commands_by_whole_frames():
 def test_stopped_car_finishes_at_60_s_with_zero_laps():
     r = Race(oval_track(), QUIET, control=lambda res: Command.stop())
     res = r.run()
-    assert res.frames == 1500 and res.laps == 0 and res.progress_laps == 0.0
+    assert res.frames == round(60 * QUIET.fps) and res.laps == 0 and res.progress_laps == 0.0
     assert not res.off_track and math.isfinite(sum(res.confidence_shares.values()))
 
 def test_straight_wheel_leaves_the_oval_and_headless_race_ends():

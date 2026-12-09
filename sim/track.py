@@ -20,6 +20,8 @@ from typing import Optional, Tuple, Union
 
 import numpy as np
 
+from core import car_specs
+
 SAMPLES_PER_SEGMENT = 50
 
 
@@ -108,6 +110,15 @@ class Track:
         return cls.from_control_points(d["name"], d["control_points"], d["width_cm"], d["style"],
                                        d["sheet_cm"], d["floor"], d.get("line_cm", 1.0))
 
+    def scaled(self, k: float) -> "Track":
+        """The same track k times bigger (sheet, road, edge lines and center line)."""
+        if k == 1.0:
+            return self
+        ctrl = None if self.control_points is None else self.control_points * k
+        cw = None if self.control_widths is None else self.control_widths * k
+        return Track(self.name, self.points * k, self.widths * k, self.style,
+                     (self.sheet_cm[0] * k, self.sheet_cm[1] * k), self.floor, self.line_cm * k, ctrl, cw)
+
     # --- questions about the track --------------------------------------------
 
     def _segment(self, i: int):
@@ -178,6 +189,17 @@ TRACKS_DIR = Path(__file__).parent / "tracks"
 TRACK_NAMES = "dark_mat, white_board, oval, wide_oval, random:<number>, long:<number>"
 
 
+def tightest_turn_cm(track: Track) -> float:
+    """Radius (cm) of the track's tightest turn, center line."""
+    from sim.generate import _curvature
+    return float(1.0 / _curvature(track.points).max())
+
+
+def fit_to_car(track: Track) -> Track:
+    """The track scaled so its tightest turn is car_specs.TIGHTEST_TURN_CM (the shape is kept)."""
+    return track.scaled(car_specs.TIGHTEST_TURN_CM / tightest_turn_cm(track))
+
+
 def load_track(name: str) -> Track:
     """A track by name: "dark_mat", "white_board", "oval", "wide_oval", "random:<seed>"
     (a random A0 track) or "long:<seed>" (a long random track on a 3 x 4 m mat).
@@ -185,7 +207,7 @@ def load_track(name: str) -> Track:
     wide_oval is a bigger oval (120 x 160 cm sheet, turns of about 31 cm radius); the
     others have tighter turns."""
     if name in ("dark_mat", "white_board"):
-        return Track.from_json(TRACKS_DIR / f"{name}.json")
+        return fit_to_car(Track.from_json(TRACKS_DIR / f"{name}.json"))
     if name == "oval":
         return oval_track()
     if name == "wide_oval":

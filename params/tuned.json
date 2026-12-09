@@ -1,10 +1,10 @@
 {
-  "bev_px_per_cm": 4.0,
-  "bev_width_cm": 80.0,
-  "bev_length_cm": 100.0,
-  "bev_near_cm": 13.0,
+  "bev_px_per_cm": 8.0,
+  "bev_width_cm": 40.0,
+  "bev_length_cm": 50.0,
+  "bev_near_cm": 6.5,
   "line_diff_threshold": 60.0,
-  "surface_patch_frac": 0.1,
+  "surface_patch_frac": 0.25,
   "row_step_px": 4,
   "edge_window_frac": 0.15,
   "edge_min_len_frac": 0.5,
@@ -20,9 +20,10 @@
   "sanity_max_frac": 0.2,
   "center_max_step_frac": 0.15,
   "march_min_tilt": 0.5,
-  "march_max_cm": 40.0,
+  "march_max_cm": 20.0,
   "pair_max_slope_diff": 0.25,
-  "min_road_width_cm": 12.0,
+  "min_road_width_cm": 6.0,
+  "pair_min_width_frac": 0.75,
   "max_jump_frac": 0.25,
   "max_rejected_frames": 3,
   "width_smoothing": 0.2,
@@ -31,56 +32,77 @@
   "curve_smoothing": 0.5,
   "poly_degree": 2,
   "min_center_points": 5,
-  "steer_lookahead_cm": 14.521213258128492,
-  "near_window_cm": 25.0,
-  "speed_lookahead_cm": 60.0,
-  "wheelbase_cm": 7.0,
-  "camera_to_rear_axle_cm": 4.0,
-  "max_steer_deg": 30.0,
-  "steer_gain": 0.9613515611560677,
+  "steer_lookahead_cm": 15.942608451139048,
+  "near_window_cm": 18.0,
+  "speed_lookahead_cm": 30.0,
+  "wheelbase_cm": 3.8,
+  "camera_to_rear_axle_cm": 3.9,
+  "max_steer_deg": 19.0,
+  "steer_gain": 1.2299237637733544,
   "speed_table": [
     [
       0.0,
-      48.74936783016734
+      64.51884422978571
     ],
     [
-      0.02,
-      33.772093582543775
+      0.04,
+      38.21054527294294
     ],
     [
-      0.06,
-      14.248557938847085
+      0.12,
+      24.833811736656397
     ]
   ],
-  "cap_dashes": 24.33247200586922,
-  "cap_one_edge": 16.76347702017854,
+  "cap_dashes": 32.7342423878101,
+  "cap_one_edge": 23.645657862760288,
   "lost_speed": 20.0,
-  "speed_rise_per_frame": 1.0220443316122154,
+  "speed_rise_per_frame": 5.212120271701679,
   "memory_timeout_s": 0.5,
   "recover_frames": 3,
-  "turn_commit_wheel": 13.322802942983412,
+  "turn_commit_wheel": 24.43296463112067,
   "turn_commit_drop": 12.0,
-  "turn_commit_s": 1.112042892284086,
-  "turn_commit_ramp": 1.7805779341804913,
-  "turn_commit_speed": 12.734896825071534,
+  "turn_commit_s": 0.6528347838721642,
+  "turn_commit_ramp": 2.0676325344296065,
+  "turn_commit_speed": 28.001651844348235,
   "calibrations": {
+    "car": {
+      "image_points": [
+        [
+          159.9,
+          244.8
+        ],
+        [
+          480.1,
+          244.8
+        ],
+        [
+          384.4,
+          217.4
+        ],
+        [
+          255.6,
+          217.4
+        ]
+      ],
+      "a4_near_cm": 20.0
+    },
     "dark_mat": {
       "image_points": [
         [
           125.8,
-          288.0
+          232.5
         ],
         [
           514.2,
-          288.0
+          232.5
         ],
         [
           398.2,
-          221.7
+          199.3
         ],
         [
           241.8,
-          221.7
+          199.3
         ]
       ],
       "a4_near_cm": 20.0
@@ -89,23 +111,23 @@
       "image_points": [
         [
           125.8,
-          285.0
+          229.5
         ],
         [
           514.2,
-          285.0
+          229.5
         ],
         [
           398.2,
-          218.7
+          196.3
         ],
         [
           241.8,
-          218.7
+          196.3
         ]
       ],
       "a4_near_cm": 20.0
     }
   },
-  "default_camera": "dark_mat"
+  "default_camera": "car"
 }

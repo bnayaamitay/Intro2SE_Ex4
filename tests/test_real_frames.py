@@ -26,12 +26,12 @@ def test_dark_mat_straight_with_chevrons_in_front():
     # Straight road, chevrons right in front of the car, edges only visible further ahead.
     r = run("mat_straight_chevrons.jpg", "dark_mat")
     assert r.confidence >= Confidence.DASHES
-    assert r.lane.road_width_cm == pytest.approx(30, abs=6)      # estimated ~29-32 cm
+    assert r.lane.road_width_cm == pytest.approx(15, abs=3)      # about 15-16 cm (camera 3 cm high)
     assert abs(r.center_offset) < 0.1
 
 
 def test_white_board_straight():
     r = run("board_straight.jpg", "white_board")
     assert r.confidence >= Confidence.DASHES
-    assert r.lane.road_width_cm == pytest.approx(17, abs=4)      # estimated ~18 cm
+    assert r.lane.road_width_cm == pytest.approx(8.5, abs=2)     # about 9 cm (camera 3 cm high)
     assert abs(r.center_offset) < 0.1

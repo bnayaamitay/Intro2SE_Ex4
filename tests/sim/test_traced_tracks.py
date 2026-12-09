@@ -1,6 +1,7 @@
 import math, pytest
+from core import car_specs
 from sim.params import SimParams
-from sim.track import load_track
+from sim.track import load_track, tightest_turn_cm
 from sim.generate import check_track
 
 def car_min_radius_cm():
@@ -8,12 +9,15 @@ def car_min_radius_cm():
     s = SimParams()
     return s.wheelbase_cm / math.tan(math.radians(s.max_steer_deg - s.steer_offset_max_deg))
 
-@pytest.mark.parametrize("name, width", [("dark_mat", 32.0), ("white_board", 18.0)])
-def test_traced_tracks_load_and_are_drivable(name, width):
+@pytest.mark.parametrize("name", ["dark_mat", "white_board"])
+def test_traced_tracks_are_sized_for_the_car(name):
     t = load_track(name)
-    assert t.name == name and abs(t.widths.mean() - width) < 0.5
-    assert check_track(t, min_radius_cm=car_min_radius_cm(), gap_cm=-4.0) == []  # sections share lines
+    assert t.name == name
+    assert tightest_turn_cm(t) == pytest.approx(car_specs.TIGHTEST_TURN_CM, rel=0.01)
+    assert tightest_turn_cm(t) > car_min_radius_cm()
+    assert check_track(t, min_radius_cm=1.0, gap_cm=-4.0) == []   # sections share lines
     assert t.length > 300
+
 
 def test_other_names():
     assert load_track("oval").name == "oval"

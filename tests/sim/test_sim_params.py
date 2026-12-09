@@ -7,7 +7,7 @@ def test_car_and_camera_defaults_match_the_driver():
     assert (s.wheelbase_cm, s.max_steer_deg, s.camera_to_rear_axle_cm) == \
            (p.wheelbase_cm, p.max_steer_deg, p.camera_to_rear_axle_cm)
     cal = _estimated_calibration(s.horizon_row, h_cm=s.cam_height_cm, f_px=s.focal_px)
-    assert cal == p.calibration("dark_mat")
+    assert cal == p.calibration("car")
 
 def test_round_trip(tmp_path):
     s = SimParams(max_speed_cm_s=120.0, video_delay_frames=2, effects=False)

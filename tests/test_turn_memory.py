@@ -1,5 +1,6 @@
 import numpy as np, pytest
-from driver.params import Params, load_params
+from driver.params import load_params
+from tests.traced_world import traced_params as Params
 from driver.lane import LaneEstimate, Confidence
 from driver.controller import Controller
 

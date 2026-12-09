@@ -16,7 +16,8 @@ def test_constant_wheel_drives_a_circle_of_the_expected_radius():
     pts = np.array(pts[25 * 5:])                         # after steering and speed settled
     centre = pts.mean(axis=0)
     r = np.linalg.norm(pts - centre, axis=1).mean()
-    assert r == pytest.approx(7.0 / math.tan(math.radians(15.0)), rel=0.05)
+    s = SimParams()
+    assert r == pytest.approx(s.wheelbase_cm / math.tan(math.radians(s.max_steer_deg / 2)), rel=0.05)
     assert centre[1] > 0                                  # turning right = towards +y when heading +x
 
 def test_steering_rate_is_limited():
@@ -28,7 +29,7 @@ def test_speed_approaches_target_with_time_constant():
     c = car()
     for _ in range(7):                                    # 0.28 s
         c.step(Command(wheel=50, speed=100), 1 / 25)
-    assert c.state.speed == pytest.approx(150 * (1 - math.exp(-0.28 / 0.3)), rel=0.03)
+    assert c.state.speed == pytest.approx(SimParams().max_speed_cm_s * (1 - math.exp(-0.28 / 0.3)), rel=0.03)
 
 def test_braking_is_faster_than_speeding_up_and_never_reverses():
     c = car()
@@ -66,4 +67,4 @@ def test_speeding_up_backward_takes_as_long_as_forward():
     c = car()
     for _ in range(7):                                    # 0.28 s
         c.step(ManualCommand(50, -30), 1 / 25)
-    assert c.state.speed == pytest.approx(-0.30 * 150 * (1 - math.exp(-0.28 / 0.3)), rel=0.03)
+    assert c.state.speed == pytest.approx(-0.30 * SimParams().max_speed_cm_s * (1 - math.exp(-0.28 / 0.3)), rel=0.03)

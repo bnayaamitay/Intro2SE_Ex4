@@ -33,7 +33,7 @@ from sim.draw import render_texture
 from sim.params import SimParams
 from sim.track import Track
 
-DRIVER_CAMERA = "dark_mat"      # one camera for every track (see the design doc)
+DRIVER_CAMERA = "car"           # the simulated camera is our car's camera
 LOCATE_WINDOW_CM = 40.0
 
 
