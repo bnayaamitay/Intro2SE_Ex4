@@ -2,7 +2,7 @@
 The race broadcast window: the simulated camera fills the window, like a TV race
 broadcast, with the lap chips, a mini map, a speed gauge and a steering wheel on top.
 
-    python simulate.py
+    python simulate.py                # opens on the track screen (sim/picker_view.py)
     python simulate.py --car          # the real car (sim/car_session.py)
 
 All state and logic live in sim/session.py (or sim/car_session.py); this module only
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 import os
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
@@ -23,6 +23,8 @@ import numpy as np  # noqa: E402
 import pygame  # noqa: E402
 
 from driver.overlay import draw_center  # noqa: E402
+from sim.picker import TrackPicker  # noqa: E402
+from sim.picker_view import PickerInput, PickerLayout, ask_json_file, render_picker  # noqa: E402
 from sim.session import MENU_ITEMS, Action, Held, Session  # noqa: E402
 
 ASPHALT = (43, 49, 64)
@@ -33,11 +35,12 @@ WHITE = (255, 255, 255)
 LANE = (255, 210, 63)
 MUTED = (201, 208, 221)
 INK = (29, 34, 48)
+PICKER_FPS = 30
 
 KEYS: Dict[int, Action] = {
     pygame.K_m: Action.TOGGLE_MODE,
     pygame.K_r: Action.RESTART,
-    pygame.K_t: Action.NEXT_TRACK,
+    pygame.K_t: Action.TRACKS,
     pygame.K_v: Action.TOGGLE_RECORD,
     pygame.K_p: Action.TOGGLE_PAUSE,
     pygame.K_ESCAPE: Action.TOGGLE_MENU,
@@ -54,7 +57,7 @@ KEY_HELP = (
     ("W / S", "faster / slower, reverse below 0"),
     ("A / D", "steer"),
     ("R", "restart"),
-    ("T", "next track"),
+    ("T", "track screen"),
     ("V", "record"),
     ("P", "pause"),
     ("ESC", "this menu"),
@@ -295,8 +298,25 @@ def render(screen: pygame.Surface, session: Session, layout: Layout) -> None:
         _draw_menu(screen, session, layout)
 
 
+def _race_frame(screen: pygame.Surface, session, layout: Layout, events) -> None:
+    """One frame of the race: the events become session actions, then a tick and a draw."""
+    for event in events:
+        action = None
+        if event.type == pygame.QUIT:
+            action = Action.QUIT
+        elif event.type == pygame.KEYDOWN:
+            action = KEYS.get(event.key)
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            action = layout.click(session, event.pos)
+        if action is not None:
+            session.handle(action)
+    session.tick(held_keys(pygame.key.get_pressed()))
+    render(screen, session, layout)
+
+
 def run_window(session: Session, size: Tuple[int, int] = (1280, 720), max_frames: Optional[int] = None) -> None:
-    """Open the window and run the session in real time until Quit (or max_frames)."""
+    """Open the window and run the session in real time until Quit (or max_frames).
+    No track screen: this is the window of the real car (--car)."""
     pygame.init()
     try:
         screen = pygame.display.set_mode(size)
@@ -305,21 +325,62 @@ def run_window(session: Session, size: Tuple[int, int] = (1280, 720), max_frames
         clock = pygame.time.Clock()
         frames = 0
         while not session.quit and (max_frames is None or frames < max_frames):
-            for event in pygame.event.get():
-                action = None
-                if event.type == pygame.QUIT:
-                    action = Action.QUIT
-                elif event.type == pygame.KEYDOWN:
-                    action = KEYS.get(event.key)
-                elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                    action = layout.click(session, event.pos)
-                if action is not None:
-                    session.handle(action)
-            session.tick(held_keys(pygame.key.get_pressed()))
-            render(screen, session, layout)
+            _race_frame(screen, session, layout, pygame.event.get())
             pygame.display.flip()
             clock.tick(session.fps)
             frames += 1
     finally:
         session.close()
         pygame.quit()
+
+
+def run_app(make_session: Callable[[str], Session], picker: TrackPicker, session: Optional[Session] = None,
+            size: Tuple[int, int] = (1280, 720), max_frames: Optional[int] = None,
+            ask_file: Callable[[], Optional[str]] = ask_json_file) -> Optional[Session]:
+    """The simulator window: the track screen while there is no race (or the race asked
+    for it with T / Tracks), and the race otherwise. Choosing a track closes the old race
+    and starts make_session(name). Runs until Quit (or max_frames); returns the last race."""
+    pygame.init()
+    try:
+        screen = pygame.display.set_mode(size)
+        pygame.display.set_caption("FPV Race Sim")
+        layout, picker_layout = Layout(size), PickerLayout(size)
+        picker_input = PickerInput(picker, picker_layout, ask_file)
+        pygame.key.start_text_input()
+        clock = pygame.time.Clock()
+        frames, done = 0, False
+        while not done and (max_frames is None or frames < max_frames):
+            if session is not None and session.quit:
+                break
+            if session is None or session.want_tracks:
+                for event in pygame.event.get():
+                    if event.type == pygame.QUIT:
+                        done = True
+                    elif picker_input.handle(event) == "back":
+                        if session is None:
+                            done = True
+                        else:
+                            session.want_tracks = False
+                if picker.chosen is not None:
+                    name, picker.chosen = picker.chosen, None
+                    if session is not None:
+                        session.close()
+                    session = None
+                    try:
+                        session = make_session(name)
+                    except (ValueError, OSError) as exc:  # e.g. a saved file changed on disk
+                        picker.message = f"Could not start this track: {exc}"
+                else:
+                    render_picker(screen, picker, picker_layout)
+                fps = PICKER_FPS
+            else:
+                _race_frame(screen, session, layout, pygame.event.get())
+                fps = session.fps
+            pygame.display.flip()
+            clock.tick(fps)
+            frames += 1
+    finally:
+        if session is not None:
+            session.close()
+        pygame.quit()
+    return session

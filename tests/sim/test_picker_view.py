@@ -1,0 +1,146 @@
+import os
+
+import numpy as np
+import pytest
+
+os.environ["SDL_VIDEODRIVER"] = "dummy"          # no screen needed
+pygame = pytest.importorskip("pygame")
+
+from sim import broadcast, library                                  # noqa: E402
+from sim.broadcast import KEYS, run_app                             # noqa: E402
+from sim.params import SimParams                                    # noqa: E402
+from sim.picker import FIXED, TrackPicker                           # noqa: E402
+from sim.picker_view import PickerLayout, _display, render_picker, thumbnail   # noqa: E402
+from sim.session import MENU_ITEMS, Action, Session                 # noqa: E402
+from sim.track import load_track                                    # noqa: E402
+
+FAST = SimParams(effects=False, race_seconds=3.0)
+SIZE = (1280, 720)
+
+
+def picker(tmp_path, seed=1):
+    return TrackPicker(folder=tmp_path, rng=np.random.default_rng(seed))
+
+
+def script(monkeypatch, frames):
+    """Replace the window's events: frame i gets frames[i] (then nothing)."""
+    queue = list(frames)
+
+    def get():
+        return queue.pop(0) if queue else []
+
+    monkeypatch.setattr(broadcast.pygame.event, "get", get)
+
+
+def click(pos):
+    return pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=pos)
+
+
+def key(k):
+    return pygame.event.Event(pygame.KEYDOWN, key=k)
+
+
+def maker(calls):
+    def make(name):
+        calls.append(name)
+        return Session(track=name, sim=FAST)
+    return make
+
+
+def test_render_picker_draws_cards(tmp_path):
+    pygame.init()
+    small = thumbnail(load_track("oval"), (120, 90))
+    assert small.shape == (90, 120, 3)
+    screen = pygame.Surface(SIZE)
+    p, layout = picker(tmp_path), PickerLayout(SIZE)
+    render_picker(screen, p, layout)
+    px = pygame.surfarray.array3d(screen).transpose(1, 0, 2)
+    r = layout.card_rect(0)
+    card = px[r.top:r.bottom, r.left:r.right].reshape(-1, 3)
+    assert len(np.unique(card, axis=0)) > 20                    # a picture, not a flat box
+    assert (card != px[5, r.centerx]).any(axis=1).mean() > 0.5  # the card stands out from the background
+
+
+def test_click_card_then_race_starts_a_session_on_it(tmp_path, monkeypatch):
+    layout, calls = PickerLayout(SIZE), []
+    script(monkeypatch, [[click(layout.card_rect(2).center)], [click(layout.race_button.center)]])
+    session = run_app(maker(calls), picker(tmp_path), size=SIZE, max_frames=6)
+    assert calls == [FIXED[2][1]]
+    assert session.race.index > 0
+
+
+def test_tracks_action_returns_to_the_picker(tmp_path, monkeypatch):
+    assert KEYS[pygame.K_t] == Action.TRACKS and "Tracks" in MENU_ITEMS
+    s = Session(sim=FAST, out_dir=str(tmp_path / "out"), record=True)
+    script(monkeypatch, [[key(pygame.K_t)], [], [], [], [key(pygame.K_ESCAPE)]])
+    run_app(maker([]), picker(tmp_path), session=s, size=SIZE, max_frames=8)
+    assert not s.want_tracks and not s.recording
+    assert s.race.index == 3                    # frames 0-4 showed the track screen
+
+
+def test_picking_another_track_closes_the_old_session(tmp_path, monkeypatch):
+    layout, calls = PickerLayout(SIZE), []
+    old = Session(sim=FAST, out_dir=str(tmp_path / "out"), record=True)
+    old.handle(Action.TRACKS)
+    script(monkeypatch, [[click(layout.card_rect(3).center)], [key(pygame.K_RETURN)]])
+    new = run_app(maker(calls), picker(tmp_path), session=old, size=SIZE, max_frames=4)
+    assert calls == [FIXED[3][1]] and new is not old and not old.recording
+
+
+def test_save_with_a_typed_name_through_the_window(tmp_path, monkeypatch):
+    p, layout = picker(tmp_path), PickerLayout(SIZE)
+    i = len(FIXED)
+    script(monkeypatch, [[click(layout.save_rect(i).center)],
+                         [pygame.event.Event(pygame.TEXTINPUT, text="S"), pygame.event.Event(pygame.TEXTINPUT, text="x")],
+                         [key(pygame.K_BACKSPACE), pygame.event.Event(pygame.TEXTINPUT, text="1")],
+                         [key(pygame.K_RETURN)]])
+    assert run_app(maker([]), p, size=SIZE, max_frames=5) is None
+    assert [s.title for s in library.list_saved(tmp_path)] == ["S1"]
+
+
+def test_plus_card_loads_the_chosen_file(tmp_path, monkeypatch):
+    src = tmp_path / "in"
+    src.mkdir()
+    load_track("oval").to_json(src / "mine.json")
+    p, layout = picker(tmp_path / "saved"), PickerLayout(SIZE)
+    script(monkeypatch, [[click(layout.card_rect(len(p.cards) - 1).center)]])
+    run_app(maker([]), p, size=SIZE, max_frames=2, ask_file=lambda: str(src / "mine.json"))
+    assert p.cards[p.selected].kind == "saved"
+
+
+def test_escape_on_the_track_screen_without_a_race_quits(tmp_path, monkeypatch):
+    script(monkeypatch, [[key(pygame.K_ESCAPE)]])
+    calls = []
+    assert run_app(maker(calls), picker(tmp_path), size=SIZE, max_frames=50) is None
+    assert calls == []
+
+
+def test_scroll_keeps_the_selected_card_in_view(tmp_path):
+    pygame.init()
+    for n in range(12):
+        library.save(load_track("oval"), f"T{n}", tmp_path)
+    p, layout = picker(tmp_path), PickerLayout(SIZE)
+    last = len(p.cards) - 1
+    assert not layout.grid.contains(layout.card_rect(last))
+    p.select(last)
+    layout.scroll_to(last)
+    assert layout.grid.contains(layout.card_rect(last))
+    assert layout.hit(p, layout.card_rect(last).center) == ("add", last)
+    layout.scroll_to(0)
+    assert layout.grid.contains(layout.card_rect(0))
+
+
+def test_hebrew_title_is_drawn_reversed():
+    assert _display("שלום") == "םולש"
+    assert _display("Oval") == "Oval"
+
+
+def test_a_track_that_cannot_start_stays_on_the_screen_with_a_message(tmp_path, monkeypatch):
+    layout, p = PickerLayout(SIZE), picker(tmp_path)
+
+    def broken(name):
+        raise ValueError("bad.json: no road")
+
+    script(monkeypatch, [[click(layout.card_rect(0).center)], [key(pygame.K_RETURN)]])
+    assert run_app(broken, p, size=SIZE, max_frames=4) is None
+    assert "no road" in p.message

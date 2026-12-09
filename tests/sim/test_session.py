@@ -131,9 +131,17 @@ def test_menu_navigation_wraps_and_selects():
     assert s.menu_index == 0
     s.handle(Action.MENU_DOWN)
     s.handle(Action.MENU_DOWN)
-    assert MENU_ITEMS[s.menu_index] == "Next track"
+    assert MENU_ITEMS[s.menu_index] == "Tracks"
     s.handle(Action.MENU_SELECT)
-    assert s.track_name == "white_board" and not s.menu_open
+    assert s.want_tracks and not s.menu_open
+
+
+def test_tracks_stops_the_race_and_ends_a_recording(tmp_path):
+    s = session(out_dir=str(tmp_path), record=True)
+    ticks(s, 2)
+    s.handle(Action.TRACKS)
+    assert s.want_tracks and not s.recording
+    assert s.tick(Held()) is None and s.race.index == 2
 
 
 def test_resume_closes_the_menu():

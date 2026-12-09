@@ -27,7 +27,7 @@ from sim.track import load_track
 SPEED_STEP = 2.0        # % per frame while W / S is held
 WHEEL_STEP = 4.0        # wheel units per frame while A / D is held, and back to straight
 FIRST_TRACK = "dark_mat"
-MENU_ITEMS = ("Resume", "Restart", "Next track", "Quit")
+MENU_ITEMS = ("Resume", "Restart", "Tracks", "Quit")
 OFF_TRACK_BANNER_S = 1.0
 TRAIL_FRAMES = 75
 
@@ -96,6 +96,7 @@ class Action(Enum):
     MENU_SELECT = auto()
     QUIT = auto()
     EMERGENCY_STOP = auto()
+    TRACKS = auto()             # back to the track screen
 
 
 # what still works while the menu is open
@@ -120,6 +121,7 @@ class Session:
         self.menu_open = False
         self.menu_index = 0
         self.quit = False
+        self.want_tracks = False    # the window shows the track screen while this is set
         self.menu_items = MENU_ITEMS
         self._recorder: Optional[Recorder] = None
         self._new_race(track)
@@ -170,8 +172,8 @@ class Session:
         return self.wanted
 
     def tick(self, held: Held) -> Optional[StepInfo]:
-        """One race frame, unless paused, in the menu or the race is over."""
-        if self.paused or self.menu_open or self.race_over:
+        """One race frame, unless paused, in the menu, on the track screen or the race is over."""
+        if self.paused or self.menu_open or self.want_tracks or self.race_over:
             return None
         self._held = held
         info = self.race.step()
@@ -243,12 +245,15 @@ class Session:
                 self.paused = False
             elif item == "Restart":
                 self.handle(Action.RESTART)
-            elif item == "Next track":
-                self.handle(Action.NEXT_TRACK)
+            elif item == "Tracks":
+                self.handle(Action.TRACKS)
             elif item == "Quit":
                 self.handle(Action.QUIT)
         elif action == Action.QUIT:
             self.quit = True
+            self._stop_recording()
+        elif action == Action.TRACKS:
+            self.want_tracks = True
             self._stop_recording()
         elif action == Action.EMERGENCY_STOP:
             self.mode = "manual"

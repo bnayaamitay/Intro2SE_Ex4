@@ -1,0 +1,434 @@
+"""
+Drawing the track screen (sim/picker.py holds its state): a grid of cards, each with a
+picture of the track from above, its name and a line of facts; the random card has a
+kind switch and New / Save buttons, saved cards a small x to delete them, and the last
+card is "+" for loading a track file.
+
+The window (sim/broadcast.py) passes events to picker_event() and draws with
+render_picker(); PickerLayout says where everything is and what a click hits.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Tuple
+
+os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+import pygame  # noqa: E402
+
+from sim import library  # noqa: E402
+from sim.draw import render_texture  # noqa: E402
+from sim.picker import COLUMNS, RANDOM_KINDS, Card, TrackPicker  # noqa: E402
+from sim.track import Track, load_track  # noqa: E402
+
+ASPHALT = (43, 49, 64)
+PANEL = (35, 41, 55)
+PANEL_2 = (58, 66, 84)
+CURB = (216, 54, 58)
+WHITE = (255, 255, 255)
+LANE = (255, 210, 63)
+MUTED = (201, 208, 221)
+INK = (29, 34, 48)
+
+DOUBLE_CLICK_MS = 400
+THUMB_PPC = 2.0           # texture pixels per cm for the card pictures
+FONTS = "segoeui,tahoma,dejavusans,arial"   # the first ones found that have Hebrew letters
+
+
+def _display(title: str) -> str:
+    """The title as pygame should draw it: pygame draws left to right, so a Hebrew title
+    is reversed to read right to left."""
+    return title[::-1] if any("֐" <= ch <= "׿" for ch in title) else title
+
+
+# --- card pictures ------------------------------------------------------------------
+
+_tracks: Dict[object, Tuple[Optional[Track], List[str]]] = {}
+_thumbs: Dict[object, np.ndarray] = {}
+
+
+def _key(picker: TrackPicker, card: Card):
+    """A cache key that changes when the card's track changes."""
+    if card.kind == "saved":
+        try:
+            return str(card.path), card.path.stat().st_mtime_ns
+        except OSError:
+            return str(card.path), None
+    return picker.track_name(card)
+
+
+def card_track(picker: TrackPicker, card: Card) -> Tuple[Optional[Track], List[str]]:
+    """The card's track and its warnings (None if it cannot be read; None for +)."""
+    if card.kind == "add":
+        return None, []
+    key = _key(picker, card)
+    if key not in _tracks:
+        try:
+            if card.kind == "saved":
+                _tracks[key] = library.load(card.path)
+            else:
+                _tracks[key] = (load_track(picker.track_name(card)), [])
+        except (ValueError, OSError) as exc:
+            _tracks[key] = (None, [str(exc)])
+    return _tracks[key]
+
+
+def thumbnail(track: Track, size: Tuple[int, int]) -> np.ndarray:
+    """The track's sheet from above, fitted into size (w, h) on the panel colour (BGR)."""
+    key = (track.name, track.sheet_cm, track.length, size)
+    if key not in _thumbs:
+        tex = render_texture(track, ppc=THUMB_PPC)
+        w_cm, h_cm = track.sheet_cm
+        (x0, y0), (x1, y1) = np.round(tex.world_to_px(np.array([[0.0, 0.0], [w_cm, h_cm]]))).astype(int)
+        sheet = tex.image[max(0, y0):y1, max(0, x0):x1]
+        sh, sw = sheet.shape[:2]
+        scale = min(size[0] / sw, size[1] / sh)
+        tw, th = max(1, round(sw * scale)), max(1, round(sh * scale))
+        small = cv2.resize(sheet, (tw, th), interpolation=cv2.INTER_AREA)
+        out = np.empty((size[1], size[0], 3), np.uint8)
+        out[:] = PANEL[::-1]
+        top, left = (size[1] - th) // 2, (size[0] - tw) // 2
+        out[top:top + th, left:left + tw] = small
+        _thumbs[key] = out
+    return _thumbs[key]
+
+
+def _to_surface(bgr: np.ndarray) -> pygame.Surface:
+    rgb = np.ascontiguousarray(bgr[:, :, ::-1])
+    return pygame.image.frombuffer(rgb.tobytes(), (rgb.shape[1], rgb.shape[0]), "RGB")
+
+
+# --- where everything is --------------------------------------------------------------
+
+class PickerLayout:
+    """Where the cards and buttons go in a window of the given size, and what a click hits."""
+
+    def __init__(self, size: Tuple[int, int]):
+        pygame.font.init()
+        self.size = w, h = size
+        u = self.u = h / 720
+        m = round(16 * u)
+        self.race_button = pygame.Rect(w - m - round(170 * u), m, round(170 * u), round(44 * u))
+        top = self.race_button.bottom + m
+        self.grid = pygame.Rect(m, top, w - 2 * m, h - top - round(44 * u))
+        self.gap = round(16 * u)
+        self.card_w = (self.grid.w - (COLUMNS - 1) * self.gap) // COLUMNS
+        self.card_h = round(self.card_w * 0.95)
+        self.button_h = round(30 * u)
+        self.scroll = 0
+        dw, dh = round(560 * u), round(220 * u)
+        self.dialog = pygame.Rect((w - dw) // 2, (h - dh) // 2, dw, dh)
+        bw = round(150 * u)
+        self.yes_button = pygame.Rect(self.dialog.centerx - bw - m // 2, self.dialog.bottom - m - round(44 * u), bw, round(44 * u))
+        self.no_button = self.yes_button.move(bw + m, 0)
+        self.title_font = pygame.font.SysFont(FONTS, round(30 * u), bold=True)
+        self.font = pygame.font.SysFont(FONTS, round(20 * u), bold=True)
+        self.small = pygame.font.SysFont(FONTS, round(16 * u))
+        self.plus = pygame.font.SysFont(FONTS, round(90 * u), bold=True)
+
+    # card parts, all scrolled
+    def card_rect(self, i: int) -> pygame.Rect:
+        row, col = divmod(i, COLUMNS)
+        return pygame.Rect(self.grid.left + col * (self.card_w + self.gap),
+                           self.grid.top + row * (self.card_h + self.gap) - self.scroll,
+                           self.card_w, self.card_h)
+
+    def thumb_rect(self, i: int) -> pygame.Rect:
+        r, p = self.card_rect(i), round(8 * self.u)
+        return pygame.Rect(r.left + p, r.top + p, r.w - 2 * p, round(r.h * 0.5))
+
+    def kind_rects(self, i: int) -> List[pygame.Rect]:
+        r, p = self.card_rect(i), round(8 * self.u)
+        y = r.bottom - 2 * (self.button_h + p)
+        seg = (r.w - 2 * p) // len(RANDOM_KINDS)
+        return [pygame.Rect(r.left + p + k * seg, y, seg, self.button_h) for k in range(len(RANDOM_KINDS))]
+
+    def new_rect(self, i: int) -> pygame.Rect:
+        r, p = self.card_rect(i), round(8 * self.u)
+        half = (r.w - 3 * p) // 2
+        return pygame.Rect(r.left + p, r.bottom - p - self.button_h, half, self.button_h)
+
+    def save_rect(self, i: int) -> pygame.Rect:
+        return self.new_rect(i).move(self.new_rect(i).w + round(8 * self.u), 0)
+
+    def delete_rect(self, i: int) -> pygame.Rect:
+        r, s = self.card_rect(i), round(28 * self.u)
+        return pygame.Rect(r.right - s - round(4 * self.u), r.top + round(4 * self.u), s, s)
+
+    # scrolling
+    def _max_scroll(self, n: int) -> int:
+        rows = (n + COLUMNS - 1) // COLUMNS
+        return max(0, rows * (self.card_h + self.gap) - self.gap - self.grid.h)
+
+    def scroll_by(self, dy: int, n: int) -> None:
+        self.scroll = max(0, min(self._max_scroll(n), self.scroll + dy))
+
+    def scroll_to(self, i: int) -> None:
+        """Scroll just enough that card i is fully inside the grid."""
+        r = self.card_rect(i)
+        if r.top < self.grid.top:
+            self.scroll -= self.grid.top - r.top
+        elif r.bottom > self.grid.bottom:
+            self.scroll += r.bottom - self.grid.bottom
+        self.scroll = max(0, self.scroll)
+
+    def hit(self, picker: TrackPicker, pos: Tuple[int, int]) -> Optional[Tuple[str, int]]:
+        """What a left click at pos hits: ("card", i), ("kind", k), ("new", i), ("save", i),
+        ("delete", i), ("add", i), ("race", -1), ("yes", -1), ("no", -1) or None."""
+        if picker.naming is not None:
+            return None
+        if picker.confirm_delete is not None:
+            if self.yes_button.collidepoint(pos):
+                return ("yes", -1)
+            return ("no", -1) if self.no_button.collidepoint(pos) else None
+        if self.race_button.collidepoint(pos):
+            return ("race", -1)
+        if not self.grid.collidepoint(pos):
+            return None
+        for i, card in enumerate(picker.cards):
+            if not self.card_rect(i).collidepoint(pos):
+                continue
+            if card.kind == "random":
+                for k, rect in enumerate(self.kind_rects(i)):
+                    if rect.collidepoint(pos):
+                        return ("kind", k)
+                if self.new_rect(i).collidepoint(pos):
+                    return ("new", i)
+                if self.save_rect(i).collidepoint(pos):
+                    return ("save", i)
+            if card.kind == "saved" and self.delete_rect(i).collidepoint(pos):
+                return ("delete", i)
+            return ("add", i) if card.kind == "add" else ("card", i)
+        return None
+
+
+# --- events -----------------------------------------------------------------------------
+
+def ask_json_file() -> Optional[str]:
+    """The system's file dialog for a track file; None if cancelled."""
+    import tkinter
+    from tkinter import filedialog
+    root = tkinter.Tk()
+    root.withdraw()
+    try:
+        path = filedialog.askopenfilename(title="Load a track",
+                                          filetypes=[("Track files", "*.json"), ("All files", "*.*")])
+    finally:
+        root.destroy()
+    return path or None
+
+
+class PickerInput:
+    """Turns pygame events into calls on the picker. handle() returns "back" for ESC on
+    the plain screen (the window goes back to the race, or quits)."""
+
+    def __init__(self, picker: TrackPicker, layout: PickerLayout,
+                 ask_file: Callable[[], Optional[str]] = ask_json_file):
+        self.picker, self.layout, self.ask_file = picker, layout, ask_file
+        self._last_click = (-10 ** 9, -1)
+
+    def handle(self, event) -> Optional[str]:
+        p, layout = self.picker, self.layout
+        if p.naming is not None:
+            if event.type == pygame.TEXTINPUT:
+                p.type(event.text)
+            elif event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_BACKSPACE:
+                    p.backspace()
+                elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                    p.confirm_save()
+                    layout.scroll_to(p.selected)
+                elif event.key == pygame.K_ESCAPE:
+                    p.cancel()
+            return None
+        if p.confirm_delete is not None:
+            if event.type == pygame.KEYDOWN:
+                if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_y):
+                    p.confirm_delete_yes()
+                elif event.key in (pygame.K_ESCAPE, pygame.K_n):
+                    p.cancel()
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                what = layout.hit(p, event.pos)
+                if what == ("yes", -1):
+                    p.confirm_delete_yes()
+                elif what == ("no", -1):
+                    p.cancel()
+            return None
+        if event.type == pygame.KEYDOWN:
+            moves = {pygame.K_LEFT: (-1, 0), pygame.K_RIGHT: (1, 0), pygame.K_UP: (0, -1), pygame.K_DOWN: (0, 1)}
+            if event.key in moves:
+                p.move(*moves[event.key])
+                layout.scroll_to(p.selected)
+            elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                self._activate(p.selected)
+            elif event.key == pygame.K_DELETE:
+                p.ask_delete(p.selected)
+            elif event.key == pygame.K_ESCAPE:
+                return "back"
+        elif event.type == pygame.MOUSEWHEEL:
+            layout.scroll_by(-event.y * round(60 * layout.u), len(p.cards))
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            self._click(event.pos)
+        return None
+
+    def _activate(self, i: int) -> None:
+        """Enter or a double click: race on the card, or load a file on the + card."""
+        if self.picker.cards[i].kind == "add":
+            self._add(i)
+        else:
+            self.picker.race()
+
+    def _add(self, i: int) -> None:
+        self.picker.select(i)
+        path = self.ask_file()
+        if path:
+            self.picker.add_file(path)
+        self.layout.scroll_to(self.picker.selected)
+
+    def _click(self, pos) -> None:
+        p = self.picker
+        what = self.layout.hit(p, pos)
+        if what is None:
+            return
+        kind, i = what
+        now = pygame.time.get_ticks()
+        last_t, last_i = self._last_click
+        double = kind == "card" and last_i == i and now - last_t <= DOUBLE_CLICK_MS
+        self._last_click = (now, i) if kind == "card" else (-10 ** 9, -1)
+        if kind == "race":
+            p.race()
+        elif kind == "card":
+            p.select(i)
+            if double:
+                p.race()
+        elif kind == "kind":
+            p.select(next(j for j, c in enumerate(p.cards) if c.kind == "random"))
+            p.set_kind(i)
+        elif kind == "new":
+            p.select(i)
+            p.new_random()
+        elif kind == "save":
+            p.select(i)
+            p.begin_save()
+        elif kind == "delete":
+            p.ask_delete(i)
+        elif kind == "add":
+            self._add(i)
+
+
+# --- drawing ------------------------------------------------------------------------------
+
+def _text(screen, font, text, color, **where) -> pygame.Rect:
+    label = font.render(_display(text), True, color)
+    rect = label.get_rect(**where)
+    screen.blit(label, rect)
+    return rect
+
+
+def _fit(font, text: str, width: int) -> str:
+    """The text, cut with "..." to fit the width."""
+    if font.size(text)[0] <= width:
+        return text
+    while text and font.size(text + "...")[0] > width:
+        text = text[:-1]
+    return text + "..."
+
+
+def _button(screen, layout, rect, label, on=False) -> None:
+    pygame.draw.rect(screen, LANE if on else PANEL_2, rect, border_radius=round(8 * layout.u))
+    _text(screen, layout.small, label, INK if on else WHITE, center=rect.center)
+
+
+def _facts(track: Track, warnings: List[str]) -> str:
+    w, h = track.sheet_cm
+    line = f"{w:.0f} x {h:.0f} cm  ·  lap {track.length / 100:.1f} m"
+    return line + ("  ·  " + ", ".join(warnings) if warnings else "")
+
+
+def _draw_card(screen, picker: TrackPicker, layout: PickerLayout, i: int) -> None:
+    u, card = layout.u, picker.cards[i]
+    r = layout.card_rect(i)
+    selected = i == picker.selected
+    pygame.draw.rect(screen, PANEL, r, border_radius=round(12 * u))
+    if card.kind == "add":
+        pygame.draw.rect(screen, PANEL_2, r, max(2, round(3 * u)), border_radius=round(12 * u))
+        _text(screen, layout.plus, "+", LANE, center=(r.centerx, r.centery - round(20 * u)))
+        _text(screen, layout.font, card.title, WHITE, center=(r.centerx, r.centery + round(50 * u)))
+        _text(screen, layout.small, "a track file (.json)", MUTED, center=(r.centerx, r.centery + round(76 * u)))
+    else:
+        track, warnings = card_track(picker, card)
+        t = layout.thumb_rect(i)
+        if track is not None:
+            screen.blit(_to_surface(thumbnail(track, t.size)), t)
+        else:
+            pygame.draw.rect(screen, PANEL_2, t)
+        title = card.title
+        if card.kind == "random":
+            title = f"Random {RANDOM_KINDS[picker.random_kind][0]} #{picker.random_seed}"
+        width = r.w - round(16 * u)
+        _text(screen, layout.font, _fit(layout.font, title, width), WHITE, topleft=(t.left, t.bottom + round(6 * u)))
+        facts = _facts(track, warnings) if track is not None else (warnings[0] if warnings else "")
+        _text(screen, layout.small, _fit(layout.small, facts, width), CURB if warnings else MUTED,
+              topleft=(t.left, t.bottom + round(32 * u)))
+        if card.kind == "random":
+            for k, rect in enumerate(layout.kind_rects(i)):
+                _button(screen, layout, rect.inflate(-round(4 * u), 0), RANDOM_KINDS[k][0], on=k == picker.random_kind)
+            _button(screen, layout, layout.new_rect(i), "New")
+            _button(screen, layout, layout.save_rect(i), "Save...")
+        if card.kind == "saved":
+            d = layout.delete_rect(i)
+            pygame.draw.rect(screen, INK, d, border_radius=d.w // 2)
+            _text(screen, layout.font, "x", WHITE, center=d.center)
+    if selected:
+        pygame.draw.rect(screen, LANE, r, max(3, round(4 * u)), border_radius=round(12 * u))
+
+
+def _draw_dialog(screen, layout: PickerLayout, title: str, body: str, hint: str, buttons: bool) -> None:
+    u, d = layout.u, layout.dialog
+    dim = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+    dim.fill((0, 0, 0, 150))
+    screen.blit(dim, (0, 0))
+    pygame.draw.rect(screen, PANEL, d, border_radius=round(16 * u))
+    _text(screen, layout.title_font, title, WHITE, midtop=(d.centerx, d.top + round(16 * u)))
+    box = pygame.Rect(d.left + round(30 * u), d.top + round(70 * u), d.w - round(60 * u), round(48 * u))
+    if not buttons:
+        pygame.draw.rect(screen, WHITE, box, border_radius=round(8 * u))
+        _text(screen, layout.font, _fit(layout.font, body, box.w - round(20 * u)) + "|", INK,
+              midleft=(box.left + round(10 * u), box.centery))
+        _text(screen, layout.small, hint, MUTED, midtop=(d.centerx, box.bottom + round(16 * u)))
+    else:
+        _text(screen, layout.font, _fit(layout.font, body, box.w), WHITE, center=box.center)
+        _button(screen, layout, layout.yes_button, "Delete", on=True)
+        _button(screen, layout, layout.no_button, "Keep")
+
+
+def render_picker(screen: pygame.Surface, picker: TrackPicker, layout: PickerLayout) -> None:
+    """Draw the whole track screen for the picker's current state."""
+    u = layout.u
+    screen.fill(ASPHALT)
+    screen.set_clip(layout.grid)
+    for i in range(len(picker.cards)):
+        if layout.card_rect(i).colliderect(layout.grid):
+            _draw_card(screen, picker, layout, i)
+    screen.set_clip(None)
+    _text(screen, layout.title_font, "Choose a track", WHITE,
+          midleft=(layout.grid.left, layout.race_button.centery))
+    can_race = picker.cards[picker.selected].kind != "add"
+    pygame.draw.rect(screen, LANE if can_race else PANEL_2, layout.race_button, border_radius=round(10 * u))
+    _text(screen, layout.font, "Race  >", INK if can_race else MUTED, center=layout.race_button.center)
+    bottom = layout.grid.bottom + round(22 * u)
+    if picker.message:
+        _text(screen, layout.small, picker.message, LANE, midleft=(layout.grid.left, bottom))
+    else:
+        _text(screen, layout.small, "Click a card, then Race (or double click / Enter).  Arrows move, "
+              "wheel scrolls, Delete removes a saved track, ESC goes back.", MUTED, midleft=(layout.grid.left, bottom))
+    if picker.naming is not None:
+        _draw_dialog(screen, layout, "Name this track", picker.naming,
+                     "Enter saves, ESC cancels" + (f"  ·  {picker.message}" if picker.message else ""), buttons=False)
+    elif picker.confirm_delete is not None:
+        title = picker.cards[picker.confirm_delete].title
+        _draw_dialog(screen, layout, "Delete this track?", title, "", buttons=True)
