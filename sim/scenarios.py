@@ -62,5 +62,5 @@ def run_scenario(params: Params, scenario: Scenario, race_seconds: Optional[floa
     if race_seconds is not None:
         sim = replace(sim, race_seconds=race_seconds)
     r = Race(load_track(scenario.track), sim, params, seed=scenario.seed).run()
-    return Summary(r.progress_laps, r.laps, r.best_lap, r.off_track_time,
+    return Summary(r.progress_laps, r.laps, r.best_lap, r.first_exit_time,
                    r.confidence_shares.get("LOST", 0.0), r.mean_abs_offset)

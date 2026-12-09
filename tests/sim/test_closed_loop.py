@@ -12,10 +12,10 @@ from sim.track import load_track
 ])
 def test_default_driver_completes_a_lap_without_leaving_the_track(name):
     res = Race(load_track(name), SimParams(), seed=0).run(stop_after_laps=1)
-    assert res.laps == 1 and not res.off_track, res
+    assert res.laps == 1 and res.exits == 0, res
 
 
 @pytest.mark.slow
 def test_default_driver_laps_an_oval_with_gentle_turns():
     res = Race(load_track("wide_oval"), SimParams(), seed=0).run(stop_after_laps=1)   # ~31 cm turns
-    assert res.laps == 1 and not res.off_track, res
+    assert res.laps == 1 and res.exits == 0, res

@@ -8,7 +8,7 @@ def run(*a):
 def test_short_recorded_race(tmp_path):
     res = run("--track", "oval", "--seconds", "1", "--record", "--out-dir", str(tmp_path))
     assert res.returncode == 0, res.stderr
-    assert "laps" in res.stdout and "off-track" in res.stdout
+    assert "laps" in res.stdout and "exits" in res.stdout and "score" in res.stdout
     rows = list(csv.DictReader(open(tmp_path / "oval_0.csv")))
     assert len(rows) == round(SimParams().fps) and list(rows[0]) == ["time", "frame", "wheel", "speed", "center_offset"]
     assert (tmp_path / "oval_0_original.mp4").exists() and (tmp_path / "oval_0_overlay.mp4").exists()

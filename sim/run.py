@@ -31,11 +31,12 @@ def _fail(message: str) -> int:
 
 
 def summary(res: RaceResult, seconds: float) -> str:
-    """One line: laps, best lap, off-track, confidence shares, speed."""
+    """One line: score, laps, best lap, exits, confidence shares, speed."""
     best = f"{res.best_lap:.1f} s" if res.best_lap is not None else "-"
-    off = f"yes at {res.off_track_time:.1f} s" if res.off_track else "no"
+    exits = f"exits {res.exits}" + (f" (first at {res.first_exit_time:.1f} s)" if res.exits else "")
+    stuck = ", stuck" if res.stuck else ""
     shares = " ".join(f"{name} {100 * share:.0f}%" for name, share in res.confidence_shares.items())
-    return (f"laps {res.laps} ({res.progress_laps:.2f}), best lap {best}, off-track {off}, "
+    return (f"score {res.score:.2f}, laps {res.laps} ({res.progress_laps:.2f}), best lap {best}, {exits}{stuck}, "
             f"{shares}, {res.frames} frames in {seconds:.1f} s")
 
 
