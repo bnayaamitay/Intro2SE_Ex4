@@ -27,6 +27,8 @@ def test_a_tiny_benchmark_writes_a_table_per_parameter_set(tmp_path):
     assert res.returncode == 0, res.stderr
     table = out.read_text(encoding="utf-8")
     assert "defaults" in table and "p.json" in table and "white_board" in table
+    assert "| Score |" in table and "| Exits |" in table and "| Stuck |" in table
+    assert "each exit costs 0.25 laps" in table
 
 
 def test_videos_folder_without_the_videos_is_a_clean_error(tmp_path):

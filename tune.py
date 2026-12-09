@@ -100,7 +100,7 @@ def main(argv=None) -> int:
     started = time.perf_counter()
 
     def progress(done: int, best: float) -> None:
-        print(f"{done}/{args.budget} candidates, best {best:.2f} laps, {time.perf_counter() - started:.0f} s",
+        print(f"{done}/{args.budget} candidates, best score {best:.2f}, {time.perf_counter() - started:.0f} s",
               flush=True)
 
     try:
@@ -112,7 +112,7 @@ def main(argv=None) -> int:
     save_params(space.apply(base, best), out)
     write_report(out.with_name(out.stem + "_report.md"), results, space, len(scenarios))
     checkpoint.unlink(missing_ok=True)
-    print(f"defaults {results[0][0]:.2f} laps, best {best_score:.2f} laps -> {out}")
+    print(f"defaults score {results[0][0]:.2f}, best {best_score:.2f} -> {out}")
     return 0
 
 

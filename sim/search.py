@@ -134,18 +134,21 @@ def search(space: SearchSpace, evaluate: Evaluate, budget: int, rng: np.random.G
     return results
 
 
+CRASH_SCORE = -10.0      # a candidate that breaks the driver: below any real race
+
+
 def _race(task) -> float:
     params, scenario, seconds = task
     try:
-        return run_scenario(params, scenario, seconds).progress
-    except Exception as exc:                      # a candidate that breaks the driver scores 0
+        return run_scenario(params, scenario, seconds).score
+    except Exception as exc:                      # a candidate that breaks the driver
         print(f"warning: {scenario.track} seed {scenario.seed}: {exc!r}", file=sys.stderr)
-        return 0.0
+        return CRASH_SCORE
 
 
 def parallel_evaluator(scenarios: List[Scenario], base: Params, space: SearchSpace, workers: int,
                        race_seconds: Optional[float] = None) -> Evaluate:
-    """Scores a batch of candidates: the mean progress over the scenarios, one race per
+    """Scores a batch of candidates: the mean score over the scenarios, one race per
     (candidate, scenario), in `workers` processes (1 = in this process)."""
     pool = ProcessPoolExecutor(workers) if workers > 1 else None
 
@@ -167,14 +170,14 @@ def write_report(path: Union[str, Path], results: List[Tuple[float, Dict[str, fl
     best_score, best = ranked[0]
     lines = ["# Tuning report", "",
              f"{len(results)} candidates, each raced on {scenarios} training scenarios "
-             "(random A0 tracks, camera a little off on purpose). Score: mean laps per race, "
-             "a race ends at the first off-track.", "",
-             f"- defaults: **{base_score:.2f}** laps", f"- best: **{best_score:.2f}** laps", "",
+             "(random A0 tracks, camera a little off on purpose). Score: mean score per race "
+             "(laps minus 0.25 per exit; 5 s off the road ends a race).", "",
+             f"- defaults: **{base_score:.2f}**", f"- best: **{best_score:.2f}**", "",
              "| Parameter | Range | Defaults | Best |", "|---|---|---|---|"]
     for n in space.names:
         lo, hi = space.ranges[n]
         lines.append(f"| `{n}` | {lo:g}-{hi:g} | {base_values[n]:.3g} | {best[n]:.3g} |")
-    lines += ["", "Ten best candidates:", "", "| Rank | Laps | " + " | ".join(f"`{n}`" for n in space.names) + " |",
+    lines += ["", "Ten best candidates:", "", "| Rank | Score | " + " | ".join(f"`{n}`" for n in space.names) + " |",
               "|---|---|" + "---|" * len(space.names)]
     for i, (score, values) in enumerate(ranked[:10], 1):
         lines.append(f"| {i} | {score:.2f} | " + " | ".join(f"{values[n]:.3g}" for n in space.names) + " |")
