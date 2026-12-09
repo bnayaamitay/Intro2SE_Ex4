@@ -3,9 +3,11 @@ The race broadcast window: the simulated camera fills the window, like a TV race
 broadcast, with the lap chips, a mini map, a speed gauge and a steering wheel on top.
 
     python simulate.py
+    python simulate.py --car          # the real car (sim/car_session.py)
 
-All state and logic live in sim/session.py; this module only turns keys and clicks
-into session actions and draws the session.
+All state and logic live in sim/session.py (or sim/car_session.py); this module only
+turns keys and clicks into session actions and draws the session. A session without
+a track (the real car) has no map and no lap chips.
 """
 
 from __future__ import annotations
@@ -43,9 +45,11 @@ KEYS: Dict[int, Action] = {
     pygame.K_DOWN: Action.MENU_DOWN,
     pygame.K_RETURN: Action.MENU_SELECT,
     pygame.K_KP_ENTER: Action.MENU_SELECT,
+    pygame.K_SPACE: Action.EMERGENCY_STOP,
 }
 
 KEY_HELP = (
+    ("SPACE", "stop now"),
     ("M", "auto / manual"),
     ("W / S", "faster / slower, reverse below 0"),
     ("A / D", "steer"),
@@ -93,7 +97,7 @@ class Layout:
     def click(self, session: Session, pos: Tuple[int, int]) -> Optional[Action]:
         """The action of a left click at pos, or None."""
         if session.menu_open:
-            for i, rect in enumerate(self.menu_items):
+            for i, rect in enumerate(self.menu_items[:len(session.menu_items)]):
                 if rect.collidepoint(pos):
                     session.menu_index = i
                     return Action.MENU_SELECT
@@ -166,10 +170,15 @@ def _draw_top(screen: pygame.Surface, session: Session, layout: Layout) -> None:
             pygame.draw.rect(screen, LANE, rect.inflate(-round(6 * u), -round(6 * u)), border_radius=s.h // 2)
         label = layout.font.render(name, True, INK if on else MUTED)
         screen.blit(label, label.get_rect(center=rect.center))
-    # chips: lap, best lap, race clock, confidence
-    best = session.best_lap
-    texts = [f"Lap {session.race.laps + 1}", f"Best {best:.1f} s" if best is not None else "Best -",
-             _clock_text(session.clock, session.sim.race_seconds)]
+    # chips: lap, best lap, race clock, confidence (the real car: clock, video age, confidence)
+    if session.has_track:
+        best = session.best_lap
+        texts = [f"Lap {session.race.laps + 1}", f"Best {best:.1f} s" if best is not None else "Best -",
+                 _clock_text(session.clock, session.sim.race_seconds)]
+    else:
+        age = session.video_age
+        texts = [f"{int(session.clock // 60)}:{session.clock % 60:04.1f}",
+                 f"VIDEO {age:.2f} s" if age is not None else "VIDEO -"]
     if session.last is not None:
         texts.append(session.last.result.confidence.name)
     widths = [layout.font.size(t)[0] + round(20 * u) for t in texts]
@@ -251,12 +260,12 @@ def _draw_menu(screen: pygame.Surface, session: Session, layout: Layout) -> None
     pygame.draw.rect(screen, PANEL, p, border_radius=round(16 * u))
     title = layout.big.render("Paused", True, WHITE)
     screen.blit(title, title.get_rect(midtop=(p.centerx, p.top + round(14 * u))))
-    for i, (rect, name) in enumerate(zip(layout.menu_items, MENU_ITEMS)):
+    for i, (rect, name) in enumerate(zip(layout.menu_items, session.menu_items)):
         on = i == session.menu_index
         pygame.draw.rect(screen, LANE if on else PANEL_2, rect, border_radius=round(10 * u))
         label = layout.font.render(name, True, INK if on else WHITE)
         screen.blit(label, label.get_rect(center=rect.center))
-    y = layout.menu_items[-1].bottom + round(24 * u)
+    y = layout.menu_items[len(session.menu_items) - 1].bottom + round(24 * u)
     for key, what in KEY_HELP:
         screen.blit(layout.font.render(key, True, LANE), (p.left + round(40 * u), y))
         screen.blit(layout.small.render(what, True, MUTED), (p.left + round(150 * u), y + round(2 * u)))
@@ -267,14 +276,17 @@ def render(screen: pygame.Surface, session: Session, layout: Layout) -> None:
     """Draw the whole window for the session's current state."""
     _draw_camera(screen, session)
     _draw_top(screen, session, layout)
-    _draw_map(screen, session, layout)
+    if session.has_track:
+        _draw_map(screen, session, layout)
     _draw_gauges(screen, session, layout)
     h = screen.get_height()
-    if session.clock < session.off_track_until:
+    if session.has_track and session.clock < session.off_track_until:
         _banner(screen, layout, "OFF TRACK", CURB, h // 3)
+    if not session.has_track and session.no_video:
+        _banner(screen, layout, "NO VIDEO", CURB, h // 3)
     if session.paused:
         _banner(screen, layout, "PAUSED", PANEL, h // 2)
-    if session.race_over:
+    if session.has_track and session.race_over:
         best = session.best_lap
         text = f"Race over: {session.race.laps} laps, best {best:.1f} s" if best is not None \
             else f"Race over: {session.race.laps} laps"
@@ -306,7 +318,7 @@ def run_window(session: Session, size: Tuple[int, int] = (1280, 720), max_frames
             session.tick(held_keys(pygame.key.get_pressed()))
             render(screen, session, layout)
             pygame.display.flip()
-            clock.tick(session.sim.fps)
+            clock.tick(session.fps)
             frames += 1
     finally:
         session.close()
