@@ -144,3 +144,28 @@ def test_a_track_that_cannot_start_stays_on_the_screen_with_a_message(tmp_path, 
     script(monkeypatch, [[click(layout.card_rect(0).center)], [key(pygame.K_RETURN)]])
     assert run_app(broken, p, size=SIZE, max_frames=4) is None
     assert "no road" in p.message
+
+
+def test_a_bad_file_put_in_the_folder_by_hand_draws_as_an_unreadable_card(tmp_path):
+    pygame.init()
+    good = load_track("board:4")
+    good.style = "white"                    # a typo the renderer does not know
+    good.to_json(tmp_path / "typo.json")
+    p = picker(tmp_path)
+    render_picker(pygame.Surface(SIZE), p, PickerLayout(SIZE))      # does not raise
+    assert [c.title for c in p.cards if c.kind == "saved"] == ["board:4"]
+
+
+def test_two_tracks_with_the_same_name_and_size_get_their_own_pictures():
+    a, b = load_track("oval"), load_track("oval")
+    b.style = "pink_paper"
+    assert not np.array_equal(thumbnail(a, (60, 80)), thumbnail(b, (60, 80)))
+
+
+def test_mixed_hebrew_and_english_and_numbers_read_correctly():
+    assert _display("Saved: המסלול שלי") == "Saved: ילש לולסמה"
+    assert _display("מסלול 12") == "12 לולסמ"
+    assert _display("Track מסלול") == "Track לולסמ"
+    assert _display("שלום, עולם") == "םלוע ,םולש"
+    assert _display("לוח Pink board") == "Pink board חול"
+    assert _display("בְּת") == "תבְּ"                 # a vowel mark stays with its letter

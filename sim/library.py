@@ -16,12 +16,14 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Tuple, Union
 
 from core import car_specs
+from sim.draw import FLOORS
 from sim.generate import check_track
 from sim.track import Track, tightest_turn_cm
 
@@ -80,10 +82,55 @@ def save(track: Track, title: str, folder: PathLike = TRACKS_HOME) -> Path:
     return path
 
 
+STYLES = ("white_paper", "pink_paper", "dark_mat")
+MAX_SHEET_CM = 2000.0
+
+
+def _number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _field_problem(d) -> Optional[str]:
+    """What is wrong with the fields of a track file (None if nothing)."""
+    if not isinstance(d, dict):
+        return "not a track file (not a JSON object)"
+    for key in ("name", "style", "floor", "sheet_cm", "width_cm", "control_points"):
+        if key not in d:
+            return f"missing field '{key}'"
+    if not isinstance(d["name"], str):
+        return "name must be text"
+    if d["style"] not in STYLES:
+        return f"style must be one of {', '.join(STYLES)}"
+    if d["floor"] not in FLOORS:
+        return f"floor must be one of {', '.join(FLOORS)}"
+    sheet = d["sheet_cm"]
+    if not (isinstance(sheet, list) and len(sheet) == 2 and all(_number(v) and 0 < v <= MAX_SHEET_CM for v in sheet)):
+        return f"sheet_cm must be [width, height] in cm (0 to {MAX_SHEET_CM:g})"
+    pts = d["control_points"]
+    if not (isinstance(pts, list) and len(pts) >= 3
+            and all(isinstance(q, list) and len(q) == 2 and all(_number(v) for v in q) for q in pts)):
+        return "control_points must be at least 3 points [x, y] in cm"
+    width = d["width_cm"]
+    widths = width if isinstance(width, list) else [width]
+    if isinstance(width, list) and len(width) != len(pts):
+        return "width_cm must be one number or one per control point"
+    if not all(_number(v) and 0 < v < min(sheet) for v in widths):
+        return "width_cm must be more than 0 and less than the sheet"
+    line = d.get("line_cm", 1.0)
+    if not (_number(line) and 0 < line < min(widths)):
+        return "line_cm must be more than 0 and less than the road width"
+    if not isinstance(d.get("center_line", True), bool):
+        return "center_line must be true or false"
+    return None
+
+
 def load(path: PathLike) -> Tuple[Track, List[str]]:
     """Read and check a track file: the track and its warnings, or TrackFileError."""
     path = Path(path)
     try:
+        problem = _field_problem(json.loads(path.read_text(encoding="utf-8")))
+        if problem:
+            raise TrackFileError(f"{path.name}: {problem}")
         track = Track.from_json(path)
     except FileNotFoundError:
         raise TrackFileError(f"{path.name}: file not found") from None
@@ -91,11 +138,16 @@ def load(path: PathLike) -> Tuple[Track, List[str]]:
         raise TrackFileError(f"{path.name}: not a track file (bad JSON at line {exc.lineno})") from None
     except KeyError as exc:
         raise TrackFileError(f"{path.name}: missing field {exc}") from None
+    except TrackFileError:
+        raise
     except (OSError, ValueError, TypeError, IndexError) as exc:
         raise TrackFileError(f"{path.name}: not a track file ({exc})") from None
     # a crossing: two parts of the center line closer than half a road (neighbouring arms
     # that share an edge line, as on the dark mat, are allowed)
-    problems = check_track(track, min_radius_cm=0.1, gap_cm=-0.5 * float(track.widths.max()), margin_cm=0.0)
+    try:
+        problems = check_track(track, min_radius_cm=0.1, gap_cm=-0.5 * float(track.widths.max()), margin_cm=0.0)
+    except (ValueError, TypeError, IndexError, FloatingPointError) as exc:
+        raise TrackFileError(f"{path.name}: not a track file ({exc})") from None
     if problems:
         raise TrackFileError(f"{path.name}: {'; '.join(problems)}")
     warnings = []

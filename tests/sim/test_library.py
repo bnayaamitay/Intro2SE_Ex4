@@ -85,3 +85,27 @@ def test_the_readme_example_track_loads_without_warnings(tmp_path):
     (tmp_path / "example.json").write_text(re.search(r"```json\n(.*?)```", section, re.S).group(1), encoding="utf-8")
     track, warnings = library.load(tmp_path / "example.json")
     assert track.name == "My first track" and warnings == []
+
+
+GOOD = {"name": "Box", "style": "white_paper", "floor": "tiles", "sheet_cm": [70, 100], "width_cm": 14,
+        "line_cm": 1.0, "center_line": True,
+        "control_points": [[35, 12], [50, 14], [58, 30], [58, 70], [50, 86], [35, 88], [20, 86], [12, 70],
+                           [12, 30], [20, 14]]}
+
+
+@pytest.mark.parametrize("field,value", [
+    ("style", "white"), ("floor", "lava"), ("line_cm", "thick"), ("control_points", [[35, 12]]),
+    ("sheet_cm", [70]), ("sheet_cm", [70, 100, 3]), ("name", 5), ("name", ["a"]),
+    ("control_points", [[35, 12, 1]] * 10), ("width_cm", -5), ("width_cm", float("nan")), ("width_cm", 0),
+    ("width_cm", [14, 14]), ("center_line", "false"), ("control_points", "abc"), ("line_cm", -1)])
+def test_bad_field_values_are_clean_errors_and_nothing_is_copied(tmp_path, field, value):
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({**GOOD, field: value}), encoding="utf-8")
+    with pytest.raises(TrackFileError, match="bad.json"):
+        import_file(bad, tmp_path / "saved")
+    assert not (tmp_path / "saved").exists() or not list((tmp_path / "saved").iterdir())
+
+
+def test_the_good_dict_loads(tmp_path):
+    (tmp_path / "good.json").write_text(json.dumps(GOOD), encoding="utf-8")
+    assert load(tmp_path / "good.json")[0].name == "Box"

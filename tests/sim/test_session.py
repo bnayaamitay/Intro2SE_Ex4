@@ -272,3 +272,14 @@ def test_recording_name_is_ascii_for_a_hebrew_title(tmp_path):
     s.close()
     names = [p.name for p in (tmp_path / "out").iterdir()]
     assert len(names) == 3 and all(n.isascii() for n in names)
+
+
+def test_restart_on_a_saved_track_whose_file_was_deleted_keeps_racing(tmp_path):
+    from sim import library
+    from sim.track import load_track
+    path = library.save(load_track("oval"), "Mine", tmp_path)
+    s = session(track=str(path))
+    ticks(s, 3)
+    library.delete(path)
+    s.handle(Action.RESTART)
+    assert s.race.index == 0 and s.tick(Held()) is not None

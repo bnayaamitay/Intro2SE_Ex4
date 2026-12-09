@@ -11,6 +11,7 @@ render_picker(); PickerLayout says where everything is and what a click hits.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -39,10 +40,25 @@ THUMB_PPC = 2.0           # texture pixels per cm for the card pictures
 FONTS = "segoeui,tahoma,dejavusans,arial"   # the first ones found that have Hebrew letters
 
 
-def _display(title: str) -> str:
-    """The title as pygame should draw it: pygame draws left to right, so a Hebrew title
-    is reversed to read right to left."""
-    return title[::-1] if any("֐" <= ch <= "׿" for ch in title) else title
+_HEB = "\u0590-\u05ff"                      # Hebrew letters and vowel marks
+_RUNS = re.compile(rf"[{_HEB}](?:[{_HEB}\s]*[{_HEB}])?|[^{_HEB}\s](?:[^{_HEB}]*[^{_HEB}\s])?|\s+")
+_LETTERS = re.compile(r"[\u05d0-\u05ea\u05f0-\u05f4][\u0591-\u05c7]*|.", re.S)   # a letter and its marks
+
+
+def _hebrew(text: str) -> bool:
+    return re.search(f"[{_HEB}]", text) is not None
+
+
+def _display(text: str) -> str:
+    """The text in the order pygame should draw it (pygame draws left to right): each
+    Hebrew run is reversed, keeping vowel marks with their letters, and when the text
+    starts in Hebrew the runs themselves go right to left. English and numbers keep
+    their order."""
+    if not _hebrew(text):
+        return text
+    runs = [("".join(reversed(_LETTERS.findall(r))) if _hebrew(r) else r) for r in _RUNS.findall(text)]
+    first = re.search(f"[{_HEB}A-Za-z]", text)
+    return "".join(reversed(runs) if _hebrew(first.group()) else runs)
 
 
 # --- card pictures ------------------------------------------------------------------
@@ -79,7 +95,8 @@ def card_track(picker: TrackPicker, card: Card) -> Tuple[Optional[Track], List[s
 
 def thumbnail(track: Track, size: Tuple[int, int]) -> np.ndarray:
     """The track's sheet from above, fitted into size (w, h) on the panel colour (BGR)."""
-    key = (track.name, track.sheet_cm, track.length, size)
+    key = (str(track.name), track.style, track.floor, track.center_line, track.sheet_cm,
+           hash(track.points.tobytes()), hash(track.widths.tobytes()), size)
     if key not in _thumbs:
         tex = render_texture(track, ppc=THUMB_PPC)
         w_cm, h_cm = track.sheet_cm
@@ -362,8 +379,14 @@ def _draw_card(screen, picker: TrackPicker, layout: PickerLayout, i: int) -> Non
     else:
         track, warnings = card_track(picker, card)
         t = layout.thumb_rect(i)
+        picture = None
         if track is not None:
-            screen.blit(_to_surface(thumbnail(track, t.size)), t)
+            try:
+                picture = thumbnail(track, t.size)
+            except Exception as exc:            # a file that loads but cannot be drawn
+                track, warnings = None, [f"cannot draw this track ({exc})"]
+        if picture is not None:
+            screen.blit(_to_surface(picture), t)
         else:
             pygame.draw.rect(screen, PANEL_2, t)
         title = card.title

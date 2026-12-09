@@ -163,8 +163,11 @@ class Session:
 
     def _new_race(self, track: str) -> None:
         self._stop_recording()
+        # a restart reuses the loaded track: a saved file may have changed or gone since
+        same = getattr(self, "race", None) is not None and track == self.track_name
+        loaded = self.race.track if same else load_track(track)
         self.track_name = track
-        self.race = Race(load_track(track), self.sim, self.params, seed=self.seed,
+        self.race = Race(loaded, self.sim, self.params, seed=self.seed,
                          mode="marshal", control=self._control)
         self.manual = ManualControl(self.sim)
         self.last: Optional[StepInfo] = None
