@@ -1,6 +1,9 @@
 import time
 
-from core.car_link import CAR_IP, CONTROL_PORT, STOP_REPEATS, CarLink
+import cv2
+import numpy as np
+
+from core.car_link import CAR_IP, CONTROL_PORT, STOP_REPEATS, CarCamera, CarLink
 from core.controls import Command, build_packet
 
 
@@ -59,3 +62,56 @@ def test_the_thread_sends_about_20_packets_per_second():
         time.sleep(0.1)
     link.close()
     assert 7 <= len(s.sent) - STOP_REPEATS <= 13
+
+
+class FakeCapture:
+    def __init__(self, images, fail_at=None):
+        self.images, self.fail_at, self.n = list(images), fail_at, 0
+
+    def isOpened(self):
+        return True
+
+    def read(self):
+        if self.fail_at is not None and self.n == self.fail_at:
+            raise cv2.error("boom")
+        if not self.images:
+            time.sleep(0.01)
+            return False, None
+        self.n += 1
+        return True, self.images.pop(0)
+
+    def release(self):
+        pass
+
+
+def img(v):
+    return np.full((720, 1280, 3), v, np.uint8)
+
+
+def test_latest_is_the_newest_frame():
+    cam = CarCamera(open_capture=lambda url: FakeCapture([img(1), img(2), img(3)])).start()
+    assert cam.wait_first(1.0)
+    time.sleep(0.1)
+    f = cam.latest()
+    cam.close()
+    assert f.index == 2 and f.image[0, 0, 0] == 3
+
+
+def test_a_stream_that_fails_or_raises_is_opened_again():
+    caps = iter([FakeCapture([], fail_at=0), FakeCapture([img(5)])])
+    cam = CarCamera(open_capture=lambda url: next(caps, FakeCapture([])), reopen_s=0.01).start()
+    assert cam.wait_first(1.0)
+    f = cam.latest()
+    cam.close()
+    assert f.image[0, 0, 0] == 5
+
+
+def test_wait_first_times_out_without_frames():
+    class Closed(FakeCapture):
+        def isOpened(self):
+            return False
+
+    cam = CarCamera(open_capture=lambda url: Closed([]), reopen_s=0.01).start()
+    assert not cam.wait_first(0.2)
+    cam.close()
+    assert cam.latest() is None

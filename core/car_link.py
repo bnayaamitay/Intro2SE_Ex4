@@ -5,6 +5,10 @@ CarLink sends the current command about 20 times per second on its own thread,
 and sends stop when the program has not set a command for a moment (watchdog),
 so a frozen or crashed program does not leave the car driving. Nothing is sent
 before start().
+
+CarCamera reads the stream on its own thread and keeps only the newest frame:
+frames that waited in a buffer are old, and the driver must see the road as it
+is now. A stream that fails is opened again.
 """
 
 from __future__ import annotations
@@ -12,7 +16,11 @@ from __future__ import annotations
 import socket
 import threading
 import time
+from dataclasses import dataclass
 from typing import Callable, Optional, Tuple
+
+import cv2
+import numpy as np
 
 from core.controls import Command, build_packet
 
@@ -77,3 +85,69 @@ class CarLink:
         while not self.closed:
             self.pump()
             time.sleep(self._period)
+
+
+@dataclass(frozen=True)
+class Frame:
+    index: int          # frames read since start()
+    t: float            # clock() when it was read
+    image: np.ndarray
+
+
+class CarCamera:
+    """The newest frame of the car's video stream."""
+
+    def __init__(self, url: str = RTSP_URL, open_capture: Callable = cv2.VideoCapture, reopen_s: float = 1.0,
+                 clock: Callable[[], float] = time.monotonic):
+        self._url = url
+        self._open = open_capture
+        self._reopen_s = reopen_s
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._latest: Optional[Frame] = None
+        self._count = 0
+        self._first = threading.Event()
+        self._closed = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def start(self) -> "CarCamera":
+        self._thread = threading.Thread(target=self._run, name="car-camera", daemon=True)
+        self._thread.start()
+        return self
+
+    def latest(self) -> Optional[Frame]:
+        with self._lock:
+            return self._latest
+
+    def wait_first(self, timeout_s: float) -> bool:
+        """True once a first frame has arrived (waits at most timeout_s)."""
+        return self._first.wait(timeout_s)
+
+    def close(self) -> None:
+        self._closed.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+
+    def _run(self) -> None:
+        while not self._closed.is_set():
+            cap = None
+            try:
+                cap = self._open(self._url)
+                if cap.isOpened():
+                    self._read_all(cap)
+            except cv2.error:
+                pass                                    # a broken stream: open it again
+            finally:
+                if cap is not None:
+                    cap.release()
+            self._closed.wait(self._reopen_s)
+
+    def _read_all(self, cap) -> None:
+        while not self._closed.is_set():
+            ok, image = cap.read()
+            if not ok:
+                return
+            with self._lock:
+                self._latest = Frame(self._count, self._clock(), image)
+                self._count += 1
+            self._first.set()
