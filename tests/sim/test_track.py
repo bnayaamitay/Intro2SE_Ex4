@@ -1,5 +1,5 @@
 import math, numpy as np, pytest
-from sim.track import Track, smooth_closed, oval_track
+from sim.track import Track, load_track, smooth_closed, oval_track
 
 def square(n=40):
     return np.array([[0, 0], [100, 0], [100, 100], [0, 100]], float)
@@ -59,3 +59,30 @@ def test_scaled_track_is_k_times_bigger():
     assert big.sheet_cm == pytest.approx((t.sheet_cm[0] * 1.5, t.sheet_cm[1] * 1.5))
     assert big.line_cm == pytest.approx(t.line_cm * 1.5)
     assert t.scaled(1.0) is t
+
+
+def test_generated_track_round_trips_through_json(tmp_path):
+    from sim.track import Track, load_track
+    a = load_track("board:5")
+    a.center_line = False
+    a.to_json(tmp_path / "b.json")
+    b = Track.from_json(tmp_path / "b.json")
+    assert (b.style, b.floor, b.center_line) == (a.style, a.floor, a.center_line)
+    assert np.allclose(b.sheet_cm, a.sheet_cm)
+    assert abs(b.length - a.length) < 0.01 * a.length          # resampled at 1 cm: the count may differ
+    closed = np.vstack([a.points, a.points[:1]])
+    dense = np.concatenate([closed[:-1] + (closed[1:] - closed[:-1]) * f for f in np.linspace(0, 1, 10, endpoint=False)])
+    d = np.linalg.norm(b.points[:, None, :] - dense[None, :, :], axis=2).min(axis=1)
+    assert d.max() < 0.3                                  # distance to the original line
+    near = np.linalg.norm(b.points[:, None, :] - a.points[None, :, :], axis=2).argmin(axis=1)
+    assert np.abs(b.widths - a.widths[near]).max() < 0.3
+
+
+def test_load_track_finds_a_saved_title_and_a_file(tmp_path, monkeypatch):
+    from sim import library
+    monkeypatch.setattr(library, "TRACKS_HOME", tmp_path)
+    path = library.save(load_track("board:4"), "עקומה S", tmp_path)
+    assert load_track("עקומה S").name == "עקומה S"
+    assert load_track(str(path)).name == "עקומה S"
+    with pytest.raises(ValueError, match="saved"):
+        load_track("no such title")

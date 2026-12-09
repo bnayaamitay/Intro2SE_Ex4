@@ -71,6 +71,7 @@ driver/                           # the lane-following driver (frame in -> wheel
 sim/                              # the race simulator: tracks, car, camera, race (python -m sim.run)
 tune.py, benchmark.py            # parameter search and the benchmark (see below)
 params/                           # search space, tuned values, tuning report and benchmark table
+tracks/                           # saved tracks, one JSON file each (made on the first save)
 tests/                            # pytest tests (run: python -m pytest)
 tools/                            # calibration helpers for the real car (see The car)
 starter/beginner_car_control.py   # course starting point: connect to the car and drive it with the keyboard
@@ -285,7 +286,7 @@ reference videos: smooth, growing with speed, none when the car stands still. De
 ## Simulator: broadcast window
 
 ```bash
-python simulate.py                                  # dark mat, the driver drives
+python simulate.py                                  # the track screen: choose a track, then Race
 python simulate.py --track white_board --params my_params.json
 python simulate.py --track long:3                   # a long winding track
 python simulate.py --track random:7 --record        # also save videos + CSV in output/
@@ -308,15 +309,81 @@ the race goes on. Needs `pygame` (in `requirements.txt`).
 | `W` / `S` | manual: speed up / slow down while held; below 0 the car reverses (up to 30 %) |
 | `A` / `D` | manual: steer left / right while held; back to straight when released |
 | `R` | restart the race on the same track |
-| `T` | next track: dark mat, white board, then `long:1`, `long:2`, ... |
+| `T` | back to the track screen (see below) |
 | `V` | start / stop recording (same files as `python -m sim.run --record`) |
 | `P` | quick pause |
-| `ESC` | menu: Resume, Restart, Next track, Quit, and this list of keys |
+| `ESC` | menu: Resume, Restart, Tracks, Quit, and this list of keys |
 
 The `≡` button and the Auto / Manual switch can also be clicked. Manual commands go through
 the same delays and car model as the driver's, so driving by hand feels like the real car;
 in Manual the driver keeps running, so the yellow line still shows what it sees. Design:
 [docs/superpowers/specs/2026-12-06-broadcast-window-design.md](docs/superpowers/specs/2026-12-06-broadcast-window-design.md).
+
+## Simulator: choosing, saving and loading tracks
+
+`python simulate.py` opens on the track screen, a grid of cards. Each card shows the track
+from above, its name, the sheet size and the lap length.
+
+<p align="center">
+  <img src="docs/images/track_screen.png" alt="The track screen" width="640">
+</p>
+
+- **Fixed tracks:** the dark mat, the white board, the oval and the wide oval.
+- **Random:** pick a kind (`A0` sheet, `Board` 70 x 100 cm, `Long` 3 x 4 m mat). `New`
+  draws another track, and `Save...` keeps this one: type a name (any language), then
+  `Enter` saves and `ESC` cancels.
+- **Saved tracks:** one card per file in `tracks/`. The `x` on a card (or the `Delete` key)
+  deletes it, after asking.
+- **`+`:** load a track file, for example one someone sent you. It is checked, copied into
+  `tracks/` and shown as a new card.
+
+Select a card with a click or the arrows, then press `Race >`, `Enter`, or double click.
+In the race, `T` (or `ESC` → `Tracks`) comes back to this screen; `ESC` here goes back to
+the race. The mouse wheel scrolls when there are more cards than fit.
+
+**Where tracks are kept, and sharing one.** Saving writes the whole shape (not the random
+number) to `tracks/<name>.json`, so a saved track stays the same even if the track
+generator changes. `tracks/` is part of the repository. To share a track, send the file
+(the other person loads it with `+`, or copies it into their `tracks/`) or commit it.
+Start straight on a saved track by its title or by its file:
+
+```bash
+python simulate.py --track "My first track"
+python simulate.py --track path/to/track.json
+```
+
+**The track file.** A track is a closed road through control points, smoothed into a
+curve. This file is a complete track:
+
+```json
+{
+ "name": "My first track",
+ "style": "white_paper",
+ "floor": "tiles",
+ "sheet_cm": [70, 100],
+ "width_cm": 14,
+ "line_cm": 1.0,
+ "center_line": true,
+ "control_points": [[35, 12], [50, 14], [58, 30], [58, 70], [50, 86], [35, 88], [20, 86], [12, 70], [12, 30], [20, 14]]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | the title on the card and for `--track` |
+| `style` | `white_paper`, `pink_paper` (light pink paper) or `dark_mat` |
+| `floor` | what is around the sheet: `tiles`, `wood` or `dark_mat` |
+| `sheet_cm` | sheet size `[width, height]` in cm; the road stays inside it |
+| `width_cm` | road width in cm: one number, or one per control point |
+| `line_cm` | edge line width in cm (optional, default 1) |
+| `center_line` | a dashed line in the middle of the road (optional, default true) |
+| `control_points` | `[x, y]` in cm, in driving order; the road closes back to the first point |
+
+To write one for a real track, measure points along the middle of the road, one every
+15-30 cm and more in the turns, from one corner of the sheet. On loading, the road must
+stay on its sheet and must not cross itself; otherwise a short message says what is wrong
+and nothing is copied. A turn tighter than the car can make (about 11 cm radius) still
+loads, with a warning on the card.
 
 ## Drive the real car
 

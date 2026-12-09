@@ -131,9 +131,17 @@ def test_menu_navigation_wraps_and_selects():
     assert s.menu_index == 0
     s.handle(Action.MENU_DOWN)
     s.handle(Action.MENU_DOWN)
-    assert MENU_ITEMS[s.menu_index] == "Next track"
+    assert MENU_ITEMS[s.menu_index] == "Tracks"
     s.handle(Action.MENU_SELECT)
-    assert s.track_name == "white_board" and not s.menu_open
+    assert s.want_tracks and not s.menu_open
+
+
+def test_tracks_stops_the_race_and_ends_a_recording(tmp_path):
+    s = session(out_dir=str(tmp_path), record=True)
+    ticks(s, 2)
+    s.handle(Action.TRACKS)
+    assert s.want_tracks and not s.recording
+    assert s.tick(Held()) is None and s.race.index == 2
 
 
 def test_resume_closes_the_menu():
@@ -253,3 +261,25 @@ def test_emergency_stop_switches_to_manual_at_rest():
 def test_session_tells_the_window_its_kind():
     s = Session(sim=SimParams())
     assert s.has_track and s.fps == SimParams().fps and s.menu_items == MENU_ITEMS
+
+
+def test_recording_name_is_ascii_for_a_hebrew_title(tmp_path):
+    from sim import library
+    from sim.track import load_track
+    path = library.save(load_track("oval"), "מסלול שלי", tmp_path / "tracks")
+    s = session(track=str(path), out_dir=str(tmp_path / "out"), record=True)
+    ticks(s, 3)
+    s.close()
+    names = [p.name for p in (tmp_path / "out").iterdir()]
+    assert len(names) == 3 and all(n.isascii() for n in names)
+
+
+def test_restart_on_a_saved_track_whose_file_was_deleted_keeps_racing(tmp_path):
+    from sim import library
+    from sim.track import load_track
+    path = library.save(load_track("oval"), "Mine", tmp_path)
+    s = session(track=str(path))
+    ticks(s, 3)
+    library.delete(path)
+    s.handle(Action.RESTART)
+    assert s.race.index == 0 and s.tick(Held()) is not None

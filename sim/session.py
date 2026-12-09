@@ -8,6 +8,7 @@ session and draws what it holds, so all of this can be tested without a screen.
 
 from __future__ import annotations
 
+import re
 import time
 from collections import deque
 from dataclasses import dataclass, replace
@@ -27,7 +28,7 @@ from sim.track import load_track
 SPEED_STEP = 2.0        # % per frame while W / S is held
 WHEEL_STEP = 4.0        # wheel units per frame while A / D is held, and back to straight
 FIRST_TRACK = "dark_mat"
-MENU_ITEMS = ("Resume", "Restart", "Next track", "Quit")
+MENU_ITEMS = ("Resume", "Restart", "Tracks", "Quit")
 OFF_TRACK_BANNER_S = 1.0
 TRAIL_FRAMES = 75
 
@@ -73,6 +74,12 @@ class ManualControl:
         return ManualCommand(self.wheel, self.speed)
 
 
+def _file_safe(name: str) -> str:
+    """The name with only ASCII letters, digits, _ and - (OpenCV cannot write to other
+    file names on Windows); "track" if nothing is left."""
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_") or "track"
+
+
 def track_after(name: str) -> str:
     """The next track for the T key: dark mat, white board, then long:1, long:2, ...
     (random:<n> goes on to random:<n+1>)."""
@@ -96,6 +103,7 @@ class Action(Enum):
     MENU_SELECT = auto()
     QUIT = auto()
     EMERGENCY_STOP = auto()
+    TRACKS = auto()             # back to the track screen
 
 
 # what still works while the menu is open
@@ -120,6 +128,7 @@ class Session:
         self.menu_open = False
         self.menu_index = 0
         self.quit = False
+        self.want_tracks = False    # the window shows the track screen while this is set
         self.menu_items = MENU_ITEMS
         self._recorder: Optional[Recorder] = None
         self._new_race(track)
@@ -154,8 +163,11 @@ class Session:
 
     def _new_race(self, track: str) -> None:
         self._stop_recording()
+        # a restart reuses the loaded track: a saved file may have changed or gone since
+        same = getattr(self, "race", None) is not None and track == self.track_name
+        loaded = self.race.track if same else load_track(track)
         self.track_name = track
-        self.race = Race(load_track(track), self.sim, self.params, seed=self.seed,
+        self.race = Race(loaded, self.sim, self.params, seed=self.seed,
                          mode="marshal", control=self._control)
         self.manual = ManualControl(self.sim)
         self.last: Optional[StepInfo] = None
@@ -170,8 +182,8 @@ class Session:
         return self.wanted
 
     def tick(self, held: Held) -> Optional[StepInfo]:
-        """One race frame, unless paused, in the menu or the race is over."""
-        if self.paused or self.menu_open or self.race_over:
+        """One race frame, unless paused, in the menu, on the track screen or the race is over."""
+        if self.paused or self.menu_open or self.want_tracks or self.race_over:
             return None
         self._held = held
         info = self.race.step()
@@ -188,7 +200,7 @@ class Session:
     # --- recording ------------------------------------------------------------------
 
     def _start_recording(self) -> None:
-        base = f"{self.track_name.replace(':', '_')}_{self.seed}_{time.strftime('%Y%m%d_%H%M%S')}"
+        base = f"{_file_safe(self.race.track.name)}_{self.seed}_{time.strftime('%Y%m%d_%H%M%S')}"
         stem, n = base, 1
         while (Path(self.out_dir) / f"{stem}.csv").exists():   # never overwrite a recording
             n += 1
@@ -243,12 +255,15 @@ class Session:
                 self.paused = False
             elif item == "Restart":
                 self.handle(Action.RESTART)
-            elif item == "Next track":
-                self.handle(Action.NEXT_TRACK)
+            elif item == "Tracks":
+                self.handle(Action.TRACKS)
             elif item == "Quit":
                 self.handle(Action.QUIT)
         elif action == Action.QUIT:
             self.quit = True
+            self._stop_recording()
+        elif action == Action.TRACKS:
+            self.want_tracks = True
             self._stop_recording()
         elif action == Action.EMERGENCY_STOP:
             self.mode = "manual"

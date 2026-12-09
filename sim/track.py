@@ -102,14 +102,17 @@ class Track:
         width = float(cw[0]) if np.all(cw == cw[0]) else [float(w) for w in cw]
         data = {"name": self.name, "style": self.style, "floor": self.floor,
                 "sheet_cm": list(self.sheet_cm), "line_cm": self.line_cm, "width_cm": width,
+                "center_line": self.center_line,
                 "control_points": [[float(x), float(y)] for x, y in ctrl]}
         Path(path).write_text(json.dumps(data, indent=1), encoding="utf-8")
 
     @classmethod
     def from_json(cls, path: Union[str, Path]) -> "Track":
         d = json.loads(Path(path).read_text(encoding="utf-8"))
-        return cls.from_control_points(d["name"], d["control_points"], d["width_cm"], d["style"],
-                                       d["sheet_cm"], d["floor"], d.get("line_cm", 1.0))
+        track = cls.from_control_points(d["name"], d["control_points"], d["width_cm"], d["style"],
+                                        d["sheet_cm"], d["floor"], d.get("line_cm", 1.0))
+        track.center_line = bool(d.get("center_line", True))
+        return track
 
     def scaled(self, k: float) -> "Track":
         """The same track k times bigger (sheet, road, edge lines and center line)."""
@@ -205,7 +208,8 @@ def fit_to_car(track: Track) -> Track:
 def load_track(name: str) -> Track:
     """A track by name: "dark_mat", "white_board", "oval", "wide_oval", "random:<seed>"
     (a random A0 track), "long:<seed>" (a long random track on a 3 x 4 m mat) or
-    "board:<seed>" (a hand-drawn 70 x 100 cm board, light pink or white).
+    "board:<seed>" (a hand-drawn 70 x 100 cm board, light pink or white), the title of a
+    saved track (tracks/, see sim/library.py) or the path of a track .json file.
 
     wide_oval is a bigger oval (120 x 160 cm sheet, turns of about 31 cm radius); the
     others have tighter turns."""
@@ -221,4 +225,10 @@ def load_track(name: str) -> Track:
         if name.startswith(prefix) and name[len(prefix):].isdigit():
             from sim.generate import generate_track
             return generate_track(int(name[len(prefix):]), kind)
-    raise ValueError(f"unknown track {name!r}; use one of: {TRACK_NAMES}")
+    from sim import library
+    if name.lower().endswith(".json") and Path(name).is_file():
+        return library.load(name)[0]
+    saved = library.find(name, library.TRACKS_HOME)
+    if saved is not None:
+        return library.load(saved)[0]
+    raise ValueError(f"unknown track {name!r}; use one of: {TRACK_NAMES}, a saved track's title or a .json file")

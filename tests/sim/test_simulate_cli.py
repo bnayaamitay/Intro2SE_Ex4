@@ -43,3 +43,19 @@ def test_car_without_video_exits_with_the_wifi_hint(monkeypatch, capsys):
     monkeypatch.setattr(simulate, "CarLink", lambda: pytest.fail("no link without video"))
     assert simulate.main(["--car"]) == 2
     assert "WiFi" in capsys.readouterr().err and NoVideo.closed
+
+
+def test_no_track_opens_the_picker_and_track_starts_a_race(monkeypatch):
+    import simulate
+    from sim import broadcast
+    from sim.picker import TrackPicker
+    from sim.session import Session
+
+    calls = []
+    monkeypatch.setattr(broadcast, "run_app", lambda make, picker, session=None: calls.append((make, picker, session)))
+    assert simulate.main([]) == 0
+    make, picker, session = calls[-1]
+    assert session is None and isinstance(picker, TrackPicker)
+    assert make("oval").track_name == "oval"
+    assert simulate.main(["--track", "oval"]) == 0
+    assert isinstance(calls[-1][2], Session) and calls[-1][2].track_name == "oval"

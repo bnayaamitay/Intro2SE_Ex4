@@ -215,4 +215,4 @@ class CarSession:
         elif action == Action.QUIT:
             self.quit = True
             self.close()
-        # NEXT_TRACK: there is one real track
+        # NEXT_TRACK, TRACKS: there is one real track and no track screen
