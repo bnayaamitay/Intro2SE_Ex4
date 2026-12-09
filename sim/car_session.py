@@ -145,7 +145,9 @@ class CarSession:
         if (w, h) != self._rec_size:                 # the stream changed size: keep the recording's
             rw, rh = self._rec_size
             image = cv2.resize(image, (rw, rh), interpolation=cv2.INTER_AREA)
-            result = replace(result, center_image=result.center_image * np.array([rw / w, rh / h]))
+            k = np.array([rw / w, rh / h])
+            target = None if result.target_image is None else tuple(float(v) for v in np.array(result.target_image) * k)
+            result = replace(result, center_image=result.center_image * k, target_image=target)
         self._recorder.write(image, result, step.t, step.index)
 
     def _stop_recording(self) -> None:

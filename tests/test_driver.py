@@ -63,3 +63,12 @@ def test_target_image_lies_on_the_center_line(size, curve):
 def test_no_target_image_when_the_lane_is_lost():
     r = drive(Driver(P), np.zeros((360, 640, 3), np.uint8))
     assert r.confidence == Confidence.LOST and r.target_image is None
+
+def test_no_target_image_when_the_steering_point_is_outside_the_frame(monkeypatch):
+    from dataclasses import replace
+    d = Driver(P)
+    real = d.lane_finder.find
+    monkeypatch.setattr(d.lane_finder, "find", lambda bev, valid: replace(real(bev, valid), target_cm=(60.0, 18.0)))
+    r = d.step(frame(), 0.0)
+    assert r.confidence != Confidence.LOST and r.target_image is None
+    draw(frame(), r)

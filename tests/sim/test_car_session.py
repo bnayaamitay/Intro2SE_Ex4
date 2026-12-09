@@ -160,3 +160,38 @@ def test_a_long_video_outage_ends_auto():
     feed(cam, now, 1)
     s.tick(Held())
     assert s.mode == "manual" and link.sent[-1] == Command.stop()
+
+
+def test_recording_keeps_the_steering_dot_on_its_spot_when_the_stream_changes_size(tmp_path, monkeypatch):
+    import sim.car_session as cs
+    from dataclasses import replace
+    written = []
+
+    class Spy:
+        def __init__(self, *a, **k):
+            pass
+
+        def write(self, image, result, t, index):
+            written.append((image.shape[:2], result))
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(cs, "Recorder", Spy)
+    s, cam, link, now = setup(record=True, tmp=tmp_path)
+    real = s.driver.step
+
+    def step(image, t):                       # the dot in the middle of whatever frame comes
+        h, w = image.shape[:2]
+        r = real(image, t)
+        return replace(r, center_image=np.array([[w / 2, h / 2]]), target_image=(w / 2, h / 2))
+
+    s.driver.step = step
+    for i, size in enumerate(((360, 640), (720, 1280))):       # the stream grows after the first frame
+        now[0] = i * 0.05
+        feed(cam, now, i, np.zeros((*size, 3), np.uint8))
+        s.tick(Held())
+    s.close()
+    (shape, last) = written[-1]
+    assert shape == (360, 640)
+    assert np.allclose(last.center_image, [[320, 180]]) and np.allclose(last.target_image, (320, 180))
