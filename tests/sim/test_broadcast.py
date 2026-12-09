@@ -7,9 +7,10 @@ import pytest
 os.environ["SDL_VIDEODRIVER"] = "dummy"          # no screen needed
 pygame = pytest.importorskip("pygame")
 
-from sim.broadcast import Layout, render, run_window   # noqa: E402
+from sim.broadcast import KEYS, Layout, render, run_window   # noqa: E402
 from sim.params import SimParams                       # noqa: E402
 from sim.session import Action, Held, Session          # noqa: E402
+from tests.sim.test_car_session import feed, setup      # noqa: E402
 
 FAST = SimParams(effects=False, race_seconds=3.0)
 
@@ -58,3 +59,36 @@ def test_record_flag_writes_files(tmp_path):
     assert len(list(tmp_path.iterdir())) == 3
     rows = list(csv.DictReader(open(next(tmp_path.glob("*.csv")), encoding="utf-8")))
     assert len(rows) == 10
+
+
+def test_window_runs_a_car_session_and_closes_the_link():
+    s, cam, link, now = setup()
+    feed(cam, now, 0)
+    run_window(s, max_frames=10)
+    assert link.closed and s.last is not None
+
+
+def test_window_closes_the_link_when_a_tick_raises():
+    s, cam, link, now = setup()
+    feed(cam, now, 0)
+
+    def boom(held):
+        raise RuntimeError("boom")
+
+    s.tick = boom
+    with pytest.raises(RuntimeError):
+        run_window(s, max_frames=10)
+    assert link.closed
+
+
+def test_render_car_session_shows_no_video_banner():
+    pygame.init()
+    screen = pygame.Surface((1280, 720))
+    s, cam, link, now = setup()                      # no frame yet: NO VIDEO
+    render(screen, s, Layout((1280, 720)))
+    px = pygame.surfarray.array3d(screen).transpose(1, 0, 2)
+    assert near(px[200:280, 500:780], (216, 54, 58)).mean() > 0.2
+
+
+def test_space_key_is_emergency_stop():
+    assert KEYS[pygame.K_SPACE] == Action.EMERGENCY_STOP

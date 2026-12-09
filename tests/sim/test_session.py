@@ -240,3 +240,16 @@ def test_a_new_recording_never_overwrites_the_last_one(tmp_path):
     csvs = sorted(tmp_path.glob("*.csv"))
     rows = sorted(len(list(csv.DictReader(open(p, encoding="utf-8")))) for p in csvs)
     assert len(csvs) == 2 and rows == [2, 3]
+
+
+def test_emergency_stop_switches_to_manual_at_rest():
+    s = Session(sim=SimParams(effects=False))
+    for _ in range(20):
+        s.tick(Held())
+    s.handle(Action.EMERGENCY_STOP)
+    assert s.mode == "manual" and s.manual.speed == 0 and s.manual.wheel == 50
+
+
+def test_session_tells_the_window_its_kind():
+    s = Session(sim=SimParams())
+    assert s.has_track and s.fps == SimParams().fps and s.menu_items == MENU_ITEMS

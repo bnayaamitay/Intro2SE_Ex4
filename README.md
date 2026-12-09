@@ -63,9 +63,10 @@ can run it.
 
 ```
 drive.py                          # run the driver on a video -> overlay video + CSV
-simulate.py                       # the race broadcast window (watch the driver, or drive)
+simulate.py                       # the race broadcast window (watch the driver, or drive); --car: the real car
 core/controls.py                  # shared control units: wheel, speed, CSV row, car packet
 core/car_specs.py                 # the real car's measurements (size, steering, camera, lens)
+core/car_link.py                  # the real car's connection: newest camera frame in, commands out
 driver/                           # the lane-following driver (frame in -> wheel, speed out)
 sim/                              # the race simulator: tracks, car, camera, race (python -m sim.run)
 tune.py, benchmark.py            # parameter search and the benchmark (see below)
@@ -290,6 +291,7 @@ the race goes on. Needs `pygame` (in `requirements.txt`).
 
 | Key | Action |
 |---|---|
+| `SPACE` | stop now: Manual, speed 0, wheel straight |
 | `M` | switch Auto (the driver) / Manual (you) |
 | `W` / `S` | manual: speed up / slow down while held; below 0 the car reverses (up to 30 %) |
 | `A` / `D` | manual: steer left / right while held; back to straight when released |
@@ -303,6 +305,60 @@ The `≡` button and the Auto / Manual switch can also be clicked. Manual comman
 the same delays and car model as the driver's, so driving by hand feels like the real car;
 in Manual the driver keeps running, so the yellow line still shows what it sees. Design:
 [docs/superpowers/specs/2026-12-06-broadcast-window-design.md](docs/superpowers/specs/2026-12-06-broadcast-window-design.md).
+
+## Drive the real car
+
+```bash
+python simulate.py --car                    # on the car's WiFi
+python simulate.py --car --record           # also save videos + CSV from the start
+```
+
+The same window, on the live camera of the car: the driver gets the car's frames and its
+commands go to the car over UDP, about 20 times per second. It always drives on the newest
+frame (older ones are dropped), with the measured `car` calibration. There is no track map,
+no lap count and no off-track detection; the chips show the clock, how old the newest frame
+is (`VIDEO 0.05 s`) and the driver's confidence.
+
+The window opens in **Manual at speed 0**: the car only moves after `W` (drive by hand, for
+example to the start line) or `M` (the driver takes over). The keys are those of the
+simulator, with these differences:
+
+| Key | On the car |
+|---|---|
+| `SPACE` | stop now: Manual, speed 0, wheel straight, stop sent at once. If `W` is still held, it counts only after it is released |
+| `S` | slows down to 0, never reverses |
+| `P`, `ESC` | the car stops while paused or in the menu, and goes on in Manual at speed 0 |
+| `R` | stops the car, forgets the lane and starts the clock from 0 |
+| `T` | does nothing (one real track) |
+
+The car also stops by itself when:
+
+- the newest frame is older than 0.5 s (a `NO VIDEO` banner shows). Driving goes on when
+  frames come back, unless the video was gone for more than 2 s: then Auto ends, and the car
+  waits in Manual at speed 0;
+- the window has not sent a command for 0.3 s (a frozen window). A lost WiFi does not end
+  the sending: when the car is in reach again, it gets the current command (stop, if the
+  video was lost too);
+- the window is closed, the program quits or crashes, or Ctrl+C is pressed in the terminal.
+
+Recordings (`V`, or `--record`) go to `output/car_<date>_<time>_original.mp4`, `_overlay.mp4`
+and `.csv`, at the camera's size and frame rate. Each CSV row holds the command that was
+really sent, so it is stop where the car was stopped.
+
+If no video arrives within 5 s, it exits with a hint to check the WiFi.
+
+**First run, with the wheels in the air** (the car on its box):
+
+1. `python simulate.py --car`, and check that the picture is live and `VIDEO` stays below 0.1 s.
+2. Manual: `A` and `D` turn the wheels left and right. If they turn the wrong way, set
+   `STEERING_REVERSED = True` in `core/controls.py`.
+3. `W`: the wheels spin; `SPACE` stops them at once.
+4. `M` with a road in front of the camera (a sheet with two lines): the wheels turn toward
+   the lane's center.
+5. Close the window while the wheels spin: they stop.
+6. In Manual with the wheels spinning, switch the car off and on again, or walk out of WiFi
+   range: when it reconnects, the wheels must stay stopped. This shows what the car does
+   when its packets stop.
 
 ## Tuning and benchmark
 
