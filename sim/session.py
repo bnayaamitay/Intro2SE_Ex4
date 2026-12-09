@@ -95,6 +95,7 @@ class Action(Enum):
     MENU_DOWN = auto()
     MENU_SELECT = auto()
     QUIT = auto()
+    EMERGENCY_STOP = auto()
 
 
 # what still works while the menu is open
@@ -104,6 +105,8 @@ _MENU_ACTIONS = {Action.TOGGLE_MENU, Action.MENU_UP, Action.MENU_DOWN, Action.ME
 class Session:
     """One window's worth of racing: the current race (marshal mode, so leaving the
     road puts the car back), Auto or Manual, the menu, pause and recording."""
+
+    has_track = True            # the window draws the map and the lap chips
 
     def __init__(self, track: str = FIRST_TRACK, sim: Optional[SimParams] = None,
                  params: Optional[Params] = None, seed: int = 0, out_dir: str = "output",
@@ -117,6 +120,7 @@ class Session:
         self.menu_open = False
         self.menu_index = 0
         self.quit = False
+        self.menu_items = MENU_ITEMS
         self._recorder: Optional[Recorder] = None
         self._new_race(track)
         if record:
@@ -127,6 +131,11 @@ class Session:
     @property
     def recording(self) -> bool:
         return self._recorder is not None
+
+    @property
+    def fps(self) -> float:
+        """Frames per second the window runs at."""
+        return self.sim.fps
 
     @property
     def race_over(self) -> bool:
@@ -241,3 +250,6 @@ class Session:
         elif action == Action.QUIT:
             self.quit = True
             self._stop_recording()
+        elif action == Action.EMERGENCY_STOP:
+            self.mode = "manual"
+            self.manual.speed, self.manual.wheel = 0.0, float(WHEEL_CENTER)
