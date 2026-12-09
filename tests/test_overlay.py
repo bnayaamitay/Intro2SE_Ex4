@@ -27,3 +27,15 @@ def test_draw_is_the_line_plus_the_text():
     line, full = draw_center(frame, result()), draw(frame, result())
     differs = (line != full).any(axis=2)
     assert differs.any() and not differs[:, :320].any() and not differs[:180].any()
+
+
+def test_draw_center_draws_the_steering_dot():
+    from dataclasses import replace
+    out = draw_center(np.zeros((360, 640, 3), np.uint8), replace(result(), target_image=(330.0, 250.0)))
+    assert near(out, (58, 54, 216), tol=20)[250, 330]
+    assert near(out, (255, 255, 255), tol=30)[238:263, 318:343].any()
+
+
+def test_no_dot_without_a_target():
+    out = draw_center(np.zeros((360, 640, 3), np.uint8), result())
+    assert not near(out, (58, 54, 216), tol=20).any()
