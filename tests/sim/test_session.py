@@ -181,15 +181,20 @@ def test_race_over_stops_ticking():
     assert s.race_over and s.tick(Held()) is None and s.clock == pytest.approx(2.0)
 
 
-def test_off_track_in_manual_resets_the_throttle():
-    s = session(sim=SimParams(effects=False, race_seconds=6.0))
+def test_off_track_in_manual_counts_an_exit_and_puts_back_after_5_s():
+    s = session(sim=SimParams(effects=False, race_seconds=20.0))
     s.handle(Action.TOGGLE_MODE)
     s.manual.speed = 60.0
     for _ in range(150):
         s.tick(Held(right=True))
         if s.last.off_track:
             break
-    assert s.last.off_track and s.manual.speed == 0.0 and s.off_track_until > s.clock
+    assert s.last.off_track and s.exits == 1 and 0 < s.seconds_to_put_back <= 5.0
+    assert s.manual.speed > 0                                     # still yours to drive back
+    while s.seconds_to_put_back is not None:
+        s.tick(Held(right=True))                                  # keep driving the wrong way
+    assert s.last.put_back and s.manual.speed == 0.0 and s.exits == 1
+    assert s.score == pytest.approx(s.race.result().score)
 
 
 def test_recording_writes_closed_files_with_the_manual_speed(tmp_path):

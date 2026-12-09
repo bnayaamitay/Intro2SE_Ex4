@@ -14,7 +14,7 @@ in 1 minute without leaving the lane. Nobody touches the controls while it drive
 
 - **Input:** a live FPV video stream from the car (RTSP over the car's WiFi).
 - **Output:** a steering value (`wheel`) and a speed value (`speed`) for every frame,
-  sent to the car over UDP. No reverse.
+  sent to the car over UDP. Reverse only to get back on the road (see below).
 - **Minimum to pass:** one full lap of the given track in under 1 minute, staying in the lane.
 - **Target:** as many laps as possible in 1 minute.
 
@@ -38,8 +38,8 @@ Items 4–7 run without the car: the simulator, the driver in it, the overlay on
 FPV videos, and the tuner with its benchmark. The car has been measured (see [The car](#the-car));
 driving it autonomously is the next step.
 
-**Out of scope:** reverse driving by the driver (manual driving in the simulator may
-reverse), obstacle avoidance, other cars on the track.
+**Out of scope:** driving in reverse as a way to race (the driver backs up only to find the
+road again after leaving it), obstacle avoidance, other cars on the track.
 
 ## How it will work (plan)
 
@@ -87,7 +87,7 @@ two numbers, defined in [core/controls.py](core/controls.py):
 | | Range | Meaning |
 |---|---|---|
 | `wheel` | 0–100 | 50 = straight, above 50 = right, below 50 = left (0 = full left, 100 = full right) |
-| `speed` | 0–100 | percent of the calibrated max speed, 0 = stopped, no reverse |
+| `speed` | −30–100 | percent of the calibrated max speed, 0 = stopped, below 0 = reverse (only to get back on the road) |
 
 Values outside the range are clamped. The overlay shows them as in the assignment's
 example: `Wheel: 55%` (a bit right of straight), `Speed: 60%`.
@@ -223,8 +223,22 @@ straightest.
   pink, with its white balance and exposure, still has to be checked on a real board
   (`tools/grab_frame.py`).
 
-A race ends at the first time the car leaves the track, as in the real rule. With the
-default driver (seed 0), 26 of `random:1` ... `random:30` are lapped without leaving the road;
+**Leaving the road.** The car is off the road when a corner of it is beyond the middle of an
+edge line. Each exit costs 0.25 laps from the score (`score = laps - 0.25 x exits`, not
+floored at 0). An exit ends when the car has been back on the road, near where it left,
+for 1 s in a row, so riding the edge line counts once. Distance driven off the road does not
+count, and coming back behind the exit point means driving that part again. A car not back
+within 5 s of leaving ends the race (`stuck`), as if it had been lifted out; in the window it
+is put back on the center line instead, stopped.
+
+**Getting back on the road.** When the driver has seen no road for a while (`memory_timeout_s`),
+it replays its last commands backward: the same wheel, at a low reverse speed (`rewind_speed`,
+25 %), for up to `rewind_s` (2 s) of history. It stops as soon as the camera sees the road for
+a few frames in a row, then drives on as usual. If the history runs out, it stops and waits.
+In a test on the oval, a car turned 40° off its line is back on the road in about 4 s; turned
+60° or more it does not find the road again, and the race ends as `stuck`.
+
+With the default driver (seed 0), 26 of `random:1` ... `random:30` are lapped without leaving the road;
 the others have narrow roads and tight turns in a row. A lap of a `long` track takes the
 driver more than a minute, so those are for driving in the window.
 Design: [docs/superpowers/specs/2026-12-07-long-tracks-design.md](docs/superpowers/specs/2026-12-07-long-tracks-design.md).
@@ -236,11 +250,12 @@ Design: [docs/superpowers/specs/2026-12-07-long-tracks-design.md](docs/superpowe
 The result line, for example on `wide_oval` (tightest turn about 31 cm radius):
 
 ```
-laps 3 (3.71), best lap 15.7 s, off-track no, LOST 0% ONE_EDGE 21% DASHES 33% BOTH_EDGES 46%, 1200 frames in 18.2 s
+score 3.71, laps 3 (3.71), best lap 15.7 s, exits 0, LOST 0% ONE_EDGE 21% DASHES 33% BOTH_EDGES 46%, 1200 frames in 24.8 s
 ```
 
-`laps` counts full laps (the number in brackets includes the part of the current lap),
-`off-track` says whether and when the car left the road, then the share of frames per
+`score` is the progress in laps minus the exit penalties, `laps` counts full laps (the number
+in brackets includes the part of the current lap), `exits` says how many times the car left
+the road (and when first; `stuck` if it did not come back within 5 s), then the share of frames per
 confidence level (as in the table above) and how long the run took.
 
 **Tight turns.** In a hairpin the low camera loses the road: it sees only about 14 cm to
@@ -293,10 +308,11 @@ python simulate.py --track random:7 --record        # also save videos + CSV in 
 ```
 
 The simulated camera fills the window, with the yellow lane center the driver found. On top:
-the lap, best lap, race clock and the driver's confidence; a map of the track with the car
-and its trail; a speed gauge and a steering wheel (both in percent, `R` for reverse).
-Leaving the road shows "OFF TRACK" and puts the car back on the center line, stopped, so
-the race goes on. Needs `pygame` (in `requirements.txt`).
+the lap, best lap, exits, race clock and the driver's confidence; a map of the track with the
+car and its trail; a speed gauge and a steering wheel (both in percent, `R` for reverse).
+Leaving the road shows "OFF TRACK -0.25" and a countdown: the driver (or you, in Manual) has
+5 s to get back on the road, then the car is put back on the center line, stopped, and the
+race goes on. The race-over banner shows the score. Needs `pygame` (in `requirements.txt`).
 
 <p align="center">
   <img src="docs/images/broadcast.png" alt="The broadcast window on the dark mat" width="640">
@@ -390,6 +406,7 @@ loads, with a warning on the card.
 ```bash
 python simulate.py --car                    # on the car's WiFi
 python simulate.py --car --record           # also save videos + CSV from the start
+python simulate.py --car --allow-reverse    # let the driver back up to find the road
 ```
 
 The same window, on the live camera of the car: the driver gets the car's frames and its
@@ -406,6 +423,10 @@ simulator, with these differences:
 |---|---|
 | `SPACE` | stop now: Manual, speed 0, wheel straight, stop sent at once. If `W` is still held, it counts only after it is released |
 | `S` | slows down to 0, never reverses |
+
+Without `--allow-reverse`, no reverse command reaches the car: when the driver backs up to
+find the road, the car stops instead. Reverse on this car has not been checked yet, so the
+window prints a warning; check it with the wheels in the air first (step 5 below).
 | `P`, `ESC` | the car stops while paused or in the menu, and goes on in Manual at speed 0 |
 | `R` | stops the car, forgets the lane and starts the clock from 0 |
 | `T` | does nothing (one real track) |
@@ -434,6 +455,8 @@ If no video arrives within 5 s, it exits with a hint to check the WiFi.
 3. `W`: the wheels spin; `SPACE` stops them at once.
 4. `M` with a road in front of the camera (a sheet with two lines): the wheels turn toward
    the lane's center.
+5. `python simulate.py --car --allow-reverse`, `M`, then cover the camera: after
+   `memory_timeout_s` the wheels spin backward slowly for up to 2 s, then stop.
 5. Close the window while the wheels spin: they stop.
 6. In Manual with the wheels spinning, switch the car off and on again, or walk out of WiFi
    range: when it reconnects, the wheels must stay stopped. This shows what the car does
@@ -450,7 +473,9 @@ python benchmark.py --params params/tuned.json --videos <folder> --workers 4 --o
 The tuner searches the ranges in `params/search_space.json` (random search, then a local
 refinement around the best). It races every candidate on 16 random A0 tracks, with the
 realism effects on and the camera a little off its calibration on purpose. The score is the
-mean number of laps in 60 s, and a race ends at the first off-track. Progress is saved after
+mean over the races of the laps in 60 s minus 0.25 per exit, and a race ends when the car is
+not back on the road within 5 s. So a driver that gets back on the road by itself ranks
+above one that does not. Progress is saved after
 every batch, so `--resume` goes on from the last saved candidate.
 
 The benchmark compares parameter sets on scenarios the tuner never sees: other random tracks,
@@ -461,6 +486,9 @@ well below the number of CPU cores: on a laptop, 4 is safe. A full tuner run (20
 candidates) takes about 3 hours with 4 workers.
 
 ### Latest run (2026-12-09)
+
+This run was made before the exit penalty: a race then ended at the first exit, and the
+score was the mean laps. It has not been repeated with the new score yet.
 
 With the measured car and lens, and the look-ahead range widened to 6-16 cm. The tuned values
 are **not** the defaults: they score much better on the training tracks (4.46 laps against
@@ -522,7 +550,8 @@ It is copied unchanged into [starter/beginner_car_control.py](starter/beginner_c
 
 Our autonomous controller will reuse this same packet format; only the source of the
 `steering` / `throttle` values changes from the keyboard to the lane-following code.
-It never sends reverse: `speed` is 0–100 and `speed_to_byte` never goes below `0x80`.
+It sends reverse (below `0x80`) only with `--allow-reverse`; otherwise a negative `speed`
+becomes `0x80`, stopped.
 
 ## Open questions for the real car
 

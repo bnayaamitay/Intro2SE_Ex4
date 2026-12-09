@@ -155,6 +155,22 @@ def _draw_camera(screen: pygame.Surface, session: Session) -> None:
     screen.blit(_to_surface(frame), (0, 0))
 
 
+def _top_texts(session) -> List[str]:
+    """The chips along the top: lap, best lap, exits, race clock and confidence (the real
+    car: clock, video age and confidence)."""
+    if session.has_track:
+        best = session.best_lap
+        texts = [f"Lap {session.race.laps + 1}", f"Best {best:.1f} s" if best is not None else "Best -",
+                 f"Exits {session.exits}", _clock_text(session.clock, session.sim.race_seconds)]
+    else:
+        age = session.video_age
+        texts = [f"{int(session.clock // 60)}:{session.clock % 60:04.1f}",
+                 f"VIDEO {age:.2f} s" if age is not None else "VIDEO -"]
+    if session.last is not None:
+        texts.append(session.last.result.confidence.name)
+    return texts
+
+
 def _draw_top(screen: pygame.Surface, session: Session, layout: Layout) -> None:
     u = layout.u
     # menu button: three lines
@@ -173,17 +189,7 @@ def _draw_top(screen: pygame.Surface, session: Session, layout: Layout) -> None:
             pygame.draw.rect(screen, LANE, rect.inflate(-round(6 * u), -round(6 * u)), border_radius=s.h // 2)
         label = layout.font.render(name, True, INK if on else MUTED)
         screen.blit(label, label.get_rect(center=rect.center))
-    # chips: lap, best lap, race clock, confidence (the real car: clock, video age, confidence)
-    if session.has_track:
-        best = session.best_lap
-        texts = [f"Lap {session.race.laps + 1}", f"Best {best:.1f} s" if best is not None else "Best -",
-                 _clock_text(session.clock, session.sim.race_seconds)]
-    else:
-        age = session.video_age
-        texts = [f"{int(session.clock // 60)}:{session.clock % 60:04.1f}",
-                 f"VIDEO {age:.2f} s" if age is not None else "VIDEO -"]
-    if session.last is not None:
-        texts.append(session.last.result.confidence.name)
+    texts = _top_texts(session)
     widths = [layout.font.size(t)[0] + round(20 * u) for t in texts]
     gap = round(8 * u)
     x = screen.get_width() / 2 - (sum(widths) + gap * (len(widths) - 1)) / 2
@@ -283,8 +289,11 @@ def render(screen: pygame.Surface, session: Session, layout: Layout) -> None:
         _draw_map(screen, session, layout)
     _draw_gauges(screen, session, layout)
     h = screen.get_height()
-    if session.has_track and session.clock < session.off_track_until:
-        _banner(screen, layout, "OFF TRACK", CURB, h // 3)
+    left = session.seconds_to_put_back if session.has_track else None
+    if left is not None:
+        _banner(screen, layout, f"OFF TRACK  -{session.sim.off_track_penalty_laps:.2f}", CURB, h // 3)
+        _banner(screen, layout, f"back on the road in {math.ceil(left - 1e-9):.0f} s", PANEL,
+                h // 3 + round(68 * layout.u))
     if not session.has_track and session.no_video:
         _banner(screen, layout, "NO VIDEO", CURB, h // 3)
     if session.paused:
@@ -293,6 +302,7 @@ def render(screen: pygame.Surface, session: Session, layout: Layout) -> None:
         best = session.best_lap
         text = f"Race over: {session.race.laps} laps, best {best:.1f} s" if best is not None \
             else f"Race over: {session.race.laps} laps"
+        text += f", score {session.score:.2f}"
         _banner(screen, layout, text, PANEL, h // 2)
     if session.menu_open:
         _draw_menu(screen, session, layout)
