@@ -13,6 +13,10 @@ benchmark that measures it.
 - Its lost path becomes a ladder: memory → rewind → back → search → wait.
 - `can_reverse` flows from the car session to the controller.
 - `sim/pushes.py` pushes cars in headless races and counts the recoveries.
+- Revision 2 (after Task 6 measured no gain, see the spec's "Revision 2"): the lane finder
+  drops edge points that are not a line drawn on the sheet (fix A, its rule chosen on a
+  ground-truth probe, `sim/edge_truth.py`), and the ladder fits the race's 5 s limit
+  (fix B: a capped rewind, none after a push).
 
 **Tech Stack:** Python 3, NumPy, OpenCV, pygame (window key only), pytest.
 
@@ -46,6 +50,13 @@ benchmark that measures it.
   angles ±40/±60/±90/±120 (72 pushes). `SimParams()` defaults, seed 0, headless,
   8 s after the push. Recovered = not stuck.
 - At most 4 parallel simulation workers.
+- Revision 2: new `Params` `edge_check` (`"none"`, `"thickness"`, `"far_side"`, `"both"`),
+  `edge_max_line_cm`, `edge_far_side_cm` (defaults from the probe) and `rewind_max_s = 1.0`;
+  `memory_timeout_s + rewind_max_s + back_s + search_s <= 5.0` for the defaults.
+- Fix A's choice: the rule that drops the most false edge points while dropping at most 2 %
+  of the true ones overall and at most 5 % on any track; if none drops at least half of
+  the false points, fix A is dropped and the numbers go to the user.
+- Success bar: more than 45/72 pushes recovered, and no race-benchmark regression.
 - Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ## Review Focus
@@ -63,6 +74,15 @@ benchmark that measures it.
    every step and the doubt. Test in Task 4 (`test_forget_motion_ends_the_ladder`).
 5. **Reverse off on the real car** (`CarSession` with a link that does not allow it):
    the driver never sends a negative speed. Test in Task 5.
+
+Added in revision 2:
+
+6. **A sheet that ends close to its edge line** (a real mat with a narrow margin): the
+   far-side strip sees floor beyond a true edge. The probe's per-track 5 % cap and the
+   real frames guard it. Test in Task 8 (`test_edge_with_little_sheet_beyond_is_kept`,
+   the floor 3 cm beyond the line: kept).
+7. **The far side out of view** (the strip outside the bird's-eye view's valid area): the
+   point is kept. Test in Task 8.
 
 ---
 
@@ -300,32 +320,125 @@ benchmark that measures it.
   Expected: PASS.
 - [ ] Commit: `feat: B bumps the car in the simulator window`.
 
-### Task 7: Closed loop, tuning the defaults, measuring, README
+### Task 7: The ground-truth edge probe, and the choice of fix A's rule
 
 **Files:**
-- modify `tests/sim/test_closed_loop.py`, `tests/sim/test_pushes.py`, `README.md` and,
-  if the measurements call for it, the defaults in `driver/params.py`.
+- create `sim/edge_truth.py`, and `driver/edge_check.py` (the candidate rules);
+- test in `tests/sim/test_edge_truth.py` and `tests/test_edge_check.py`.
 
-- [ ] Write the failing closed-loop tests (slow), each with the 40° test's rule (back on
-  the road within 5 s + 1 s, not stuck):
+**Interfaces:**
+- **Produces:**
+  - `driver/edge_check.py`: `thickness_ok(mask, y, pos, side, slope, px_per_cm, max_line_cm) -> bool`
+    and `far_side_ok(bev, valid, mask, surface, y, pos, side, px_per_cm, far_cm, diff) -> bool`.
+    `pos` is the picked position (the line's inner side), `side` is `"left"` or `"right"`,
+    `slope` is the edge's dx/drow near that row. `far_side_ok` looks from `1 cm` to
+    `far_cm` beyond the line's outer side, and returns True when less than half of the strip
+    is in view.
+  - `sim/edge_truth.py`: `label_points(race, info) -> List[EdgePoint]`, where
+    `EdgePoint(track, y, side, pos, true: bool, thickness_cm, far_side_frac)` records the
+    measurements both rules need. `main` runs the 16 tracks (no push, 20 s each) and the 72
+    pushes (8 s after each), at most 4 workers, and prints, for each rule and a grid of
+    thresholds (`edge_max_line_cm` 2.5/3/4/5/6, `edge_far_side_cm` 3/4/5 with the 0.5
+    fraction), the share of false points dropped and of true points dropped, overall and
+    per track. With `--out`, it writes the table.
+- A point is **true** if it lies within 2 cm of a road edge line (centre line +/- the half
+  width), mapped through the driver's bird's-eye calibration and the car's pose at the
+  time the frame was taken (`video_delay_frames` earlier).
+
+- [ ] Write the failing tests:
+  - `test_thickness_of_a_thin_line_is_ok` and `test_a_wide_blob_is_not_a_line`, on synthetic
+    masks (a 1.5 cm line, a tilted 1.5 cm line at 45°, and a 20 cm blob);
+  - `test_far_side_sheet_is_ok`, `test_far_side_floor_is_not`, and
+    `test_far_side_out_of_view_is_ok`, on synthetic BEVs (`tests/synth.make_bev`, with a
+    floor colour painted beyond the line);
+  - `test_label_points_on_a_straight_drive`: on `oval`, the first second of a race (no
+    push), at least 95 % of the points are labelled true. If not, check the mapping first
+    (the delay and the calibration). Only if the mapping is right but the driver's
+    calibration is off by more than 2 cm, widen the tolerance to 3 cm and ledger it.
+- [ ] Run them. Expected: FAIL (no modules).
+- [ ] Implement.
+- [ ] Run `pytest tests/test_edge_check.py tests/sim/test_edge_truth.py -q`. Expected: PASS.
+- [ ] Run `python -m sim.edge_truth --workers 4 --out output/edge_truth.md`. Apply the
+  spec's choice rule, and ledger the table's chosen row as a ruling (or "fix A dropped",
+  with the numbers; then **stop and report to the user** before Task 8).
+- [ ] Commit: `feat: a ground-truth probe for the lane finder's edge points`.
+
+### Task 8: Fix A in the lane finder
+
+**Files:**
+- modify `driver/lane.py` and `driver/params.py`;
+- test in `tests/test_lane.py`.
+
+**Interfaces:**
+- **Consumes:** Task 7's rule functions and the chosen thresholds.
+- **Produces:** `Params.edge_check`, `edge_max_line_cm`, `edge_far_side_cm` with the chosen
+  defaults. The check runs wherever an edge is picked in a row (`_pick_edge` /
+  `_startup_edge` results in `find`). A dropped point counts as no edge in that row.
+
+- [ ] Write the failing tests:
+  - `test_sheet_border_is_not_an_edge`: a synthetic BEV of the sheet with the floor
+    (a different grey) beyond a straight border on the right, and no painted lines. The
+    finder reports LOST (today: ONE_EDGE).
+  - `test_edge_with_little_sheet_beyond_is_kept`: a normal road whose right edge line has
+    the floor 3 cm beyond it. Still BOTH_EDGES.
+  - `test_edge_check_none_is_today`: with `edge_check="none"`, the border frame reads as
+    today (ONE_EDGE).
+- [ ] Run them. Expected: FAIL.
+- [ ] Implement.
+- [ ] Run `pytest tests/test_lane*.py tests/test_driver.py tests/test_real_frames.py -q`.
+  Expected: PASS.
+- [ ] Run the race benchmark (`python benchmark.py --workers 4`). Compare with
+  `output/benchmark_before.md` under the regression rule. If it regresses, try the next
+  row of Task 7's table, and ledger it.
+- [ ] Commit: `feat: the lane finder ignores the border of the sheet`.
+
+### Task 9: Fix B, a ladder that fits in the time
+
+**Files:**
+- modify `driver/controller.py` and `driver/params.py`;
+- test in `tests/test_controller.py`.
+
+**Interfaces:**
+- **Produces:** `Params.rewind_max_s = 1.0`. The rewind step ends after `rewind_max_s`
+  (timed with the frames' `t`), and back starts. A ladder that starts while `doubting`
+  goes from memory straight to back (or to search without reverse).
+
+- [ ] Write the failing tests:
+  - `test_rewind_is_capped`: a history of 2 s driven at speed 70. The rewind lasts
+    `rewind_max_s` (within a frame), then back follows.
+  - `test_no_rewind_after_a_push`: a jolt, then the lane lost. The phases are memory,
+    back, search, stop.
+  - `test_ladder_fits_the_race_limit`: for `Params()`, `memory_timeout_s + rewind_max_s +
+    back_s + search_s <= 5.0`.
+- [ ] Run them. Expected: FAIL.
+- [ ] Implement.
+- [ ] Run `pytest tests/test_controller.py tests/test_turn_memory.py -q`. Expected: PASS.
+- [ ] Tune `back_s` and `search_s` on the push benchmark (a small grid, for example
+  `back_s` 0.6/1.0 and `search_s` 2.0/2.5/3.0 within the sum; at most 4 workers). Set the
+  best as defaults, and ledger the grid.
+- [ ] Commit: `feat: the recovery ladder fits the time the race allows`.
+
+### Task 10: Closed loop, measuring, README
+
+**Files:**
+- modify `tests/sim/test_closed_loop.py`, `tests/sim/test_pushes.py` and `README.md`.
+
+- [ ] Write the closed-loop tests (slow), each with the 40° test's rule (back on the road
+  within 5 s + 1 s, not stuck):
   - `test_driver_recovers_from_a_60_degree_push[-60]` and `[+60]` on the oval;
   - `test_driver_recovers_without_reverse`: oval, -60°, `Race(..., can_reverse=False)`.
-    If the search alone cannot reach it, ledger it with the measured result, and
-    assert what it does reach (for example, not stuck within 8 s at -40°).
   - Flip `test_one_push_reports_stuck_today` to `test_one_push_recovers`: oval at -60°
     is not stuck.
-- [ ] Run them. Expected: FAIL only where the defaults fall short. Tune `jolt_deg`,
-  `jolt_window_s`, `back_s`, `search_speed` and `search_s` with the probe
-  (`python -m sim.pushes`) and the lap tests. Ledger every change and its reason.
+  Where a case still fails after Tasks 8 and 9, ledger the measured result, and assert what
+  it does reach (for example, not stuck at -40°).
 - [ ] Run `pytest -q` (the full suite, slow tests included). Expected: all pass.
 - [ ] Measure: `python -m sim.pushes --workers 4 --out output/pushes_after.md`,
   `python -m sim.pushes --no-reverse --workers 4`, and
   `python benchmark.py --workers 4 --out output/benchmark_after.md`. Ledger the totals.
-  If the race benchmark score or exits for the defaults get worse beyond noise (more
-  than 0.05 in the mean score, or a group's exits up by more than 0.2 per race), fix it
-  before going on.
+  Check the success bar (Global Constraints). If it is not met, stop and report to the user.
 - [ ] README:
-  - in the driver section, the jolt, the doubt and the ladder (a short paragraph);
+  - in the driver section, a short paragraph on the jolt, the doubt, the ladder, and the
+    edge check;
   - the push benchmark: how to run it, and the before/after totals, with and without
     reverse;
   - `B` in the window's key table;

@@ -50,7 +50,7 @@ heading only) found two causes:
 - The car must never back up when reverse is not allowed (`can_reverse=False`).
 - No knowledge from the simulator: the driver sees only frames and its own commands.
 
-## Approaches (picked by the user: C)
+## Approaches (picked by the user: C; revision 2 adds A and B, see the end)
 
 - **A. Close the two holes.** Detect the jolt; when the history is used up, back up a
   little more with the wheel turned. Small, but it does nothing on the real car
@@ -270,3 +270,104 @@ frames in a row (doubt applied).
 - The exact `jolt_deg`, `jolt_window_s`, `back_s`, `search_speed` and `search_s`, if the probe and the
   benchmark show better values than these defaults. Every change is ledgered.
 - Whether the push benchmark shares the race benchmark's worker pool code.
+
+## Revision 2 (2026-12-10): after the first measurement
+
+Sections 1-6 above are built (the lane heading, the jolt and the doubt, the ladder,
+`can_reverse`, the `B` key and the push benchmark). Measured before any tuning, they did
+not help:
+
+| Push benchmark (72 pushes) | Recovered | Mean exits |
+|---|---|---|
+| Before this issue | 45/72 | 0.94 |
+| Sections 1-6, defaults | 42/72 | 1.00 |
+| Sections 1-6, jolt off | 45/72 (the same table, cell by cell) | 0.94 |
+
+Why (traces and frames of the failed pushes):
+
+- **The car follows a false line.** After a push the camera often sees no road, only the
+  sheet and the floor. The lane finder takes the **border between the sheet and the
+  floor** for a road edge (`ONE_EDGE`): on `white_board` the dark floor is one huge
+  "line" blob and its border is followed; on `oval` the white-to-grey border leaves a
+  thin fringe in the line mask, and the floor's tile seams add more. In the 27 failed
+  pushes, 58 % of the frames off the road were `ONE_EDGE` and 36 % `LOST`.
+- **The jolt does not see it.** It compares headings, and the border's heading has
+  nothing to do with the push (on `oval` at -60°: 20° after, 26° before).
+- **The ladder is too slow.** The race calls the car stuck after 5 s off the road.
+  Memory (0.5 s), a rewind of up to 2 s of history replayed at 25 % (several seconds
+  when the history was driven fast), back (1 s) and search (3 s) do not fit: the rewind
+  ran in most failed pushes, back in 4, search in none.
+
+The user picked both fixes below (fix A and fix B) (2026-12-10).
+
+### Fix A: a road edge has the sheet on both sides (driver/lane.py)
+
+A painted edge line is drawn on the sheet, so the sheet continues beyond it. The border
+of the sheet, a floor seam seen from the sheet, or a huge blob of floor is not a road
+edge. The lane finder drops such edge points (row by row), so a frame that only sees
+the sheet's border becomes `LOST`, and the ladder runs instead of the car following
+the border.
+
+**The rule is chosen from data, not guessed.** First a probe labels the finder's edge
+points with the simulator's ground truth, then the candidate rules are scored on it:
+
+- **The ground truth probe** (new `sim/edge_truth.py`): it runs races (no push) on 16
+  tracks (`oval`, `wide_oval`, `dark_mat`, `white_board`, `random:1-6`, `board:1-4`,
+  `long:1-2`) and the 72 pushes, and for every edge point the finder picked it maps
+  the point to the floor (through the bird's-eye view and the car's pose when the frame
+  was taken, i.e. with the video delay) and labels it **true** if it lies within
+  `2 cm` of a road edge line of the track (the centre line +/- the half width), else
+  **false**.
+- **Candidate rules**, each as one function on (the BEV, the line mask, the row, the
+  side, the picked position):
+  - **thickness:** the line under the point, measured across the line (the run width
+    in the row times the cosine of the line's tilt), is at most `edge_max_line_cm`;
+  - **far side:** in a strip from `1 cm` to `4 cm` beyond the line's outer side, at least
+    half of the pixels that are in view are not in the line mask and are within
+    `line_diff_threshold / 2` of the road's surface colour. When less than half the strip
+    is in view, the point is kept (we cannot tell);
+  - **both:** thickness and far side.
+- **Choice:** the rule that drops the most false points while dropping at most 2 % of the
+  true points (over all tracks, and on no track more than 5 %). Its thresholds are
+  picked in the same run (a small grid). If no rule drops at least half of the false
+  points, fix A is dropped: the probe's numbers go to the user, and the issue goes on with fix B
+  only.
+- **Guards:** the lane tests, the two real frames (`tests/test_real_frames.py`) and the
+  race benchmark (the regression rule below). A real sheet may end close to its
+  edge lines; the far-side strip is short (4 cm) for that reason, and the real-car
+  trial (left to the user, as before) is where it is checked.
+
+New `Params` (their defaults come from the probe): `edge_check` (`"none"`,
+`"thickness"`, `"far_side"` or `"both"`), `edge_max_line_cm`, `edge_far_side_cm`.
+
+### Fix B: a ladder that fits in the time (driver/controller.py)
+
+- **The rewind is capped:** new `rewind_max_s` (default `1.0`). The rewind step ends
+  after that long even with history left, and back starts.
+- **No rewind after a push:** when the ladder starts while doubting, the rewind is skipped
+  (back starts at once). The history was driven before the push turned the car, so
+  replaying it does not lead back to the road.
+- **The steps' times fit the race's limit:** `memory_timeout_s + rewind_max_s + back_s +
+  search_s <= 5.0`. The defaults for `back_s` and `search_s` are retuned with the push
+  benchmark (a small grid, at most 4 workers), keeping that sum.
+
+### Order and measurement
+
+1. The ground truth probe, and the choice of fix A's rule (or dropping it).
+2. Fix A in the lane finder, if chosen.
+3. Fix B in the controller.
+4. Then the closed-loop tests, the push benchmark (with and without reverse), the race
+   benchmark and the README, as planned before.
+
+The success bar is unchanged: more pushes recovered than before this issue (45/72), and
+no regression in the race benchmark (more than 0.05 in the mean score, or a group's exits
+up by more than 0.2 per race). If the bar is not met, the numbers go to the user before
+any PR.
+
+### Left to the builder (revision 2)
+
+- How the probe maps a BEV point to the floor (the bird's-eye calibration of the driver's
+  camera and the car's pose, delayed by `video_delay_frames`).
+- Where in the lane finder the rule runs (when an edge is picked in a row, before it is
+  followed further), as long as a dropped point is treated as "no edge in this row".
+- The grid of thresholds for fix A and of times for fix B, within at most 4 workers.
