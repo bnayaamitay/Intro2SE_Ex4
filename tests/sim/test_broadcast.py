@@ -125,3 +125,55 @@ def test_camera_line_is_drawn_at_window_size(monkeypatch):
     monkeypatch.setattr(broadcast, "draw_center", spy)
     render(pygame.Surface((2560, 1440)), s, Layout((2560, 1440)))
     assert seen == [((1440, 2560), 4.0)]
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (2560, 1440)])
+@pytest.mark.parametrize("wheel", [0, 50, 100])
+def test_wheel_caption_is_inside_the_circle(size, wheel):
+    from core.controls import Command
+    from sim.broadcast import _draw_gauges
+    pygame.init()
+    s = Session(sim=FAST)
+    s.wanted = Command(wheel, 30)
+    layout = Layout(size)
+    rect = _draw_gauges(pygame.Surface(size), s, layout)
+    g = layout.wheel_gauge
+    for corner in (rect.topleft, rect.topright, rect.bottomleft, rect.bottomright):
+        assert np.hypot(corner[0] - g.centerx, corner[1] - g.centery) <= g.w / 2
+
+
+def test_gauge_edges_are_smooth():
+    pygame.init()
+    size = (2560, 1440)
+    screen, layout = pygame.Surface(size), Layout(size)
+    render(screen, Session(sim=FAST), layout)                # no camera yet: a flat background
+    px = pygame.surfarray.array3d(screen).transpose(1, 0, 2)
+    g = layout.speed_gauge
+    d = np.arange(-6, 4) + g.w / 2                       # along the 45 degree line, across the edge
+    rows = np.round(g.centery + d / np.sqrt(2)).astype(int)
+    cols = np.round(g.centerx - d / np.sqrt(2)).astype(int)
+    edge = px[rows, cols]
+    assert len(np.unique(edge, axis=0)) >= 3
+
+
+def test_chips_let_the_camera_show_through():
+    from dataclasses import replace
+    from sim.broadcast import _draw_camera, _draw_top
+    pygame.init()
+    s = Session(sim=FAST)
+    for _ in range(3):
+        s.tick(Held())
+    layout, seen = Layout((1280, 720)), []
+    for value in (0, 255):
+        s.last = replace(s.last, frame=np.full_like(s.last.frame, value))
+        screen = pygame.Surface((1280, 720))
+        _draw_camera(screen, s)
+        boxes = _draw_top(screen, s, layout)
+        seen.append(tuple(screen.get_at((boxes[0].centerx, boxes[0].top + 2)))[:3])
+    assert seen[0] != seen[1]
+
+
+def test_race_window_uses_the_shared_font():
+    from sim.look import FONTS
+    pygame.init()
+    assert Layout((1280, 720)).font.size("Lap 1") == pygame.font.SysFont(FONTS, 20, bold=True).size("Lap 1")
