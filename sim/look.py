@@ -31,6 +31,10 @@ BASE_SIZE = (1280, 720)
 MIN_SIZE = (640, 360)
 HOVER_S = 0.1          # seconds for a hover to fade fully in or out
 SUPERSAMPLE = 4        # smooth shapes are drawn this many times larger, then scaled down
+BUTTON_LIFT = 2        # how far (u) a button under the mouse rises
+BUTTON_LIGHT = 0.3     # ... and how much brighter it gets (grey buttons)
+BUTTON_LIGHT_DARK = 0.6   # ... (near-black buttons, where 30% would not show)
+BUTTON_LIGHT_ON = 0.1  # ... (yellow buttons)
 
 
 # --- window size ------------------------------------------------------------------------

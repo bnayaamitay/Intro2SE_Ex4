@@ -177,3 +177,39 @@ def test_race_window_uses_the_shared_font():
     from sim.look import FONTS
     pygame.init()
     assert Layout((1280, 720)).font.size("Lap 1") == pygame.font.SysFont(FONTS, 20, bold=True).size("Lap 1")
+
+
+def test_hover_target_has_no_side_effect():
+    pygame.init()
+    s, layout = Session(sim=FAST), Layout((1280, 720))
+    s.handle(Action.TOGGLE_MENU)
+    assert s.menu_index == 0
+    assert layout.hover_target(s, layout.menu_items[2].center) == ("item", 2)
+    assert s.menu_index == 0
+
+
+def test_mode_switch_is_not_hovered_behind_the_menu():
+    pygame.init()
+    s, layout = Session(sim=FAST), Layout((1280, 720))
+    assert layout.hover_target(s, layout.mode_switch.center) == "mode"
+    s.handle(Action.TOGGLE_MENU)
+    assert layout.hover_target(s, layout.mode_switch.center) is None
+    assert layout.hover_target(s, layout.menu_button.center) == "menu"
+
+
+def test_hovered_menu_button_is_brighter():
+    pygame.init()
+    s = Session(sim=FAST)
+    before, after = pygame.Surface((1280, 720)), pygame.Surface((1280, 720))
+    layout = Layout((1280, 720))
+    render(before, s, layout)
+    layout.update_hover(s, layout.menu_button.center, 1.0)
+    render(after, s, layout)
+    lift = round(2 * layout.u)
+    b = layout.menu_button
+
+    def mean(screen, rect):
+        px = pygame.surfarray.array3d(screen).transpose(1, 0, 2).astype(int)
+        return px[rect.top:rect.bottom, rect.left:rect.right].mean()
+
+    assert mean(after, b.move(0, -lift)) > mean(before, b) + 3

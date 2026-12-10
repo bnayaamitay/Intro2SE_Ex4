@@ -22,8 +22,9 @@ import numpy as np  # noqa: E402
 import pygame  # noqa: E402
 
 from sim import library  # noqa: E402
-from sim.look import (ASPHALT, CURB, FONTS, INK, LANE, MUTED, PANEL, PANEL_2, WHITE, Hover,  # noqa: E402
-                      brighten, round_rect, shadow, tint)
+from sim.look import (ASPHALT, BUTTON_LIFT, BUTTON_LIGHT, BUTTON_LIGHT_DARK, BUTTON_LIGHT_ON,  # noqa: E402
+                      CURB, FONTS, INK, LANE, MUTED, PANEL, PANEL_2, WHITE, Hover, brighten, round_rect,
+                      shadow, tint)
 from sim.draw import render_texture  # noqa: E402
 from sim.picker import COLUMNS, RANDOM_KINDS, Card, TrackPicker  # noqa: E402
 from sim.track import Track, load_track  # noqa: E402
@@ -34,9 +35,6 @@ THUMB_PPC = 2.0           # texture pixels per cm for the card pictures
 CARD_LIFT = 6             # how far (u) the card under the mouse rises
 CARD_LIGHT = 0.15         # ... and how much brighter it gets
 CARD_DIM = 0.28           # how much darker the other cards get meanwhile
-BUTTON_LIFT = 2           # how far (u) a button under the mouse rises
-BUTTON_LIGHT = 0.3        # ... brighter (dark buttons)
-BUTTON_LIGHT_ON = 0.1     # ... brighter (yellow buttons)
 
 
 _HEB = "\u0590-\u05ff"                      # Hebrew letters and vowel marks
@@ -430,7 +428,7 @@ def _draw_card(screen, picker: TrackPicker, layout: PickerLayout, i: int) -> Non
             d = layout.delete_rect(i)
             dt = layout.buttons_hover.value(("delete", i))
             d = d.move(0, -round(BUTTON_LIFT * u * dt))
-            round_rect(screen, brighten(INK, 2 * BUTTON_LIGHT * dt), d, d.w // 2)
+            round_rect(screen, brighten(INK, BUTTON_LIGHT_DARK * dt), d, d.w // 2)
             _text(screen, layout.font, "x", WHITE, center=d.center)
     if lift > 0:
         tint(screen, r, radius, CARD_LIGHT * lift)

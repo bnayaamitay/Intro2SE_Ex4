@@ -24,8 +24,9 @@ import pygame  # noqa: E402
 
 from driver.overlay import draw_center  # noqa: E402
 from sim.picker import TrackPicker  # noqa: E402
-from sim.look import (ASPHALT, CURB, FONTS, INK, LANE, MUTED, PANEL, PANEL_2, SUPERSAMPLE,  # noqa: E402
-                      WHITE, round_rect)
+from sim.look import (ASPHALT, BUTTON_LIFT, BUTTON_LIGHT, BUTTON_LIGHT_DARK, BUTTON_LIGHT_ON,  # noqa: E402
+                      CURB, FONTS, INK, LANE, MUTED, PANEL, PANEL_2, SUPERSAMPLE, WHITE, Hover, brighten,
+                      round_rect)
 from sim.picker_view import PickerInput, PickerLayout, ask_json_file, render_picker  # noqa: E402
 from sim.session import MENU_ITEMS, Action, Held, Session  # noqa: E402
 
@@ -93,6 +94,29 @@ class Layout:
         self.value = pygame.font.SysFont(FONTS, round(38 * u), bold=True)     # the gauge numbers
         self.caption = pygame.font.SysFont(FONTS, round(15 * u), bold=True)   # SPEED, WHEEL n%
         self._map: Optional[Tuple[object, pygame.Surface, float, np.ndarray]] = None
+        self.hover = Hover()
+
+    def hover_target(self, session: Session, pos: Tuple[int, int]):
+        """What the mouse at pos is over: "menu", "mode", ("item", i) or None. Like
+        click(), but changes nothing."""
+        if session.menu_open:
+            for i, rect in enumerate(self.menu_items[:len(session.menu_items)]):
+                if rect.collidepoint(pos):
+                    return ("item", i)
+            return "menu" if self.menu_button.collidepoint(pos) else None
+        if self.menu_button.collidepoint(pos):
+            return "menu"
+        return "mode" if self.mode_switch.collidepoint(pos) else None
+
+    def update_hover(self, session: Session, pos: Optional[Tuple[int, int]], dt: float) -> None:
+        """Move the hover animations dt seconds toward what is under the mouse (None:
+        the mouse is outside the race)."""
+        self.hover.update(self.hover_target(session, pos) if pos is not None else None, dt)
+
+    def lifted(self, rect: pygame.Rect, key) -> Tuple[pygame.Rect, float]:
+        """The rect raised by its hover, and the hover value."""
+        t = self.hover.value(key)
+        return rect.move(0, -round(BUTTON_LIFT * self.u * t)), t
 
     def click(self, session: Session, pos: Tuple[int, int]) -> Optional[Action]:
         """The action of a left click at pos, or None."""
@@ -173,14 +197,14 @@ def _draw_top(screen: pygame.Surface, session: Session, layout: Layout) -> List[
     """Draw the menu button, the mode switch and the chips; returns the chips' boxes."""
     u = layout.u
     # menu button: three lines
-    b = layout.menu_button
-    round_rect(screen, PANEL, b, round(8 * u))
+    b, t = layout.lifted(layout.menu_button, "menu")
+    round_rect(screen, brighten(PANEL, BUTTON_LIGHT_DARK * t), b, round(8 * u))
     for i in (-1, 0, 1):
         y = b.centery + i * round(8 * u)
         pygame.draw.line(screen, WHITE, (b.left + round(12 * u), y), (b.right - round(12 * u), y), max(2, round(3 * u)))
     # Auto / Manual switch
-    s = layout.mode_switch
-    round_rect(screen, PANEL_2, s, s.h // 2)
+    s, t = layout.lifted(layout.mode_switch, "mode")
+    round_rect(screen, brighten(PANEL_2, BUTTON_LIGHT * t), s, s.h // 2)
     halves = (pygame.Rect(s.left, s.top, s.w // 2, s.h), pygame.Rect(s.centerx, s.top, s.w - s.w // 2, s.h))
     for rect, name, mode in ((halves[0], "Auto", "auto"), (halves[1], "Manual", "manual")):
         on = session.mode == mode
@@ -307,7 +331,9 @@ def _draw_menu(screen: pygame.Surface, session: Session, layout: Layout) -> None
     screen.blit(title, title.get_rect(midtop=(p.centerx, p.top + round(14 * u))))
     for i, (rect, name) in enumerate(zip(layout.menu_items, session.menu_items)):
         on = i == session.menu_index
-        round_rect(screen, LANE if on else PANEL_2, rect, round(10 * u))
+        rect, t = layout.lifted(rect, ("item", i))
+        round_rect(screen, brighten(LANE, BUTTON_LIGHT_ON * t) if on else brighten(PANEL_2, BUTTON_LIGHT * t),
+                   rect, round(10 * u))
         label = layout.font.render(name, True, INK if on else WHITE)
         screen.blit(label, label.get_rect(center=rect.center))
     y = layout.menu_items[len(session.menu_items) - 1].bottom + round(24 * u)
