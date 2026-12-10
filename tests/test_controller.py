@@ -129,7 +129,8 @@ def test_good_frames_end_the_rewind_with_a_stop_then_ramp():
 
 
 def test_used_up_history_stops_the_car():
-    c = Controller(replace(P, rewind_speed=15.0, rewind_s=0.2))     # 5 frames of history
+    c = Controller(replace(P, rewind_speed=15.0, rewind_s=0.2,      # 5 frames of history
+                           back_s=0.0, search_s=0.0))               # and no back or search after it
     _, t, back = lose_the_road(c, [])
     assert len(back) == 5
     assert all(c.step(lane(conf=Confidence.LOST), t + k * DT) == Command.stop() for k in range(10))
@@ -161,7 +162,7 @@ def test_no_rewind_during_turn_memory():
 def test_forget_motion_drops_the_history_and_an_ongoing_rewind():
     """After someone else drove (manual, a pause, a put-back), the history is not the
     car's path: nothing to replay, and the next command starts from what the car ran."""
-    c = Controller(replace(P, rewind_speed=15.0))
+    c = Controller(replace(P, rewind_speed=15.0, back_s=0.0, search_s=0.0))
     t = 0.0
     for _ in range(30):
         c.step(lane(conf=Confidence.ONE_EDGE), t); t += DT
@@ -326,3 +327,163 @@ def test_a_one_frame_misreading_is_not_a_jolt(spike_at):
     for k, h in enumerate(headings):
         c.step(hlane(Confidence.ONE_EDGE, h), k * JDT)
         assert not c.doubting
+
+
+
+# --- the recovery ladder: memory, rewind, back up turned, search forward, wait ----------
+
+LOST = hlane(Confidence.LOST)
+
+
+def x_for_wheel(wheel):
+    """The target x (cm, 9 cm ahead) that pure pursuit turns into this wheel."""
+    lo, hi = -40.0, 40.0
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if steer_to_wheel((mid, 9.0), P) < wheel else (lo, mid)
+    return lo
+
+
+def phase(c, cmd):
+    if c.searching:
+        return "search"
+    if c.rewinding:
+        return "rewind" if cmd.wheel not in (0.0, 100.0) else "back"
+    if cmd == Command.stop():
+        return "stop"
+    return "memory" if c.lost_since is not None else "drive"
+
+
+def ladder(c, n=200, t=0.0, lanes=None):
+    """Feed LOST frames (or lanes[k] when given); returns [(phase, cmd, t)]."""
+    out = []
+    for k in range(n):
+        l = lanes[k] if lanes and k < len(lanes) and lanes[k] is not None else LOST
+        cmd = c.step(l, t)
+        out.append((phase(c, cmd), cmd, t)); t += JDT
+    return out
+
+
+def runs_of(rows):
+    out = []
+    for ph, _, _ in rows:
+        if not out or out[-1][0] != ph:
+            out.append([ph, 0])
+        out[-1][1] += 1
+    return out
+
+
+def drive_at(c, wheel, n=10, conf=Confidence.BOTH_EDGES, heading=None):
+    """Drive n frames at this wheel (keep |wheel - 50| < turn_commit_wheel: no turn memory)."""
+    x = x_for_wheel(wheel)
+    cmds, t = feed(c, [hlane(conf, heading, x_cm=x)] * n)
+    assert cmds[-1].wheel == pytest.approx(wheel, abs=0.5)
+    return t
+
+
+def test_ladder_order_with_reverse():
+    c = Controller(P)
+    t = drive_at(c, 62)
+    rows = ladder(c, t=t)
+    assert [ph for ph, _ in runs_of(rows)] == ["memory", "rewind", "back", "search", "stop"]
+    assert c.road_side == 1
+    by = {ph: [(cmd, tt) for p_, cmd, tt in rows if p_ == ph] for ph in ("memory", "rewind", "back", "search")}
+    assert all(0 < cmd.speed <= P.lost_speed for cmd, _ in by["memory"])
+    assert all(cmd.speed == -P.rewind_speed and cmd.wheel == pytest.approx(62, abs=0.5) for cmd, _ in by["rewind"])
+    assert all(cmd == Command(wheel=0, speed=-P.rewind_speed) for cmd, _ in by["back"])
+    assert all(cmd == Command(wheel=100, speed=P.search_speed) for cmd, _ in by["search"])
+    assert len(by["back"]) * JDT == pytest.approx(P.back_s, abs=JDT + 1e-9)
+    assert len(by["search"]) * JDT == pytest.approx(P.search_s, abs=JDT + 1e-9)
+
+
+def test_ladder_without_reverse():
+    c = Controller(P, can_reverse=False)
+    t = drive_at(c, 62)
+    rows = ladder(c, t=t)
+    assert [ph for ph, _ in runs_of(rows)] == ["memory", "search", "stop"]
+    assert all(cmd.speed >= 0 for _, cmd, _ in rows)
+
+
+def into_search(c, t):
+    """LOST frames until the search starts; returns the time of the next frame."""
+    for _ in range(400):
+        c.step(LOST, t); t += JDT
+        if c.searching:
+            return t
+    raise AssertionError("no search")
+
+
+def test_found_during_search_stops_then_drives():
+    c = Controller(P)
+    t = into_search(c, drive_at(c, 62))
+    cmds, _ = feed(c, [hlane(Confidence.BOTH_EDGES, 0.0)] * (P.recover_frames + 2), t)
+    assert all(cmd == Command(wheel=100, speed=P.search_speed) for cmd in cmds[:P.recover_frames - 1])
+    assert cmds[P.recover_frames - 1] == Command.stop() and not c.searching
+    assert [cmd.speed for cmd in cmds[P.recover_frames:]] == pytest.approx(
+        [P.speed_rise_per_frame * k for k in (1, 2)])
+
+
+@pytest.mark.parametrize("heading,wheel,side", [(-20.0, 62, -1), (None, 40, -1), (3.0, 62, 1), (None, 50, 1)])
+def test_road_side_from_heading_then_wheel(heading, wheel, side):
+    c = Controller(P)
+    t = drive_at(c, wheel, heading=heading)
+    into_search(c, t)
+    assert c.road_side == side
+
+
+def make_doubt(c, heading=-60.0):
+    """Drive straight, then a push: two frames of one edge at `heading`."""
+    _, t = warm(c)
+    _, t = feed(c, [hlane(Confidence.ONE_EDGE, heading)] * 2, t)
+    assert c.doubting
+    return t
+
+
+def test_road_side_is_fixed_during_the_ladder():
+    c = Controller(P)
+    t = into_search(c, make_doubt(c, -60.0))
+    assert c.road_side == -1
+    cmds, _ = feed(c, [hlane(Confidence.ONE_EDGE, 40.0)] * 2, t)       # doubted: still lost
+    assert c.searching and all(cmd == Command(wheel=0, speed=P.search_speed) for cmd in cmds)
+
+
+def test_wait_ends_on_any_lane_and_drops_doubt():
+    c = Controller(P)
+    rows = ladder(c, t=make_doubt(c))
+    assert rows[-1][0] == "stop" and c.doubting
+    t = rows[-1][2] + JDT
+    cmd = c.step(hlane(Confidence.ONE_EDGE, 10.0), t)
+    assert not c.doubting and cmd == Command.stop()
+    cmds, _ = feed(c, [hlane(Confidence.ONE_EDGE, 10.0)] * (P.recover_frames + 1), t + JDT)
+    assert cmds[-1].speed > 0                                    # then it drives again
+
+
+def test_search_is_not_replayed():
+    c = Controller(P)
+    t = into_search(c, drive_at(c, 62))
+    cmds, t = feed(c, [hlane(Confidence.BOTH_EDGES, 0.0)] * (P.recover_frames + 15), t)   # found
+    assert cmds[-1].wheel == pytest.approx(50.0)
+    rows = ladder(c, t=t)
+    rewound = [cmd for ph, cmd, _ in rows if ph == "rewind"]
+    assert rewound and all(cmd.wheel == pytest.approx(50.0) for cmd in rewound)
+
+
+def test_jolt_during_the_ladder_does_not_restart_it():
+    c = Controller(P)
+    t = drive_at(c, 62)
+    rows = ladder(c, n=60, t=t)
+    back_at = next(k for k, (ph, _, _) in enumerate(rows) if ph == "back")
+    c2 = Controller(P)
+    t = drive_at(c2, 62)
+    push = [None] * back_at + [hlane(Confidence.ONE_EDGE, 0.0)] * 2 + [hlane(Confidence.ONE_EDGE, 60.0)] * 2
+    push[back_at + 1] = LOST                                    # never 3 lane frames in a row
+    rows2 = ladder(c2, n=200, t=t, lanes=push)
+    assert [ph for ph, _ in runs_of(rows2)] == ["memory", "rewind", "back", "search", "stop"]
+
+
+def test_forget_motion_ends_the_ladder():
+    c = Controller(P)
+    into_search(c, make_doubt(c))
+    assert c.searching and c.doubting
+    c.forget_motion(Command(wheel=50, speed=0))
+    assert not (c.rewinding or c.searching or c.doubting)
