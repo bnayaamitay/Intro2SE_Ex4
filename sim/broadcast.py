@@ -24,9 +24,9 @@ import pygame  # noqa: E402
 
 from driver.overlay import draw_center  # noqa: E402
 from sim.picker import TrackPicker  # noqa: E402
-from sim.look import (ASPHALT, BUTTON_LIFT, BUTTON_LIGHT, BUTTON_LIGHT_DARK, BUTTON_LIGHT_ON,  # noqa: E402
-                      CURB, FONTS, INK, LANE, MUTED, PANEL, PANEL_2, SUPERSAMPLE, WHITE, Hover, brighten,
-                      round_rect)
+from sim.look import (ASPHALT, BASE_SIZE, BUTTON_LIFT, BUTTON_LIGHT, BUTTON_LIGHT_DARK, BUTTON_LIGHT_ON,  # noqa: E402
+                      CURB, FONTS, INK, LANE, MIN_SIZE, MUTED, PANEL, PANEL_2, SUPERSAMPLE, WHITE, Hover,
+                      brighten, display_scale, round_rect, stage_rect, window_size)
 from sim.picker_view import PickerInput, PickerLayout, ask_json_file, render_picker  # noqa: E402
 from sim.session import MENU_ITEMS, Action, Held, Session  # noqa: E402
 
@@ -370,34 +370,76 @@ def render(screen: pygame.Surface, session: Session, layout: Layout) -> None:
         _draw_menu(screen, session, layout)
 
 
-def _race_frame(screen: pygame.Surface, session, layout: Layout, events) -> None:
-    """One frame of the race: the events become session actions, then a tick and a draw."""
+def _race_frame(screen: pygame.Surface, session, layout: Layout, events, stage: pygame.Rect, dt: float) -> None:
+    """One frame of the race: the events become session actions, then a tick and a draw.
+    The race fills stage (16:9) and the rest of the window is plain bars; clicks and
+    the mouse are moved into the stage's own coordinates."""
     for event in events:
         action = None
         if event.type == pygame.QUIT:
             action = Action.QUIT
         elif event.type == pygame.KEYDOWN:
             action = KEYS.get(event.key)
-        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            action = layout.click(session, event.pos)
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and stage.collidepoint(event.pos):
+            action = layout.click(session, (event.pos[0] - stage.left, event.pos[1] - stage.top))
         if action is not None:
             session.handle(action)
     session.tick(held_keys(pygame.key.get_pressed()))
-    render(screen, session, layout)
+    mouse = pygame.mouse.get_pos() if pygame.mouse.get_focused() else None
+    inside = mouse is not None and stage.collidepoint(mouse)
+    layout.update_hover(session, (mouse[0] - stage.left, mouse[1] - stage.top) if inside else None, dt)
+    if stage.size != screen.get_size():
+        screen.fill(ASPHALT)
+    render(screen.subsurface(stage), session, layout)
 
 
-def run_window(session: Session, size: Tuple[int, int] = (1280, 720), max_frames: Optional[int] = None) -> None:
+def _open_window(size: Optional[Tuple[int, int]]) -> Tuple[pygame.Surface, Tuple[int, int]]:
+    """Open the resizable window; returns it and its minimum size. With no size, the
+    window is drawn at real pixels on a scaled screen (the size is worked out from
+    the scale); an explicit size is used as given."""
+    scale = display_scale() if size is None else 1.0          # before pygame.init
+    pygame.init()
+    if size is None:
+        size = window_size(BASE_SIZE, scale, pygame.display.get_desktop_sizes()[0])
+    minimum = (round(MIN_SIZE[0] * scale), round(MIN_SIZE[1] * scale))
+    screen = pygame.display.set_mode(size, pygame.RESIZABLE)
+    pygame.display.set_caption("FPV Race Sim")
+    return screen, minimum
+
+
+def _resized(event, minimum: Tuple[int, int]) -> Optional[pygame.Surface]:
+    """The window after a resize event (at least the minimum size), or None if the
+    event is not a resize."""
+    if event.type == pygame.VIDEORESIZE:
+        size = event.size
+    elif event.type == pygame.WINDOWSIZECHANGED:
+        size = (event.x, event.y)
+    else:
+        return None
+    want = (max(size[0], minimum[0]), max(size[1], minimum[1]))
+    screen = pygame.display.get_surface()
+    if screen.get_size() != want:
+        screen = pygame.display.set_mode(want, pygame.RESIZABLE)
+    return screen
+
+
+def run_window(session: Session, size: Optional[Tuple[int, int]] = None, max_frames: Optional[int] = None) -> None:
     """Open the window and run the session in real time until Quit (or max_frames).
     No track screen: this is the window of the real car (--car)."""
-    pygame.init()
     try:
-        screen = pygame.display.set_mode(size)
-        pygame.display.set_caption("FPV Race Sim")
-        layout = Layout(size)
+        screen, minimum = _open_window(size)
+        stage = stage_rect(screen.get_size())
+        layout = Layout(stage.size)
         clock = pygame.time.Clock()
         frames = 0
         while not session.quit and (max_frames is None or frames < max_frames):
-            _race_frame(screen, session, layout, pygame.event.get())
+            events = pygame.event.get()
+            for event in events:
+                new = _resized(event, minimum)
+                if new is not None and stage_rect(new.get_size()) != stage:
+                    screen, stage = new, stage_rect(new.get_size())
+                    layout = Layout(stage.size)
+            _race_frame(screen, session, layout, events, stage, clock.get_time() / 1000)
             pygame.display.flip()
             clock.tick(session.fps)
             frames += 1
@@ -407,16 +449,15 @@ def run_window(session: Session, size: Tuple[int, int] = (1280, 720), max_frames
 
 
 def run_app(make_session: Callable[[str], Session], picker: TrackPicker, session: Optional[Session] = None,
-            size: Tuple[int, int] = (1280, 720), max_frames: Optional[int] = None,
+            size: Optional[Tuple[int, int]] = None, max_frames: Optional[int] = None,
             ask_file: Callable[[], Optional[str]] = ask_json_file) -> Optional[Session]:
     """The simulator window: the track screen while there is no race (or the race asked
     for it with T / Tracks), and the race otherwise. Choosing a track closes the old race
     and starts make_session(name). Runs until Quit (or max_frames); returns the last race."""
-    pygame.init()
     try:
-        screen = pygame.display.set_mode(size)
-        pygame.display.set_caption("FPV Race Sim")
-        layout, picker_layout = Layout(size), PickerLayout(size)
+        screen, minimum = _open_window(size)
+        stage = stage_rect(screen.get_size())
+        layout, picker_layout = Layout(stage.size), PickerLayout(screen.get_size())
         picker_input = PickerInput(picker, picker_layout, ask_file)
         pygame.key.start_text_input()
         clock = pygame.time.Clock()
@@ -424,8 +465,19 @@ def run_app(make_session: Callable[[str], Session], picker: TrackPicker, session
         while not done and (max_frames is None or frames < max_frames):
             if session is not None and session.quit:
                 break
+            events = pygame.event.get()
+            for event in events:
+                new = _resized(event, minimum)
+                if new is not None and new.get_size() != picker_layout.size:
+                    screen, stage = new, stage_rect(new.get_size())
+                    layout = Layout(stage.size)
+                    scroll, picker_layout = picker_layout.scroll, PickerLayout(screen.get_size())
+                    picker_layout.scroll = scroll
+                    picker_layout.scroll_by(0, len(picker.cards))
+                    picker_input.layout = picker_layout
+            dt = clock.get_time() / 1000
             if session is None or session.want_tracks:
-                for event in pygame.event.get():
+                for event in events:
                     if event.type == pygame.QUIT:
                         done = True
                     elif picker_input.handle(event) == "back":
@@ -443,10 +495,12 @@ def run_app(make_session: Callable[[str], Session], picker: TrackPicker, session
                     except (ValueError, OSError) as exc:  # e.g. a saved file changed on disk
                         picker.message = f"Could not start this track: {exc}"
                 else:
+                    mouse = pygame.mouse.get_pos() if pygame.mouse.get_focused() else None
+                    picker_layout.update_hover(picker, mouse, dt)
                     render_picker(screen, picker, picker_layout)
                 fps = PICKER_FPS
             else:
-                _race_frame(screen, session, layout, pygame.event.get())
+                _race_frame(screen, session, layout, events, stage, dt)
                 fps = session.fps
             pygame.display.flip()
             clock.tick(fps)

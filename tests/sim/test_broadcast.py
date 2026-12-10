@@ -213,3 +213,61 @@ def test_hovered_menu_button_is_brighter():
         return px[rect.top:rect.bottom, rect.left:rect.right].mean()
 
     assert mean(after, b.move(0, -lift)) > mean(before, b) + 3
+
+
+def scripted(monkeypatch, frames):
+    """Replace the window's events: frame i gets frames[i] (then nothing)."""
+    from sim import broadcast
+    queue = list(frames)
+    monkeypatch.setattr(broadcast.pygame.event, "get", lambda: queue.pop(0) if queue else [])
+
+
+def resize(w, h):
+    return pygame.event.Event(pygame.VIDEORESIZE, size=(w, h), w=w, h=h)
+
+
+def left_click(pos):
+    return pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=pos)
+
+
+def test_explicit_size_never_asks_for_the_display_scale(monkeypatch):
+    from sim import broadcast
+
+    def boom():
+        raise AssertionError("asked for the display scale")
+
+    monkeypatch.setattr(broadcast, "display_scale", boom)
+    run_window(Session(sim=FAST), size=(1280, 720), max_frames=3)
+
+
+def test_resize_rebuilds_the_layout_and_clicks_still_land(monkeypatch):
+    b = Layout((1280, 720)).menu_button
+    s = Session(sim=FAST)
+    scripted(monkeypatch, [[resize(1600, 720)], [left_click((160 + b.centerx, b.centery))]])
+    s.close = lambda: None
+    run_window(s, size=(1280, 720), max_frames=4)
+    assert s.menu_open
+
+
+def test_click_in_the_side_bar_does_nothing(monkeypatch):
+    s = Session(sim=FAST)
+    mode = s.mode
+    b = Layout((1280, 720)).menu_button              # where the menu button was before the resize
+    scripted(monkeypatch, [[resize(1600, 720)], [left_click(b.center)]])
+    run_window(s, size=(1280, 720), max_frames=4)
+    assert not s.menu_open and s.mode == mode
+
+
+def test_too_small_snaps_to_the_minimum(monkeypatch):
+    seen = []
+    s = Session(sim=FAST)
+    real_tick = s.tick
+
+    def tick(held):
+        seen.append(pygame.display.get_surface().get_size())
+        return real_tick(held)
+
+    s.tick = tick
+    scripted(monkeypatch, [[resize(300, 900)]])
+    run_window(s, size=(1280, 720), max_frames=4)
+    assert seen[-1] == (640, 900)

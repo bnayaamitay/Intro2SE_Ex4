@@ -237,3 +237,14 @@ def test_narrow_window_keeps_text_in_proportion():
     pygame.init()
     assert PickerLayout((900, 720)).u == 900 / 1280
     assert PickerLayout((1280, 900)).u == 1.0
+
+
+def test_picker_survives_a_resize(tmp_path, monkeypatch):
+    p = picker(tmp_path)
+    new, old = PickerLayout((900, 720)), PickerLayout(SIZE)
+    pos = new.card_rect(3).center
+    assert not old.card_rect(3).collidepoint(pos)           # the old layout would pick another card
+    script(monkeypatch, [[pygame.event.Event(pygame.VIDEORESIZE, size=(900, 720), w=900, h=720)],
+                         [click(pos)]])
+    assert run_app(maker([]), p, size=SIZE, max_frames=4) is None
+    assert p.selected == 3
