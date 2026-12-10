@@ -142,3 +142,33 @@ def test_dashes_far_from_the_edges_midpoint_lower_confidence():
     est = run(finder(), make_bev(P, dash_offset_cm=9.0))
     assert est.confidence == Confidence.DASHES
     assert est.center_offset == pytest.approx(0.0, abs=0.04)       # still the edges' midpoint
+
+
+def tilted(deg, around_cm=P.steer_lookahead_cm):      # turned about the steering point
+    k = math.tan(math.radians(deg))
+    return lambda f: k * (f - around_cm)
+
+
+def test_heading_of_a_straight_lane_is_zero():
+    est = run(finder(), make_bev(P))
+    assert abs(est.heading_deg) < 3
+
+
+@pytest.mark.parametrize("deg", [30.0, -30.0])
+def test_heading_of_a_tilted_lane(deg):
+    est = run(finder(), make_bev(P, center_cm=tilted(deg)))
+    assert est.heading_deg == pytest.approx(deg, abs=3)
+
+
+def test_heading_is_not_smoothed():
+    f = finder()
+    run(f, make_bev(P), times=3)
+    est = run(f, make_bev(P, center_cm=tilted(20.0)))
+    smoothed = math.degrees(math.atan(-np.polyfit(est.center_bev[:, 1], est.center_bev[:, 0], 1)[0]))
+    assert smoothed < 13                                   # the center line is smoothed...
+    assert est.heading_deg == pytest.approx(20.0, abs=3)   # ...the heading is not
+
+
+def test_lost_has_no_heading():
+    est = run(finder(), np.zeros((int(P.bev_length_cm * PPC), W_PX, 3), np.uint8))
+    assert est.confidence == Confidence.LOST and est.heading_deg is None

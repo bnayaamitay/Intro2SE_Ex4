@@ -44,6 +44,8 @@ class LaneEstimate:
     target_cm: Optional[Tuple[float, float]]  # (lateral cm, forward cm) of the steering point
     curvature: float                          # max |curvature| ahead, 1/cm
     road_width_cm: Optional[float]
+    heading_deg: Optional[float] = None       # the lane's direction at the steering point, + = right,
+                                              # from this frame alone (not smoothed); None when lost
 
 
 def _lost(road_width_cm: Optional[float]) -> LaneEstimate:
@@ -579,6 +581,10 @@ class LaneFinder:
         coeffs = np.polyfit(ys, xs, deg)
         if len(coeffs) < p.poly_degree + 1:
             coeffs = np.concatenate([np.zeros(p.poly_degree + 1 - len(coeffs)), coeffs])
+        # the lane's direction from this frame's own points: a straight line through them,
+        # before the smoothing and the jump filter below (they would hide a sudden turn of
+        # the car); BEV x and y share one scale, and forward is up (y falls)
+        heading = math.degrees(math.atan(-np.polyfit(ys, xs, 1)[0])) if len(np.unique(ys)) > 1 else None
 
         # rows whose missing edge is outside the camera's view do not vote:
         # not seeing what the camera cannot see is not a sign of trouble
@@ -608,7 +614,7 @@ class LaneFinder:
         if known_width and reach < p.steer_lookahead_cm:  # the rows do not reach the steering point
             order = np.array([(x, y) for y, x in pts], float)
             extra = self._march(order, edge_px, dash_px, valid, self.width_px)
-        return self._estimate(coeffs, ys, confidence, width_cm, h, w, extra)
+        return self._estimate(coeffs, ys, confidence, width_cm, h, w, extra, heading)
 
     def _to_cm(self, pts: np.ndarray, h: int, w: int) -> np.ndarray:
         """BEV px (x, y) -> (lateral cm, forward cm from the camera)."""
@@ -626,7 +632,8 @@ class LaneFinder:
         k = int(far_enough[0]) if len(far_enough) else int(np.argmax(dist))
         return float(cm[k, 0]), float(cm[k, 1])
 
-    def _estimate(self, coeffs, ys, confidence, width_cm, h, w, extra=None) -> LaneEstimate:
+    def _estimate(self, coeffs, ys, confidence, width_cm, h, w, extra=None,
+                  heading: Optional[float] = None) -> LaneEstimate:
         p = self.p
         top = ys.min()                                    # farthest row with a point
         far_cm = self._forward_of(top, h)
@@ -656,4 +663,5 @@ class LaneFinder:
             target_cm=target,
             curvature=curvature,
             road_width_cm=width_cm,
+            heading_deg=heading,
         )
