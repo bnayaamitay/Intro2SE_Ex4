@@ -169,3 +169,71 @@ def test_mixed_hebrew_and_english_and_numbers_read_correctly():
     assert _display("שלום, עולם") == "םלוע ,םולש"
     assert _display("לוח Pink board") == "Pink board חול"
     assert _display("בְּת") == "תבְּ"                 # a vowel mark stays with its letter
+
+
+def pixels(screen):
+    return pygame.surfarray.array3d(screen).transpose(1, 0, 2).astype(int)
+
+
+def mean_in(px, rect):
+    return px[rect.top:rect.bottom, rect.left:rect.right].mean()
+
+
+def test_hovered_card_lifts_and_brightens(tmp_path):
+    pygame.init()
+    p, layout = picker(tmp_path), PickerLayout(SIZE)
+    before = pygame.Surface(SIZE)
+    render_picker(before, p, layout)
+    thumb2, thumb0 = layout.thumb_rect(2), layout.thumb_rect(0)
+    layout.update_hover(p, layout.card_rect(2, lifted=False).center, 1.0)
+    assert layout.card_rect(2).top == layout.card_rect(2, lifted=False).top - round(6 * layout.u)
+    after = pygame.Surface(SIZE)
+    render_picker(after, p, layout)
+    assert mean_in(pixels(after), layout.thumb_rect(2)) > mean_in(pixels(before), thumb2) + 5
+    assert mean_in(pixels(after), thumb0) < mean_in(pixels(before), thumb0) - 5
+
+
+def test_mouse_away_settles_back(tmp_path):
+    p, layout = picker(tmp_path), PickerLayout(SIZE)
+    layout.update_hover(p, layout.card_rect(2, lifted=False).center, 1.0)
+    layout.update_hover(p, None, 1.0)
+    assert layout.cards_hover.any() == 0 and layout.buttons_hover.any() == 0
+    assert layout.card_rect(2) == layout.card_rect(2, lifted=False)
+
+
+def test_no_hover_behind_a_dialog(tmp_path):
+    p, layout = picker(tmp_path), PickerLayout(SIZE)
+    p.begin_save()
+    layout.update_hover(p, layout.card_rect(2, lifted=False).center, 1.0)
+    layout.update_hover(p, layout.race_button.center, 1.0)
+    assert layout.cards_hover.any() == 0 and layout.buttons_hover.any() == 0
+
+
+def test_hovered_button_is_brighter(tmp_path):
+    pygame.init()
+    p, layout = picker(tmp_path), PickerLayout(SIZE)
+    before = pygame.Surface(SIZE)
+    render_picker(before, p, layout)
+    layout.update_hover(p, layout.race_button.center, 1.0)
+    assert layout.buttons_hover.value(("race", -1)) == 1
+    after = pygame.Surface(SIZE)
+    render_picker(after, p, layout)
+    inner = layout.race_button.inflate(-20, -16)
+    assert mean_in(pixels(after), inner.move(0, -round(2 * layout.u))) > mean_in(pixels(before), inner)
+
+
+def test_cards_have_a_shadow(tmp_path):
+    from sim.look import ASPHALT
+    pygame.init()
+    p, layout = picker(tmp_path), PickerLayout(SIZE)
+    screen = pygame.Surface(SIZE)
+    render_picker(screen, p, layout)
+    r = layout.card_rect(0)
+    below = screen.get_at((r.centerx, r.bottom + round(3 * layout.u)))
+    assert sum(below[:3]) < sum(ASPHALT) - 6
+
+
+def test_narrow_window_keeps_text_in_proportion():
+    pygame.init()
+    assert PickerLayout((900, 720)).u == 900 / 1280
+    assert PickerLayout((1280, 900)).u == 1.0

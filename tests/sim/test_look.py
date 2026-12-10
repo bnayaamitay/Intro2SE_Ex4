@@ -48,8 +48,11 @@ def test_tint_keeps_the_corners():
     s = pygame.Surface((100, 60))
     s.fill((100, 100, 100))
     tint(s, pygame.Rect(0, 0, 100, 60), 20, 0.15)
-    assert s.get_at((50, 30))[0] > 120
+    assert s.get_at((50, 30))[0] == pytest.approx(115, abs=2)          # times 1.15, like CSS brightness
     assert tuple(s.get_at((0, 0)))[:3] == (100, 100, 100)
+    s.fill((20, 20, 20))
+    tint(s, pygame.Rect(0, 0, 100, 60), 20, 0.15)
+    assert s.get_at((50, 30))[0] == pytest.approx(23, abs=2)           # a dark panel stays dark
     s.fill((100, 100, 100))
     tint(s, pygame.Rect(0, 0, 100, 60), 20, -0.28)
     assert s.get_at((50, 30))[0] == pytest.approx(72, abs=2)
@@ -62,3 +65,12 @@ def test_smooth_round_rect_has_soft_corners():
     assert surf.get_at((50, 30))[3] == 255
     corner = [surf.get_at((x, y))[3] for x in range(20) for y in range(20)]
     assert any(0 < a < 255 for a in corner)
+
+
+def test_tint_on_a_rect_partly_outside_the_surface():
+    pygame.init()
+    s = pygame.Surface((100, 60))
+    s.fill((100, 100, 100))
+    tint(s, pygame.Rect(50, -30, 100, 60), 10, 0.15)
+    assert s.get_at((70, 10))[0] == pytest.approx(115, abs=2)
+    tint(s, pygame.Rect(50, -30, 100, 60), 10, -0.28)

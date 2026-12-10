@@ -152,13 +152,21 @@ def _tint_layer(size: Tuple[int, int], radius: int, level: int, add: bool) -> py
 
 
 def tint(surface: pygame.Surface, rect: pygame.Rect, radius: int, amount: float) -> None:
-    """Lighten (amount > 0: add amount x 255) or darken (amount < 0: times 1 + amount)
-    the rounded rect on the surface. Pixels outside its corners do not change."""
-    if rect.w <= 0 or rect.h <= 0 or abs(amount) < 1 / 128:
+    """Make the rounded rect on the surface brighter or darker: every pixel times
+    1 + amount (like CSS brightness), so a dark panel stays dark and a picture lights up.
+    Pixels outside its corners do not change."""
+    shown = rect.clip(surface.get_rect())
+    if shown.w <= 0 or shown.h <= 0 or abs(amount) < 1 / 128:
         return
+    offset = (rect.left - shown.left, rect.top - shown.top)
     if amount > 0:
-        level = min(255, round(amount * 255 / 2) * 2)
-        surface.blit(_tint_layer(rect.size, radius, level, True), rect, special_flags=pygame.BLEND_RGB_ADD)
+        # the pixels times amount (zero outside the corners), added back on top
+        level = min(255, round(amount * 256 / 2) * 2)
+        extra = surface.subsurface(shown).copy()
+        extra.blit(_tint_layer(rect.size, radius, level, True), offset, special_flags=pygame.BLEND_RGB_MULT)
+        surface.blit(extra, shown, special_flags=pygame.BLEND_RGB_ADD)
     else:
-        level = max(0, min(255, round((1 + amount) * 255 / 2) * 2))
-        surface.blit(_tint_layer(rect.size, radius, level, False), rect, special_flags=pygame.BLEND_RGB_MULT)
+        level = max(0, min(255, round((1 + amount) * 256 / 2) * 2))
+        layer = _tint_layer(rect.size, radius, level, False)
+        surface.blit(layer, shown, area=pygame.Rect(-offset[0], -offset[1], shown.w, shown.h),
+                     special_flags=pygame.BLEND_RGB_MULT)
