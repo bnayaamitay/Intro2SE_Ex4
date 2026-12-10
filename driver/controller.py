@@ -20,16 +20,23 @@ so the lane estimate suddenly jumps toward "straight" (or is lost). If that
 happens while we are already in a tight turn, keep turning the same way, a
 little harder each frame and slowly, until the lane agrees again, both edges
 are seen, or a short time passes.
+
+A push: if the lane turns more within a short window than the car's own commands
+explain (someone turned the car), the controller stops trusting a single edge line
+(it may be the road seen from outside) until the dashed center line or both edges
+are back for a few frames.
 """
 
 from __future__ import annotations
 
 import math
 from collections import deque
+from dataclasses import replace
 from typing import Deque, Optional, Tuple
 
 import numpy as np
 
+from core import car_specs
 from core.controls import WHEEL_CENTER, WHEEL_MAX, Command
 from driver.lane import Confidence, LaneEstimate
 from driver.params import Params
@@ -78,6 +85,9 @@ class Controller:
         self._carry = 0.0           # frames left of it
         self._last_t: Optional[float] = None
         self._dts: Deque[float] = deque(maxlen=9)
+        self._doubting = False      # after a push: one edge line counts as lost
+        self._trusted = 0           # frames in a row at DASHES or better
+        self._jolt: Deque[Tuple[float, Optional[float], float]] = deque()   # (t, heading, own yaw deg)
 
     @property
     def in_turn_memory(self) -> bool:
@@ -88,6 +98,11 @@ class Controller:
         """Backing up along the way we came."""
         return self._rewinding
 
+    @property
+    def doubting(self) -> bool:
+        """A push was noticed: a single edge line is not trusted until the road is clearly back."""
+        return self._doubting
+
     def forget_motion(self, running: Command) -> None:
         """Someone else drove the car (manual, a pause, a put-back): the history is not
         its path any more. Drop it, end a rewind or a memory mode, and go on from the
@@ -97,7 +112,68 @@ class Controller:
         self._entry, self._carry = None, 0.0
         self.lost_since, self.good_frames = None, 0
         self.turn_since, self.tight_frames, self.turn_blocked = None, 0, False
+        self._doubting, self._trusted = False, 0
+        self._jolt.clear()
         self.last = Command(wheel=running.wheel, speed=max(0.0, running.speed))
+
+    # --- a push ----------------------------------------------------------------------
+
+    def _own_yaw(self, dt: float) -> float:
+        """Degrees the car turned (+ right) over dt under the command in force (self.last)."""
+        v = self.last.speed / 100 * car_specs.MAX_SPEED_CM_S
+        steer = math.radians((self.last.wheel - WHEEL_CENTER) / (WHEEL_MAX - WHEEL_CENTER)
+                             * car_specs.MAX_STEER_DEG)
+        return math.degrees(v / car_specs.WHEELBASE_CM * math.tan(steer) * dt)
+
+    def _jolt_check(self, lane: LaneEstimate, t: float) -> bool:
+        """True (and doubting from now on) if the lane's heading changed, within
+        jolt_window_s, by more than jolt_deg beyond what our own commands could explain.
+        When the car turns right by a, the lane's heading drops by a. The car may turn
+        less than its commands say (a corner the lane follows, slipping wheels), so any
+        change between 0 and -a is explained; only the part outside counts.
+        Off in turn memory (the road after a hairpin comes in at a new angle) and while
+        backing up."""
+        if self.turn_since is not None or self._rewinding:
+            self._jolt.clear()
+            return False
+        dt = t - self._last_t if self._last_t is not None and t > self._last_t else 0.0
+        heading = lane.heading_deg if lane.confidence != Confidence.LOST else None
+        self._jolt.append((t, heading, self._own_yaw(dt)))
+        while self._jolt[0][0] < t - self.p.jolt_window_s - 1e-6:
+            self._jolt.popleft()
+        if heading is None:
+            return False
+        entries = list(self._jolt)
+        seen = [i for i, e in enumerate(entries) if e[1] is not None]
+        if len(seen) < 3:
+            return False
+        # one odd frame is a misreading: the two newest readings must both be unexplained,
+        # against each of the (up to) two oldest ones before them
+        olds, news = seen[:min(2, len(seen) - 2)], seen[-2:]
+        if min(self._unexplained(entries, a, b) for a in olds for b in news) <= self.p.jolt_deg:
+            return False
+        self._doubting, self._trusted = True, 0
+        self._jolt.clear()
+        return True
+
+    @staticmethod
+    def _unexplained(entries, a: int, b: int) -> float:
+        """Degrees of the heading change from entry a to entry b that the commands in
+        between cannot explain (anything between none and all of their turn is explained)."""
+        turned = sum(e[2] for e in entries[a + 1:b + 1])
+        change = entries[b][1] - entries[a][1]
+        lo, hi = sorted((0.0, -turned))
+        return max(lo - change, change - hi, 0.0)
+
+    def _doubt(self, lane: LaneEstimate) -> LaneEstimate:
+        """Count trusted frames (ending the doubt after recover_frames), and while
+        doubting return a single edge line as a lost lane."""
+        self._trusted = self._trusted + 1 if lane.confidence >= Confidence.DASHES else 0
+        if self._doubting and self._trusted >= self.p.recover_frames:
+            self._doubting = False
+        if self._doubting and lane.confidence == Confidence.ONE_EDGE:
+            return replace(lane, confidence=Confidence.LOST)
+        return lane
 
     # --- backing up -------------------------------------------------------------------
 
@@ -198,6 +274,8 @@ class Controller:
 
     def step(self, lane: LaneEstimate, t: float) -> Command:
         """The command for this frame (t = time in seconds)."""
+        self._jolt_check(lane, t)
+        lane = self._doubt(lane)
         if self._last_t is not None and t > self._last_t:
             self._dts.append(t - self._last_t)
         self._last_t = t
