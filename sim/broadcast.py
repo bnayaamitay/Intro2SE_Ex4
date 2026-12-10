@@ -24,17 +24,10 @@ import pygame  # noqa: E402
 
 from driver.overlay import draw_center  # noqa: E402
 from sim.picker import TrackPicker  # noqa: E402
+from sim.look import ASPHALT, CURB, INK, LANE, MUTED, PANEL, PANEL_2, WHITE  # noqa: E402
 from sim.picker_view import PickerInput, PickerLayout, ask_json_file, render_picker  # noqa: E402
 from sim.session import MENU_ITEMS, Action, Held, Session  # noqa: E402
 
-ASPHALT = (43, 49, 64)
-PANEL = (35, 41, 55)
-PANEL_2 = (58, 66, 84)
-CURB = (216, 54, 58)
-WHITE = (255, 255, 255)
-LANE = (255, 210, 63)
-MUTED = (201, 208, 221)
-INK = (29, 34, 48)
 PICKER_FPS = 30
 
 KEYS: Dict[int, Action] = {

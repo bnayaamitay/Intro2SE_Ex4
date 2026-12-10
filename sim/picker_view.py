@@ -22,22 +22,14 @@ import numpy as np  # noqa: E402
 import pygame  # noqa: E402
 
 from sim import library  # noqa: E402
+from sim.look import ASPHALT, CURB, FONTS, INK, LANE, MUTED, PANEL, PANEL_2, WHITE  # noqa: E402
 from sim.draw import render_texture  # noqa: E402
 from sim.picker import COLUMNS, RANDOM_KINDS, Card, TrackPicker  # noqa: E402
 from sim.track import Track, load_track  # noqa: E402
 
-ASPHALT = (43, 49, 64)
-PANEL = (35, 41, 55)
-PANEL_2 = (58, 66, 84)
-CURB = (216, 54, 58)
-WHITE = (255, 255, 255)
-LANE = (255, 210, 63)
-MUTED = (201, 208, 221)
-INK = (29, 34, 48)
 
 DOUBLE_CLICK_MS = 400
 THUMB_PPC = 2.0           # texture pixels per cm for the card pictures
-FONTS = "segoeui,tahoma,dejavusans,arial"   # the first ones found that have Hebrew letters
 
 
 _HEB = "\u0590-\u05ff"                      # Hebrew letters and vowel marks
