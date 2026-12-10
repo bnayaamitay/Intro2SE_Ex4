@@ -91,6 +91,7 @@ class LaneFinder:
         self.prev_ys: Optional[np.ndarray] = None      # ...and the rows of its points
         self.rejected_jumps = 0                 # jumps rejected in a row
         self.odd_widths = 0                     # width measurements ignored in a row
+        self.edge_points: List[Tuple[int, str, float]] = []   # this frame's picked (row, side, x)
 
     # --- helpers -------------------------------------------------------------
 
@@ -430,6 +431,7 @@ class LaneFinder:
         p = self.p
         h, w = valid.shape
         mask = line_mask(bev, valid, p)
+        self.edge_points = []
 
         known_width = self.width_px is not None
         width = self.width_px if known_width else p.startup_width_frac_of_bev * w
@@ -478,6 +480,8 @@ class LaneFinder:
                 else:
                     carried[side] = 0
                 setattr(r, side, pos)
+                if pos is not None:
+                    self.edge_points.append((y, side, pos))
                 seen[side] = seen[side] or pos is not None
                 prev_age = (rows[-1].left_age if side == "left" else rows[-1].right_age) if rows else 0
                 setattr(r, side + "_age", prev_age + 1 if pos is not None else 0)
