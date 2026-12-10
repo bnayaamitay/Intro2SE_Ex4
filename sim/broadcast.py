@@ -143,9 +143,10 @@ def _draw_camera(screen: pygame.Surface, session: Session) -> None:
     if session.last is None:
         screen.fill(ASPHALT)
         return
-    frame = draw_center(session.last.frame, session.last.result)
-    frame = cv2.resize(frame, screen.get_size(), interpolation=cv2.INTER_LINEAR)
-    screen.blit(_to_surface(frame), (0, 0))
+    frame = session.last.frame
+    big = cv2.resize(frame, screen.get_size(), interpolation=cv2.INTER_LINEAR)
+    big = draw_center(big, session.last.result, scale=screen.get_width() / frame.shape[1])
+    screen.blit(_to_surface(big), (0, 0))
 
 
 def _top_texts(session) -> List[str]:

@@ -39,3 +39,10 @@ def test_draw_center_draws_the_steering_dot():
 def test_no_dot_without_a_target():
     out = draw_center(np.zeros((360, 640, 3), np.uint8), result())
     assert not near(out, (58, 54, 216), tol=20).any()
+
+
+def test_draw_center_scales_the_line():
+    out = draw_center(np.zeros((720, 1280, 3), np.uint8), result(), scale=2.0)
+    yellow = near(out, (0, 255, 255))
+    assert yellow[500:700, 600:720].any()
+    assert not yellow[:300].any()

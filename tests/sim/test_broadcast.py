@@ -107,3 +107,21 @@ def test_render_shows_the_off_track_banner_and_exits_chip():
     assert near(px[200:280, 400:880], (216, 54, 58)).mean() > 0.2       # the red banner
     from sim.broadcast import _top_texts
     assert "Exits 1" in _top_texts(s)
+
+
+def test_camera_line_is_drawn_at_window_size(monkeypatch):
+    from sim import broadcast
+    pygame.init()
+    s = Session(sim=FAST)
+    for _ in range(5):
+        s.tick(Held())
+    seen = []
+    real = broadcast.draw_center
+
+    def spy(frame, result, scale=1.0):
+        seen.append((frame.shape[:2], scale))
+        return real(frame, result, scale=scale)
+
+    monkeypatch.setattr(broadcast, "draw_center", spy)
+    render(pygame.Surface((2560, 1440)), s, Layout((2560, 1440)))
+    assert seen == [((1440, 2560), 4.0)]
