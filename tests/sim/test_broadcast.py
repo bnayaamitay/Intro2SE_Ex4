@@ -107,3 +107,187 @@ def test_render_shows_the_off_track_banner_and_exits_chip():
     assert near(px[200:280, 400:880], (216, 54, 58)).mean() > 0.2       # the red banner
     from sim.broadcast import _top_texts
     assert "Exits 1" in _top_texts(s)
+
+
+def test_camera_line_is_drawn_at_window_size(monkeypatch):
+    from sim import broadcast
+    pygame.init()
+    s = Session(sim=FAST)
+    for _ in range(5):
+        s.tick(Held())
+    seen = []
+    real = broadcast.draw_center
+
+    def spy(frame, result, scale=1.0):
+        seen.append((frame.shape[:2], scale))
+        return real(frame, result, scale=scale)
+
+    monkeypatch.setattr(broadcast, "draw_center", spy)
+    render(pygame.Surface((2560, 1440)), s, Layout((2560, 1440)))
+    assert seen == [((1440, 2560), (4.0, 4.0))]
+
+
+@pytest.mark.parametrize("size", [(1280, 720), (2560, 1440)])
+@pytest.mark.parametrize("wheel", [0, 50, 100])
+def test_wheel_caption_is_inside_the_circle(size, wheel):
+    from core.controls import Command
+    from sim.broadcast import _draw_gauges
+    pygame.init()
+    s = Session(sim=FAST)
+    s.wanted = Command(wheel, 30)
+    layout = Layout(size)
+    rect = _draw_gauges(pygame.Surface(size), s, layout)
+    g = layout.wheel_gauge
+    for corner in (rect.topleft, rect.topright, rect.bottomleft, rect.bottomright):
+        assert np.hypot(corner[0] - g.centerx, corner[1] - g.centery) <= g.w / 2
+
+
+def test_gauge_edges_are_smooth():
+    pygame.init()
+    size = (2560, 1440)
+    screen, layout = pygame.Surface(size), Layout(size)
+    render(screen, Session(sim=FAST), layout)                # no camera yet: a flat background
+    px = pygame.surfarray.array3d(screen).transpose(1, 0, 2)
+    g = layout.speed_gauge
+    d = np.arange(-6, 4) + g.w / 2                       # along the 45 degree line, across the edge
+    rows = np.round(g.centery + d / np.sqrt(2)).astype(int)
+    cols = np.round(g.centerx - d / np.sqrt(2)).astype(int)
+    edge = px[rows, cols]
+    assert len(np.unique(edge, axis=0)) >= 3
+
+
+def test_chips_let_the_camera_show_through():
+    from dataclasses import replace
+    from sim.broadcast import _draw_camera, _draw_top
+    pygame.init()
+    s = Session(sim=FAST)
+    for _ in range(3):
+        s.tick(Held())
+    layout, seen = Layout((1280, 720)), []
+    for value in (0, 255):
+        s.last = replace(s.last, frame=np.full_like(s.last.frame, value))
+        screen = pygame.Surface((1280, 720))
+        _draw_camera(screen, s)
+        boxes = _draw_top(screen, s, layout)
+        seen.append(tuple(screen.get_at((boxes[0].centerx, boxes[0].top + 2)))[:3])
+    assert seen[0] != seen[1]
+
+
+def test_race_window_uses_the_shared_font():
+    from sim.look import FONTS
+    pygame.init()
+    assert Layout((1280, 720)).font.size("Lap 1") == pygame.font.SysFont(FONTS, 20, bold=True).size("Lap 1")
+
+
+def test_hover_target_has_no_side_effect():
+    pygame.init()
+    s, layout = Session(sim=FAST), Layout((1280, 720))
+    s.handle(Action.TOGGLE_MENU)
+    assert s.menu_index == 0
+    assert layout.hover_target(s, layout.menu_items[2].center) == ("item", 2)
+    assert s.menu_index == 0
+
+
+def test_mode_switch_is_not_hovered_behind_the_menu():
+    pygame.init()
+    s, layout = Session(sim=FAST), Layout((1280, 720))
+    assert layout.hover_target(s, layout.mode_switch.center) == "mode"
+    s.handle(Action.TOGGLE_MENU)
+    assert layout.hover_target(s, layout.mode_switch.center) is None
+    assert layout.hover_target(s, layout.menu_button.center) == "menu"
+
+
+def test_hovered_menu_button_is_brighter():
+    pygame.init()
+    s = Session(sim=FAST)
+    before, after = pygame.Surface((1280, 720)), pygame.Surface((1280, 720))
+    layout = Layout((1280, 720))
+    render(before, s, layout)
+    layout.update_hover(s, layout.menu_button.center, 1.0)
+    render(after, s, layout)
+    lift = round(2 * layout.u)
+    b = layout.menu_button
+
+    def mean(screen, rect):
+        px = pygame.surfarray.array3d(screen).transpose(1, 0, 2).astype(int)
+        return px[rect.top:rect.bottom, rect.left:rect.right].mean()
+
+    assert mean(after, b.move(0, -lift)) > mean(before, b) + 3
+
+
+def scripted(monkeypatch, frames):
+    """Replace the window's events: frame i gets frames[i] (then nothing)."""
+    from sim import broadcast
+    queue = list(frames)
+    monkeypatch.setattr(broadcast.pygame.event, "get", lambda: queue.pop(0) if queue else [])
+
+
+def resize(w, h):
+    return pygame.event.Event(pygame.VIDEORESIZE, size=(w, h), w=w, h=h)
+
+
+def left_click(pos):
+    return pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=pos)
+
+
+def test_explicit_size_never_asks_for_the_display_scale(monkeypatch):
+    from sim import broadcast
+
+    def boom():
+        raise AssertionError("asked for the display scale")
+
+    monkeypatch.setattr(broadcast, "display_scale", boom)
+    run_window(Session(sim=FAST), size=(1280, 720), max_frames=3)
+
+
+def test_resize_rebuilds_the_layout_and_clicks_still_land(monkeypatch):
+    b = Layout((1280, 720)).menu_button
+    s = Session(sim=FAST)
+    scripted(monkeypatch, [[resize(1600, 720)], [left_click((160 + b.centerx, b.centery))]])
+    s.close = lambda: None
+    run_window(s, size=(1280, 720), max_frames=4)
+    assert s.menu_open
+
+
+def test_click_in_the_side_bar_does_nothing(monkeypatch):
+    s = Session(sim=FAST)
+    mode = s.mode
+    b = Layout((1280, 720)).menu_button              # where the menu button was before the resize
+    scripted(monkeypatch, [[resize(1600, 720)], [left_click(b.center)]])
+    run_window(s, size=(1280, 720), max_frames=4)
+    assert not s.menu_open and s.mode == mode
+
+
+def test_too_small_snaps_to_the_minimum(monkeypatch):
+    seen = []
+    s = Session(sim=FAST)
+    real_tick = s.tick
+
+    def tick(held):
+        seen.append(pygame.display.get_surface().get_size())
+        return real_tick(held)
+
+    s.tick = tick
+    scripted(monkeypatch, [[resize(300, 900)]])
+    run_window(s, size=(1280, 720), max_frames=4)
+    assert seen[-1] == (640, 900)
+
+
+def test_camera_line_follows_a_frame_that_is_not_16_9(monkeypatch):
+    from dataclasses import replace
+    from sim import broadcast
+    pygame.init()
+    s = Session(sim=FAST)
+    for _ in range(3):
+        s.tick(Held())
+    s.last = replace(s.last, frame=np.zeros((480, 640, 3), np.uint8))    # a 4:3 camera
+    seen = []
+    real = broadcast.draw_center
+
+    def spy(frame, result, scale=1.0):
+        seen.append(scale)
+        return real(frame, result, scale=scale)
+
+    monkeypatch.setattr(broadcast, "draw_center", spy)
+    render(pygame.Surface((1280, 720)), s, Layout((1280, 720)))
+    assert seen == [(2.0, 1.5)]

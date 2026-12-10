@@ -22,22 +22,20 @@ import numpy as np  # noqa: E402
 import pygame  # noqa: E402
 
 from sim import library  # noqa: E402
+from sim.look import (ASPHALT, BUTTON_LIFT, BUTTON_LIGHT, BUTTON_LIGHT_DARK, BUTTON_LIGHT_ON,  # noqa: E402
+                      CURB, FONTS, INK, LANE, MUTED, PANEL, PANEL_2, WHITE, Hover, brighten, round_rect,
+                      shadow, smooth_ring, tint)
 from sim.draw import render_texture  # noqa: E402
 from sim.picker import COLUMNS, RANDOM_KINDS, Card, TrackPicker  # noqa: E402
 from sim.track import Track, load_track  # noqa: E402
 
-ASPHALT = (43, 49, 64)
-PANEL = (35, 41, 55)
-PANEL_2 = (58, 66, 84)
-CURB = (216, 54, 58)
-WHITE = (255, 255, 255)
-LANE = (255, 210, 63)
-MUTED = (201, 208, 221)
-INK = (29, 34, 48)
 
 DOUBLE_CLICK_MS = 400
 THUMB_PPC = 2.0           # texture pixels per cm for the card pictures
-FONTS = "segoeui,tahoma,dejavusans,arial"   # the first ones found that have Hebrew letters
+CARD_LIFT = 6             # how far (u) the card under the mouse rises
+CARD_LIGHT = 0.15         # ... and how much brighter it gets
+RING_GAP = 3              # the selected card's ring: its distance (u) from the card
+RING_WIDTH = 2.5          # ... and its width (u)
 
 
 _HEB = "\u0590-\u05ff"                      # Hebrew letters and vowel marks
@@ -64,7 +62,9 @@ def _display(text: str) -> str:
 # --- card pictures ------------------------------------------------------------------
 
 _tracks: Dict[object, Tuple[Optional[Track], List[str]]] = {}
-_thumbs: Dict[object, np.ndarray] = {}
+_sheets: Dict[object, np.ndarray] = {}
+_thumbs: Dict[object, Tuple[np.ndarray, np.ndarray]] = {}   # (sheet, picture), by sheet and size
+CACHE_SIZE = 64
 
 
 def _key(picker: TrackPicker, card: Card):
@@ -93,15 +93,31 @@ def card_track(picker: TrackPicker, card: Card) -> Tuple[Optional[Track], List[s
     return _tracks[key]
 
 
-def thumbnail(track: Track, size: Tuple[int, int]) -> np.ndarray:
-    """The track's sheet from above, fitted into size (w, h) on the panel colour (BGR)."""
+def _sheet(track: Track) -> np.ndarray:
+    """The track's sheet from above (BGR), drawn once per track."""
     key = (str(track.name), track.style, track.floor, track.center_line, track.sheet_cm,
-           hash(track.points.tobytes()), hash(track.widths.tobytes()), size)
-    if key not in _thumbs:
+           hash(track.points.tobytes()), hash(track.widths.tobytes()))
+    if key not in _sheets:
         tex = render_texture(track, ppc=THUMB_PPC)
         w_cm, h_cm = track.sheet_cm
         (x0, y0), (x1, y1) = np.round(tex.world_to_px(np.array([[0.0, 0.0], [w_cm, h_cm]]))).astype(int)
-        sheet = tex.image[max(0, y0):y1, max(0, x0):x1]
+        _sheets[key] = tex.image[max(0, y0):y1, max(0, x0):x1]
+        _trim(_sheets)
+    return _sheets[key]
+
+
+def _trim(cache: dict) -> None:
+    """Forget the oldest entries past CACHE_SIZE (dragging the window makes many sizes)."""
+    while len(cache) > CACHE_SIZE:
+        cache.pop(next(iter(cache)))
+
+
+def thumbnail(track: Track, size: Tuple[int, int]) -> np.ndarray:
+    """The track's sheet from above, fitted into size (w, h) on the panel colour (BGR)."""
+    sheet = _sheet(track)
+    key = (id(sheet), size)
+    hit = _thumbs.get(key)
+    if hit is None or hit[0] is not sheet:
         sh, sw = sheet.shape[:2]
         scale = min(size[0] / sw, size[1] / sh)
         tw, th = max(1, round(sw * scale)), max(1, round(sh * scale))
@@ -110,8 +126,21 @@ def thumbnail(track: Track, size: Tuple[int, int]) -> np.ndarray:
         out[:] = PANEL[::-1]
         top, left = (size[1] - th) // 2, (size[0] - tw) // 2
         out[top:top + th, left:left + tw] = small
-        _thumbs[key] = out
-    return _thumbs[key]
+        hit = _thumbs[key] = (sheet, out)
+        _trim(_thumbs)
+    return hit[1]
+
+
+_surfaces: Dict[int, Tuple[np.ndarray, pygame.Surface]] = {}
+
+
+def _picture_surface(picture: np.ndarray) -> pygame.Surface:
+    """The card picture as a surface, converted once (pictures are cached, so they live on)."""
+    hit = _surfaces.get(id(picture))
+    if hit is None or hit[0] is not picture:
+        hit = _surfaces[id(picture)] = (picture, _to_surface(picture))
+        _trim(_surfaces)
+    return hit[1]
 
 
 def _to_surface(bgr: np.ndarray) -> pygame.Surface:
@@ -127,7 +156,8 @@ class PickerLayout:
     def __init__(self, size: Tuple[int, int]):
         pygame.font.init()
         self.size = w, h = size
-        u = self.u = h / 720
+        u = self.u = min(h / 720, w / 1280)      # text keeps its proportions in a narrow window
+        self.cards_hover, self.buttons_hover = Hover(), Hover()
         m = round(16 * u)
         self.race_button = pygame.Rect(w - m - round(170 * u), m, round(170 * u), round(44 * u))
         top = self.race_button.bottom + m
@@ -147,11 +177,12 @@ class PickerLayout:
         self.small = pygame.font.SysFont(FONTS, round(16 * u))
         self.plus = pygame.font.SysFont(FONTS, round(90 * u), bold=True)
 
-    # card parts, all scrolled
-    def card_rect(self, i: int) -> pygame.Rect:
+    # card parts, all scrolled; a card under the mouse is lifted, and its parts with it
+    def card_rect(self, i: int, lifted: bool = True) -> pygame.Rect:
         row, col = divmod(i, COLUMNS)
+        lift = round(CARD_LIFT * self.u * self.cards_hover.value(i)) if lifted else 0
         return pygame.Rect(self.grid.left + col * (self.card_w + self.gap),
-                           self.grid.top + row * (self.card_h + self.gap) - self.scroll,
+                           self.grid.top + row * (self.card_h + self.gap) - self.scroll - lift,
                            self.card_w, self.card_h)
 
     def thumb_rect(self, i: int) -> pygame.Rect:
@@ -192,6 +223,20 @@ class PickerLayout:
         elif r.bottom > self.grid.bottom:
             self.scroll += r.bottom - self.grid.bottom
         self.scroll = max(0, self.scroll)
+
+    def update_hover(self, picker: TrackPicker, pos: Optional[Tuple[int, int]], dt: float) -> None:
+        """Move the hover animations dt seconds toward what is under the mouse at pos
+        (None: the mouse is outside the window). Cards do not react behind a dialog."""
+        card = button = None
+        if pos is not None:
+            if picker.naming is None and picker.confirm_delete is None and self.grid.collidepoint(pos):
+                card = next((i for i in range(len(picker.cards))
+                             if self.card_rect(i, lifted=False).collidepoint(pos)), None)
+            what = self.hit(picker, pos)
+            if what is not None and what[0] not in ("card", "add"):
+                button = what
+        self.cards_hover.update(card, dt)
+        self.buttons_hover.update(button, dt)
 
     def hit(self, picker: TrackPicker, pos: Tuple[int, int]) -> Optional[Tuple[str, int]]:
         """What a left click at pos hits: ("card", i), ("kind", k), ("new", i), ("save", i),
@@ -355,8 +400,12 @@ def _fit(font, text: str, width: int) -> str:
     return text + "..."
 
 
-def _button(screen, layout, rect, label, on=False) -> None:
-    pygame.draw.rect(screen, LANE if on else PANEL_2, rect, border_radius=round(8 * layout.u))
+def _button(screen, layout, rect, label, on=False, key=None) -> None:
+    """A button; the one under the mouse (its hover key) rises and gets brighter."""
+    t = layout.buttons_hover.value(key) if key is not None else 0.0
+    rect = rect.move(0, -round(BUTTON_LIFT * layout.u * t))
+    color = brighten(LANE, BUTTON_LIGHT_ON * t) if on else brighten(PANEL_2, BUTTON_LIGHT * t)
+    round_rect(screen, color, rect, round(8 * layout.u))
     _text(screen, layout.small, label, INK if on else WHITE, center=rect.center)
 
 
@@ -370,7 +419,11 @@ def _draw_card(screen, picker: TrackPicker, layout: PickerLayout, i: int) -> Non
     u, card = layout.u, picker.cards[i]
     r = layout.card_rect(i)
     selected = i == picker.selected
-    pygame.draw.rect(screen, PANEL, r, border_radius=round(12 * u))
+    lift = layout.cards_hover.value(i)
+    radius, blur = round(12 * u), round(10 * u)
+    soft = shadow(r.size, radius, blur)
+    screen.blit(soft, (r.left - blur, r.top - blur + round((4 + 4 * lift) * u)))
+    round_rect(screen, PANEL, r, radius)
     if card.kind == "add":
         pygame.draw.rect(screen, PANEL_2, r, max(2, round(3 * u)), border_radius=round(12 * u))
         _text(screen, layout.plus, "+", LANE, center=(r.centerx, r.centery - round(20 * u)))
@@ -386,7 +439,7 @@ def _draw_card(screen, picker: TrackPicker, layout: PickerLayout, i: int) -> Non
             except Exception as exc:            # a file that loads but cannot be drawn
                 track, warnings = None, [f"cannot draw this track ({exc})"]
         if picture is not None:
-            screen.blit(_to_surface(picture), t)
+            screen.blit(_picture_surface(picture), t)
         else:
             pygame.draw.rect(screen, PANEL_2, t)
         title = card.title
@@ -399,15 +452,22 @@ def _draw_card(screen, picker: TrackPicker, layout: PickerLayout, i: int) -> Non
               topleft=(t.left, t.bottom + round(32 * u)))
         if card.kind == "random":
             for k, rect in enumerate(layout.kind_rects(i)):
-                _button(screen, layout, rect.inflate(-round(4 * u), 0), RANDOM_KINDS[k][0], on=k == picker.random_kind)
-            _button(screen, layout, layout.new_rect(i), "New")
-            _button(screen, layout, layout.save_rect(i), "Save...")
+                _button(screen, layout, rect.inflate(-round(4 * u), 0), RANDOM_KINDS[k][0],
+                        on=k == picker.random_kind, key=("kind", k))
+            _button(screen, layout, layout.new_rect(i), "New", key=("new", i))
+            _button(screen, layout, layout.save_rect(i), "Save...", key=("save", i))
         if card.kind == "saved":
             d = layout.delete_rect(i)
-            pygame.draw.rect(screen, INK, d, border_radius=d.w // 2)
+            dt = layout.buttons_hover.value(("delete", i))
+            d = d.move(0, -round(BUTTON_LIFT * u * dt))
+            round_rect(screen, brighten(INK, BUTTON_LIGHT_DARK * dt), d, d.w // 2)
             _text(screen, layout.font, "x", WHITE, center=d.center)
-    if selected:
-        pygame.draw.rect(screen, LANE, r, max(3, round(4 * u)), border_radius=round(12 * u))
+    if lift > 0:
+        tint(screen, r, radius, CARD_LIGHT * lift)
+    if selected:                                     # a thin yellow ring, a little outside the card
+        gap, width = round(RING_GAP * u), max(2, round(RING_WIDTH * u))
+        ring = r.inflate(2 * (gap + width), 2 * (gap + width))
+        screen.blit(smooth_ring(ring.size, radius + gap + width, width, LANE + (255,)), ring)
 
 
 def _draw_dialog(screen, layout: PickerLayout, title: str, body: str, hint: str, buttons: bool) -> None:
@@ -415,25 +475,27 @@ def _draw_dialog(screen, layout: PickerLayout, title: str, body: str, hint: str,
     dim = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
     dim.fill((0, 0, 0, 150))
     screen.blit(dim, (0, 0))
-    pygame.draw.rect(screen, PANEL, d, border_radius=round(16 * u))
+    round_rect(screen, PANEL, d, round(16 * u))
     _text(screen, layout.title_font, title, WHITE, midtop=(d.centerx, d.top + round(16 * u)))
     box = pygame.Rect(d.left + round(30 * u), d.top + round(70 * u), d.w - round(60 * u), round(48 * u))
     if not buttons:
-        pygame.draw.rect(screen, WHITE, box, border_radius=round(8 * u))
+        round_rect(screen, WHITE, box, round(8 * u))
         _text(screen, layout.font, _fit(layout.font, body, box.w - round(20 * u)) + "|", INK,
               midleft=(box.left + round(10 * u), box.centery))
         _text(screen, layout.small, hint, MUTED, midtop=(d.centerx, box.bottom + round(16 * u)))
     else:
         _text(screen, layout.font, _fit(layout.font, body, box.w), WHITE, center=box.center)
-        _button(screen, layout, layout.yes_button, "Delete", on=True)
-        _button(screen, layout, layout.no_button, "Keep")
+        _button(screen, layout, layout.yes_button, "Delete", on=True, key=("yes", -1))
+        _button(screen, layout, layout.no_button, "Keep", key=("no", -1))
 
 
 def render_picker(screen: pygame.Surface, picker: TrackPicker, layout: PickerLayout) -> None:
     """Draw the whole track screen for the picker's current state."""
     u = layout.u
     screen.fill(ASPHALT)
-    screen.set_clip(layout.grid)
+    # room around the grid, so a lifted card and the selection ring are not cut off
+    room = round((CARD_LIFT + RING_GAP + RING_WIDTH) * u) + 2
+    screen.set_clip(layout.grid.inflate(2 * room, 2 * room))
     for i in range(len(picker.cards)):
         if layout.card_rect(i).colliderect(layout.grid):
             _draw_card(screen, picker, layout, i)
@@ -441,8 +503,11 @@ def render_picker(screen: pygame.Surface, picker: TrackPicker, layout: PickerLay
     _text(screen, layout.title_font, "Choose a track", WHITE,
           midleft=(layout.grid.left, layout.race_button.centery))
     can_race = picker.cards[picker.selected].kind != "add"
-    pygame.draw.rect(screen, LANE if can_race else PANEL_2, layout.race_button, border_radius=round(10 * u))
-    _text(screen, layout.font, "Race  >", INK if can_race else MUTED, center=layout.race_button.center)
+    t = layout.buttons_hover.value(("race", -1))
+    race = layout.race_button.move(0, -round(BUTTON_LIFT * u * t))
+    color = brighten(LANE, BUTTON_LIGHT_ON * t) if can_race else brighten(PANEL_2, BUTTON_LIGHT * t)
+    round_rect(screen, color, race, round(10 * u))
+    _text(screen, layout.font, "Race  >", INK if can_race else MUTED, center=race.center)
     bottom = layout.grid.bottom + round(22 * u)
     if picker.message:
         _text(screen, layout.small, picker.message, LANE, midleft=(layout.grid.left, bottom))

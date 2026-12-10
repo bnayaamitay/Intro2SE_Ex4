@@ -169,3 +169,120 @@ def test_mixed_hebrew_and_english_and_numbers_read_correctly():
     assert _display("שלום, עולם") == "םלוע ,םולש"
     assert _display("לוח Pink board") == "Pink board חול"
     assert _display("בְּת") == "תבְּ"                 # a vowel mark stays with its letter
+
+
+def pixels(screen):
+    return pygame.surfarray.array3d(screen).transpose(1, 0, 2).astype(int)
+
+
+def mean_in(px, rect):
+    return px[rect.top:rect.bottom, rect.left:rect.right].mean()
+
+
+def test_hovered_card_lifts_and_brightens(tmp_path):
+    pygame.init()
+    p, layout = picker(tmp_path), PickerLayout(SIZE)
+    before = pygame.Surface(SIZE)
+    render_picker(before, p, layout)
+    thumb2, thumb0 = layout.thumb_rect(2), layout.thumb_rect(0)
+    layout.update_hover(p, layout.card_rect(2, lifted=False).center, 1.0)
+    assert layout.card_rect(2).top == layout.card_rect(2, lifted=False).top - round(6 * layout.u)
+    after = pygame.Surface(SIZE)
+    render_picker(after, p, layout)
+    assert mean_in(pixels(after), layout.thumb_rect(2)) > mean_in(pixels(before), thumb2) + 5
+    assert abs(mean_in(pixels(after), thumb0) - mean_in(pixels(before), thumb0)) < 1    # the others do not dim
+
+
+def test_mouse_away_settles_back(tmp_path):
+    p, layout = picker(tmp_path), PickerLayout(SIZE)
+    layout.update_hover(p, layout.card_rect(2, lifted=False).center, 1.0)
+    layout.update_hover(p, None, 1.0)
+    assert layout.cards_hover.any() == 0 and layout.buttons_hover.any() == 0
+    assert layout.card_rect(2) == layout.card_rect(2, lifted=False)
+
+
+def test_no_hover_behind_a_dialog(tmp_path):
+    p, layout = picker(tmp_path), PickerLayout(SIZE)
+    p.begin_save()
+    layout.update_hover(p, layout.card_rect(2, lifted=False).center, 1.0)
+    layout.update_hover(p, layout.race_button.center, 1.0)
+    assert layout.cards_hover.any() == 0 and layout.buttons_hover.any() == 0
+
+
+def test_hovered_button_is_brighter(tmp_path):
+    pygame.init()
+    p, layout = picker(tmp_path), PickerLayout(SIZE)
+    before = pygame.Surface(SIZE)
+    render_picker(before, p, layout)
+    layout.update_hover(p, layout.race_button.center, 1.0)
+    assert layout.buttons_hover.value(("race", -1)) == 1
+    after = pygame.Surface(SIZE)
+    render_picker(after, p, layout)
+    inner = layout.race_button.inflate(-20, -16)
+    assert mean_in(pixels(after), inner.move(0, -round(2 * layout.u))) > mean_in(pixels(before), inner)
+
+
+def test_cards_have_a_shadow(tmp_path):
+    from sim.look import ASPHALT
+    pygame.init()
+    p, layout = picker(tmp_path), PickerLayout(SIZE)
+    screen = pygame.Surface(SIZE)
+    render_picker(screen, p, layout)
+    r = layout.card_rect(1)                          # not the selected card: its ring is there
+    below = screen.get_at((r.centerx, r.bottom + round(3 * layout.u)))
+    assert sum(below[:3]) < sum(ASPHALT) - 6
+
+
+def test_narrow_window_keeps_text_in_proportion():
+    pygame.init()
+    assert PickerLayout((900, 720)).u == 900 / 1280
+    assert PickerLayout((1280, 900)).u == 1.0
+
+
+def test_picker_survives_a_resize(tmp_path, monkeypatch):
+    p = picker(tmp_path)
+    new, old = PickerLayout((900, 720)), PickerLayout(SIZE)
+    pos = new.card_rect(3).center
+    assert not old.card_rect(3).collidepoint(pos)           # the old layout would pick another card
+    script(monkeypatch, [[pygame.event.Event(pygame.VIDEORESIZE, size=(900, 720), w=900, h=720)],
+                         [click(pos)]])
+    assert run_app(maker([]), p, size=SIZE, max_frames=4) is None
+    assert p.selected == 3
+
+
+def test_a_new_card_size_does_not_draw_the_track_again(monkeypatch):
+    from sim import picker_view
+    calls = []
+    real = picker_view.render_texture
+
+    def counting(track, ppc):
+        calls.append(ppc)
+        return real(track, ppc=ppc)
+
+    monkeypatch.setattr(picker_view, "render_texture", counting)
+    track = load_track("oval")
+    for w in (301, 302, 303):                 # dragging the window: a new size every frame
+        assert thumbnail(track, (w, 200)).shape == (200, w, 3)
+    assert len(calls) <= 1
+
+
+def test_the_picture_caches_stay_small():
+    from sim import picker_view
+    track = load_track("oval")
+    for w in range(100, 400, 2):
+        thumbnail(track, (w, 100))
+    assert len(picker_view._thumbs) <= picker_view.CACHE_SIZE
+
+
+def test_the_selected_card_has_a_thin_ring_around_it(tmp_path):
+    from sim.look import LANE
+    pygame.init()
+    p, layout = picker(tmp_path), PickerLayout((2560, 1440))
+    screen = pygame.Surface((2560, 1440))
+    render_picker(screen, p, layout)
+    r, u = layout.card_rect(p.selected), layout.u
+    gap, width = round(3 * u), max(2, round(2.5 * u))
+    ring = screen.get_at((r.centerx, r.top - gap - width // 2))[:3]
+    edge = screen.get_at((r.centerx, r.top + 1))[:3]
+    assert np.abs(np.array(ring) - LANE).max() < 30          # yellow, just outside the card
+    assert np.abs(np.array(edge) - LANE).max() > 60          # the card's own edge is not yellow
