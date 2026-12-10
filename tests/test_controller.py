@@ -106,7 +106,8 @@ def test_rewind_replays_the_history_backward():
 
 
 def test_faster_history_is_replayed_for_more_frames():
-    c = Controller(replace(P, rewind_speed=7.5, rewind_s=2.0))      # history at 15 %: 2 frames each
+    c = Controller(replace(P, rewind_speed=7.5, rewind_s=2.0,       # history at 15 %: 2 frames each
+                           rewind_max_s=10.0))                     # (no cap: this pins the replay)
     wheels, _, back = lose_the_road(c, [0.5 * (i + 1) for i in range(10)])
     counts = runs([cmd.wheel for cmd in back])
     assert [n for _, n in counts[1:10]] == [2] * 9
@@ -487,3 +488,31 @@ def test_forget_motion_ends_the_ladder():
     assert c.searching and c.doubting
     c.forget_motion(Command(wheel=50, speed=0))
     assert not (c.rewinding or c.searching or c.doubting)
+
+
+# --- fix B: a ladder that fits in the time the race allows ------------------------------
+
+def test_rewind_is_capped():
+    c = Controller(replace(P, speed_table=[[0.0, 70.0], [1.0, 70.0]]))
+    t = drive_at(c, 52, n=60)                                   # about 2 s of history, up to speed 70
+    rows = ladder(c, t=t)
+    rewind = [tt for ph, _, tt in rows if ph == "rewind"]
+    assert rewind and len(rewind) * JDT == pytest.approx(P.rewind_max_s, abs=JDT + 1e-9)
+    assert [ph for ph, _ in runs_of(rows)] == ["memory", "rewind", "back", "search", "stop"]
+
+
+def test_no_rewind_after_a_push():
+    c = Controller(P)
+    rows = ladder(c, t=make_doubt(c))
+    assert [ph for ph, _ in runs_of(rows)] == ["memory", "back", "search", "stop"]
+
+
+def test_no_rewind_after_a_push_without_reverse():
+    c = Controller(P, can_reverse=False)
+    rows = ladder(c, t=make_doubt(c))
+    assert [ph for ph, _ in runs_of(rows)] == ["memory", "search", "stop"]
+
+
+def test_ladder_fits_the_race_limit():
+    p = Params()
+    assert p.memory_timeout_s + p.rewind_max_s + p.back_s + p.search_s <= 5.0

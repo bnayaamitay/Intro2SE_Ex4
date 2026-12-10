@@ -10,7 +10,8 @@ the lane. Speed goes up a little each frame but drops at once.
 Lost the lane: a short ladder, each step tried only if the one before did not find
 the road again (a few good frames in a row: one stop, then normal driving):
 - memory: keep the last wheel and drive slowly;
-- rewind: replay the last commands (rewind_s seconds of them) in reverse order, with
+- rewind: replay the last commands (rewind_s seconds of them, for at most rewind_max_s;
+  none after a push) in reverse order, with
   the same wheel and the speed reversed. Reversing at the same wheel angle goes back
   along the same arc, to where the lane was still seen;
 - back: reverse with the wheel at full lock away from the road's side (the nose
@@ -234,7 +235,10 @@ class Controller:
     def _start_ladder(self, t: float) -> Command:
         self.road_side = self._decide_road_side()
         self._found, self._entry, self._carry = 0, None, 0.0
-        self._enter("rewind" if self.can_reverse else "search", t)
+        # after a push the history was driven before the car was turned: replaying it does
+        # not lead back to the road, so back up turned at once
+        first = "search" if not self.can_reverse else "back" if self._doubting else "rewind"
+        self._enter(first, t)
         return self._ladder_command(t)
 
     def _enter(self, step: str, t: float) -> None:
@@ -244,7 +248,7 @@ class Controller:
         """The command of the current step, moving on to the next one when it is over."""
         p = self.p
         if self._step == "rewind":
-            cmd = self._rewind_step()
+            cmd = self._rewind_step() if t - self._step_since < p.rewind_max_s else None
             if cmd is not None:
                 return cmd
             self._enter("back", t)
