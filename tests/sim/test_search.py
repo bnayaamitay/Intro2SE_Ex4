@@ -50,7 +50,7 @@ def test_bad_search_space_is_a_clean_error(tmp_path, ranges, word):
 def test_the_shipped_search_space_loads():
     sp = SearchSpace.load("params/search_space.json")
     sp.apply(Params(), sp.sample(np.random.default_rng(0)))
-    assert len(sp.names) >= 8
+    assert len(sp.names) >= 8 and {"rewind_s", "rewind_speed"} <= set(sp.names)
 
 
 # --- the search ----------------------------------------------------------------
@@ -74,7 +74,8 @@ def test_search_tries_the_defaults_first_keeps_the_budget_and_finds_the_optimum(
         assert abs(best[n] - opt[n]) <= 0.1 * (sp.ranges[n][1] - sp.ranges[n][0]), (n, best[n])
 
 
-def test_a_race_that_fails_scores_zero(tmp_path):
+def test_a_race_that_fails_scores_crash_score(tmp_path):
+    from sim.search import CRASH_SCORE
     sp = space(tmp_path, {"steer_lookahead_cm": [14, 24]})
     evaluate = parallel_evaluator([Scenario("no_such_track", 0, {})], Params(), sp, workers=1)
-    assert evaluate([{"steer_lookahead_cm": 18.0}]) == [0.0]
+    assert CRASH_SCORE == -10.0 and evaluate([{"steer_lookahead_cm": 18.0}]) == [-10.0]

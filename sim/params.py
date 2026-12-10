@@ -33,13 +33,18 @@ class SimParams:
     speed_noise: float = 0.03           # random part of the speed (fraction)
     car_length_cm: float = car_specs.CAR_LENGTH_CM
     car_width_cm: float = car_specs.CAR_WIDTH_CM
-    reverse_max_pct: float = 30.0       # manual driving only: fastest reverse, % of max_speed_cm_s
+    reverse_max_pct: float = 30.0       # fastest reverse (manual, or the driver backing up), % of max_speed_cm_s
 
     # --- timing ---
     fps: float = car_specs.VIDEO_FPS
     video_delay_frames: int = 3         # camera -> driver
     command_delay_frames: int = 1       # driver -> car
     race_seconds: float = 60.0
+
+    # --- leaving the road ---
+    off_track_penalty_laps: float = 0.25    # taken from the score for each exit
+    return_limit_s: float = 5.0             # an exit this long ends the race (or the marshal puts the car back)
+    back_on_road_s: float = 1.0             # an exit ends after this long back on the road
 
     # --- camera (same model as driver.params._estimated_calibration) ---
     cam_height_cm: float = car_specs.CAMERA_HEIGHT_CM

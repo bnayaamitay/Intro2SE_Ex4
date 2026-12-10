@@ -38,7 +38,7 @@ def _race(task) -> Summary:
     try:
         return run_scenario(params, scenario, seconds)
     except Exception:                                 # a broken race counts as no progress
-        return Summary(0.0, 0, None, 0.0, 1.0, None)
+        return Summary(0.0, 0, None, 0.0, 1.0, None, 0, True, 0.0)
 
 
 def run_benchmark(param_sets: Dict[str, Params], groups: Dict[str, List[Scenario]], workers: int,
@@ -88,17 +88,21 @@ def markdown(results: Dict[str, Dict[str, List[Summary]]],
              videos: Optional[Dict[str, Dict[str, Dict[str, float]]]] = None) -> str:
     """The benchmark tables as Markdown (one per simulator group, one for the videos)."""
     lines = ["# Benchmark", "",
-             "Scenarios the tuner never sees; effects on, camera as calibrated. A race ends at the "
-             "first off-track. *Lapped*: share of races that complete at least one lap.", ""]
+             "Scenarios the tuner never sees; effects on, camera as calibrated. A race goes on after "
+             "leaving the road: each exit costs 0.25 laps, and 5 s off the road ends it. *Score*: laps "
+             "minus the penalties. *Lapped*: share of races that complete at least one lap. *Stuck*: "
+             "share of races that ended off the road.", ""]
     groups = list(next(iter(results.values())))
     for g in groups:
         n = len(next(iter(results.values()))[g])
         lines += [f"## {g} ({n} races)", "",
-                  "| Parameters | Lapped | Mean laps | Best lap (s) | LOST | Mean abs offset |",
-                  "|---|---|---|---|---|---|"]
+                  "| Parameters | Lapped | Score | Mean laps | Exits | Stuck | Best lap (s) | LOST | Mean abs offset |",
+                  "|---|---|---|---|---|---|---|---|---|"]
         for name, by_group in results.items():
             s = by_group[g]
-            lines.append(f"| {name} | {np.mean([x.laps >= 1 for x in s]) * 100:.0f}% | {_fmt([x.progress for x in s])} | "
+            lines.append(f"| {name} | {np.mean([x.laps >= 1 for x in s]) * 100:.0f}% | {_fmt([x.score for x in s])} | "
+                         f"{_fmt([x.progress for x in s])} | {_fmt([x.exits for x in s])} | "
+                         f"{np.mean([x.stuck for x in s]) * 100:.0f}% | "
                          f"{_fmt([x.best_lap for x in s], '{:.1f}')} | {_fmt([x.lost_share * 100 for x in s], '{:.0f}%')} | "
                          f"{_fmt([x.mean_offset for x in s])} |")
         lines.append("")

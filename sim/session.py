@@ -29,7 +29,6 @@ SPEED_STEP = 2.0        # % per frame while W / S is held
 WHEEL_STEP = 4.0        # wheel units per frame while A / D is held, and back to straight
 FIRST_TRACK = "dark_mat"
 MENU_ITEMS = ("Resume", "Restart", "Tracks", "Quit")
-OFF_TRACK_BANNER_S = 1.0
 TRAIL_FRAMES = 75
 
 
@@ -54,7 +53,8 @@ class ManualControl:
 
     def start_from(self, cmd: Command) -> None:
         """Take over from the driver's last command, so the car does not jerk."""
-        self.wheel, self.speed = float(cmd.wheel), float(cmd.speed)
+        self.wheel = float(cmd.wheel)
+        self.speed = max(-self.sim.reverse_max_pct, min(100.0, float(cmd.speed)))
 
     def stop(self) -> None:
         """Throttle to 0 (the car was put back on the road, stopped)."""
@@ -159,6 +159,23 @@ class Session:
     def best_lap(self) -> Optional[float]:
         return min(self.race.lap_times) if self.race.lap_times else None
 
+    @property
+    def exits(self) -> int:
+        """Times the car has left the road this race."""
+        return self.race.exits
+
+    @property
+    def score(self) -> float:
+        """Laps so far minus the exit penalties."""
+        return self.race.result().score
+
+    @property
+    def seconds_to_put_back(self) -> Optional[float]:
+        """While the car is off the road: seconds until the marshal puts it back."""
+        if self.race.off_since is None:
+            return None
+        return max(0.0, self.sim.return_limit_s - (self.clock - self.race.off_since))
+
     # --- the race -----------------------------------------------------------------
 
     def _new_race(self, track: str) -> None:
@@ -173,7 +190,6 @@ class Session:
         self.last: Optional[StepInfo] = None
         self.wanted: Union[Command, ManualCommand] = Command.stop()
         self.trail: Deque[Tuple[float, float]] = deque(maxlen=TRAIL_FRAMES)
-        self.off_track_until = -1.0
         self.paused = self.menu_open = False
         self._held = Held()
 
@@ -189,10 +205,8 @@ class Session:
         info = self.race.step()
         self.last = info
         self.trail.append((info.state.x, info.state.y))
-        if info.off_track:
-            self.off_track_until = self.clock + OFF_TRACK_BANNER_S
-            if self.mode == "manual":
-                self.manual.stop()              # the marshal put the car back, stopped
+        if info.put_back and self.mode == "manual":
+            self.manual.stop()                  # the marshal put the car back, stopped
         if self._recorder is not None:
             self._recorder.write(info.frame, replace(info.result, command=self.wanted), info.t, info.index)
         return info
@@ -228,6 +242,7 @@ class Session:
                 self.manual.start_from(self.last.result.command if self.last else Command.stop())
                 self.mode = "manual"
             else:
+                self.race.driver.forget_motion(Command(self.wanted.wheel, self.wanted.speed))
                 self.mode = "auto"
         elif action == Action.RESTART:
             self._new_race(self.track_name)

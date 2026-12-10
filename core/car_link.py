@@ -34,12 +34,14 @@ class CarLink:
     """Sends the current command to the car, rate_hz times per second."""
 
     def __init__(self, sock=None, address: Tuple[str, int] = (CAR_IP, CONTROL_PORT), rate_hz: float = 20.0,
-                 watchdog_s: float = 0.3, clock: Callable[[], float] = time.monotonic):
+                 watchdog_s: float = 0.3, clock: Callable[[], float] = time.monotonic,
+                 allow_reverse: bool = False):
         self._sock = sock if sock is not None else socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._address = address
         self._period = 1.0 / rate_hz
         self._watchdog_s = watchdog_s
         self._clock = clock
+        self._allow_reverse = allow_reverse      # off: a negative speed is sent as stop
         self._lock = threading.Lock()
         self._command = Command.stop()
         self._set_at: Optional[float] = None
@@ -61,7 +63,7 @@ class CarLink:
         with self._lock:
             fresh = self._set_at is not None and self._clock() - self._set_at <= self._watchdog_s
             cmd = self._command if fresh else Command.stop()
-            self._sendto(build_packet(cmd))
+            self._sendto(build_packet(cmd, self._allow_reverse))
         return cmd
 
     def stop(self) -> None:

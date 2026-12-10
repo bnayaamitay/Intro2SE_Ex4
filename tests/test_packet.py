@@ -77,3 +77,10 @@ def test_speed_to_byte_never_reverses_or_exceeds_max(speed, byte):
 @pytest.mark.parametrize("wheel,byte", [(-30, 0x40), (500, 0xC0)])
 def test_wheel_to_byte_stays_within_lock(wheel, byte):
     assert wheel_to_byte(wheel) == byte
+
+def test_negative_speed_sends_stop_without_allow_reverse():
+    assert speed_to_byte(-25) == 0x80
+
+def test_negative_speed_reverses_with_allow_reverse():
+    assert speed_to_byte(-100, max_byte=0xA0, allow_reverse=True) == 0x60
+    assert speed_to_byte(-50, max_byte=0xA0, allow_reverse=True) == 0x70

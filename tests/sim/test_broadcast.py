@@ -92,3 +92,18 @@ def test_render_car_session_shows_no_video_banner():
 
 def test_space_key_is_emergency_stop():
     assert KEYS[pygame.K_SPACE] == Action.EMERGENCY_STOP
+
+
+def test_render_shows_the_off_track_banner_and_exits_chip():
+    pygame.init()
+    screen = pygame.Surface((1280, 720))
+    s = Session(sim=SimParams(effects=False, race_seconds=20.0))
+    s.handle(Action.TOGGLE_MODE)
+    s.manual.speed = 60.0
+    while not s.last or not s.last.off_track:
+        s.tick(Held(right=True))
+    render(screen, s, Layout((1280, 720)))
+    px = pygame.surfarray.array3d(screen).transpose(1, 0, 2)
+    assert near(px[200:280, 400:880], (216, 54, 58)).mean() > 0.2       # the red banner
+    from sim.broadcast import _top_texts
+    assert "Exits 1" in _top_texts(s)

@@ -8,9 +8,12 @@ Each step is one video frame (1/25 s):
   3. its command reaches the car a frame later (command delay);
   4. the car moves; the race updates progress, laps and off-track.
 
-Modes: "headless" ends the race at the first off-track (laps only count while
-you stay on the track). "marshal" puts the car back on the road and keeps
-going, for watching and manual driving.
+Leaving the road is an exit: it costs off_track_penalty_laps from the score, and
+the race goes on, so the driver may find the road again by itself. An exit ends
+after back_on_road_s back on the road (touching the line again before that is the
+same exit). Progress only counts on the road. After return_limit_s of an exit,
+"headless" ends the race (the car is stuck) and "marshal" puts the car back on
+the road where it left, for watching and manual driving.
 """
 
 from __future__ import annotations
@@ -47,7 +50,10 @@ class StepInfo:
     state: CarState
     progress_cm: float
     laps: int
-    off_track: bool
+    off_track: bool             # off the road this frame
+    exits: int = 0
+    off_since: Optional[float] = None   # start of the current exit (None: no exit)
+    put_back: bool = False      # the marshal put the car back on the road this frame
 
 
 @dataclass
@@ -56,9 +62,11 @@ class RaceResult:
     progress_laps: float
     lap_times: List[float]
     best_lap: Optional[float]
-    off_track: bool
-    off_track_time: Optional[float]
-    off_track_count: int
+    exits: int                       # times the car left the road
+    stuck: bool                      # headless: not back on the road in time, the race ended
+    first_exit_time: Optional[float]
+    score: float                     # progress_laps minus the penalty for each exit
+    off_track_count: int             # frames off the road
     frames: int
     confidence_shares: Dict[str, float]
     mean_abs_offset: Optional[float]
@@ -90,17 +98,37 @@ class Race:
         self.laps = 0
         self.lap_times: List[float] = []
         self._lap_started = 0.0
-        self.off_track = False
-        self.off_track_time: Optional[float] = None
+        self.exits = 0
+        self.off_since: Optional[float] = None
+        self.stuck = False
+        self.first_exit_time: Optional[float] = None
         self.off_track_count = 0
+        self._was_off = False
+        self._back_frames = 0
+        self._exit_s = 0.0
+        self._exit_progress = 0.0
         self._confidence: Counter = Counter()
         self._offsets: List[float] = []
 
     # --- helpers ----------------------------------------------------------------
 
     def _locate(self, point, hint):
+        """(index, s, lateral) within LOCATE_WINDOW_CM of the hint. Beyond the searched
+        part of the track the lateral is the distance to its nearest end, so a point
+        further along the road than the window is never "on the road"."""
         i, s, lat = self.track.locate(point, hint=hint, window_cm=LOCATE_WINDOW_CM)
-        return i, s, lat
+        x, y, _ = self.track.pose_at(s)
+        dist = math.hypot(point[0] - x, point[1] - y)
+        return i, s, math.copysign(max(abs(lat), dist), lat)
+
+    def _follow_off_road(self) -> None:
+        """While off the road but still beside it (riding the edge line, a wide turn),
+        keep locating the car near where it is, so it can come back there. A car
+        further from the road (crossing the floor) leaves the hint where it was."""
+        st = self.car.state
+        i, _, lat = self._locate(np.array([st.x, st.y]), self._hint)
+        if abs(lat) <= self.track.half_width_at(i) + self.track.line_cm / 2 + self.sim.car_length_cm:
+            self._hint = i
 
     def place(self, x: float, y: float, heading: float, progress_cm: Optional[float] = None) -> None:
         """Put the car at a pose, stopped and with straight wheels. With progress_cm,
@@ -111,11 +139,15 @@ class Race:
             self._progress = progress_cm
             self._hint, self._last_s, _ = self._locate(np.array([x, y]), None)
 
-    def _update_progress(self, t: float) -> None:
+    def _update_progress(self, t: float, came_back: bool = False) -> None:
+        """Progress along the track, on the road only: coming back after being off the
+        road, a gain is not counted (a shortcut), a loss is."""
         s_state = self.car.state
         self._hint, s, _ = self._locate(np.array([s_state.x, s_state.y]), self._hint)
         length = self.track.length
         delta = (s - self._last_s + length / 2) % length - length / 2
+        if came_back:
+            delta = min(delta, 0.0)
         self._last_s = s
         self._progress += delta
         done = int(math.floor(self._progress / length))
@@ -132,12 +164,38 @@ class Race:
         return False
 
     def _marshal(self) -> None:
-        """Put the car back on the center line where it left the road."""
-        s_state = self.car.state
-        _, s, _ = self._locate(np.array([s_state.x, s_state.y]), self._hint)
-        x, y, h = self.track.pose_at(s)
+        """Put the car back on the center line where it left the road, stopped."""
+        x, y, h = self.track.pose_at(self._exit_s)
         self.place(x, y, h)
         self._hint, self._last_s, _ = self._locate(np.array([x, y]), None)
+        self._progress = min(self._progress, self._exit_progress)   # that road is driven again
+        self.driver.forget_motion(Command.stop())
+
+    def _judge(self, off: bool, now: float) -> bool:
+        """Count exits and apply the time limit; True if the car was put back."""
+        sim = self.sim
+        if off:
+            self.off_track_count += 1
+            self._back_frames = 0
+            if self.off_since is None:
+                self.exits += 1
+                self.off_since = now
+                self._exit_s = self._last_s
+                self._exit_progress = self._progress
+                if self.first_exit_time is None:
+                    self.first_exit_time = now
+        elif self.off_since is not None:
+            self._back_frames += 1
+            if self._back_frames >= round(sim.back_on_road_s * sim.fps):
+                self.off_since = None
+        if self.off_since is not None and now - self.off_since >= sim.return_limit_s - 1e-9:
+            if self.mode == "headless":
+                self.stuck = True
+            else:
+                self._marshal()
+                self.off_since = None
+                return True
+        return False
 
     # --- the race ---------------------------------------------------------------
 
@@ -145,7 +203,7 @@ class Race:
     def finished(self) -> bool:
         if self.index >= round(self.sim.race_seconds * self.sim.fps):
             return True
-        if self.mode == "headless" and self.off_track:
+        if self.stuck:
             return True
         return self._stop_after is not None and self.laps >= self._stop_after
 
@@ -167,17 +225,17 @@ class Race:
         applied = self._commands.popleft()
 
         self.car.step(applied, dt)
-        self._update_progress(t + dt)
         off = self._is_off_track()
-        if off:
-            self.off_track_count += 1
-            if self.mode == "headless":
-                self.off_track = True
-                self.off_track_time = t + dt
-            else:
-                self._marshal()
+        if not off:
+            self._update_progress(t + dt, came_back=self._was_off)
+        else:
+            self._follow_off_road()
+        self._was_off = off
+        put_back = self._judge(off, t + dt)
+        if put_back:
+            self._was_off = False
         info = StepInfo(self.index, t, seen, result, applied, replace(self.car.state),
-                        self._progress, self.laps, off)
+                        self._progress, self.laps, off, self.exits, self.off_since, put_back)
         self.index += 1
         return info
 
@@ -198,8 +256,10 @@ class Race:
             progress_laps=max(self._progress, 0.0) / self.track.length,
             lap_times=list(self.lap_times),
             best_lap=min(self.lap_times) if self.lap_times else None,
-            off_track=self.off_track,
-            off_track_time=self.off_track_time,
+            exits=self.exits,
+            stuck=self.stuck,
+            first_exit_time=self.first_exit_time,
+            score=max(self._progress, 0.0) / self.track.length - self.sim.off_track_penalty_laps * self.exits,
             off_track_count=self.off_track_count,
             frames=self.index,
             confidence_shares=shares,

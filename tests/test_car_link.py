@@ -159,3 +159,16 @@ def test_a_stream_that_raises_anything_is_opened_again():
     f = cam.latest()
     cam.close()
     assert f.image[0, 0, 0] == 7
+
+
+def test_link_without_allow_reverse_sends_stop_for_reverse():
+    s = FakeSock()
+    link = CarLink(sock=s, clock=lambda: 0.0)
+    link.send(Command(50, -25))
+    link.pump()
+    assert s.sent[-1][0][10] == 0x80
+    s2 = FakeSock()
+    link2 = CarLink(sock=s2, clock=lambda: 0.0, allow_reverse=True)
+    link2.send(Command(50, -25))
+    link2.pump()
+    assert s2.sent[-1][0][10] < 0x80

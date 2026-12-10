@@ -175,6 +175,7 @@ class CarSession:
                 self.manual.start_from(self.last.result.command if self.last else Command.stop())
                 self.mode = "manual"
             else:
+                self.driver.forget_motion(self.wanted)
                 self.mode = "auto"
         elif action == Action.EMERGENCY_STOP:
             self._to_manual_at_rest()

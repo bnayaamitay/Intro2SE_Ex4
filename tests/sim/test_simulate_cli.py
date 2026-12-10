@@ -59,3 +59,8 @@ def test_no_track_opens_the_picker_and_track_starts_a_race(monkeypatch):
     assert make("oval").track_name == "oval"
     assert simulate.main(["--track", "oval"]) == 0
     assert isinstance(calls[-1][2], Session) and calls[-1][2].track_name == "oval"
+
+
+def test_allow_reverse_needs_car():
+    res = run("--allow-reverse")
+    assert res.returncode == 2 and "--allow-reverse needs --car" in res.stderr and "Traceback" not in res.stderr

@@ -41,7 +41,7 @@ def test_resume_takes_saved_scores_instead_of_racing(tmp_path):
     res = subprocess.run([sys.executable, "tune.py", "--budget", "1", "--scenarios", "2", "--seconds", "2",
                           "--workers", "1", "--out", str(out), "--resume"], cwd=ROOT, capture_output=True, text=True)
     assert res.returncode == 0, res.stderr
-    assert "defaults 99.00 laps" in res.stdout
+    assert "defaults score 99.00" in res.stdout
     assert not (tmp_path / "tuned_checkpoint.json").exists()
 
 

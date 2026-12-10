@@ -8,7 +8,12 @@ Speed: fast on straights, slow in sharp turns, slower when we are less sure of
 the lane. Speed goes up a little each frame but drops at once.
 
 Memory mode: if the lane is lost, keep the last wheel and drive slowly; if it
-stays lost for too long, stop. Coming back needs a few good frames in a row.
+stays lost for too long, back up: replay the last commands (rewind_s seconds of
+them) in reverse order, with the same wheel and the speed reversed. Reversing at
+the same wheel angle goes back along the same arc, to where the lane was still
+seen. A few good frames in a row end it (one stop, then normal driving); with
+nothing left to replay, stop. This uses only the camera and our own commands.
+Coming back needs a few good frames in a row.
 
 Turn memory: in a hairpin the road after the turn is out of the camera's view,
 so the lane estimate suddenly jumps toward "straight" (or is lost). If that
@@ -20,7 +25,8 @@ are seen, or a short time passes.
 from __future__ import annotations
 
 import math
-from typing import Optional, Tuple
+from collections import deque
+from typing import Deque, Optional, Tuple
 
 import numpy as np
 
@@ -64,10 +70,68 @@ class Controller:
         self.agree_frames = 0
         self.turn_blocked = False   # after a turn memory, no new one before a normal command
         self.tight_frames = 0       # commands in a row turning tightly the same way
+        self._history: Deque[Command] = deque()   # commands sent moving forward, newest last
+        self._rewinding = False
+        self._rewind_good = 0       # good frames in a row while backing up
+        self._rewind_spent = False  # history used up while lost: no new rewind before a good frame
+        self._entry: Optional[Command] = None     # the history entry being replayed
+        self._carry = 0.0           # frames left of it
+        self._last_t: Optional[float] = None
+        self._dts: Deque[float] = deque(maxlen=9)
 
     @property
     def in_turn_memory(self) -> bool:
         return self.turn_since is not None
+
+    @property
+    def rewinding(self) -> bool:
+        """Backing up along the way we came."""
+        return self._rewinding
+
+    def forget_motion(self, running: Command) -> None:
+        """Someone else drove the car (manual, a pause, a put-back): the history is not
+        its path any more. Drop it, end a rewind or a memory mode, and go on from the
+        command the car was running (never from a reverse)."""
+        self._history.clear()
+        self._rewinding, self._rewind_good, self._rewind_spent = False, 0, False
+        self._entry, self._carry = None, 0.0
+        self.lost_since, self.good_frames = None, 0
+        self.turn_since, self.tight_frames, self.turn_blocked = None, 0, False
+        self.last = Command(wheel=running.wheel, speed=max(0.0, running.speed))
+
+    # --- backing up -------------------------------------------------------------------
+
+    def _frame_dt(self) -> float:
+        return float(np.median(self._dts)) if self._dts else 1.0 / 25
+
+    def _remember(self, cmd: Command) -> None:
+        if cmd.speed <= 0:
+            return
+        self._history.append(cmd)
+        keep = max(1, math.ceil(self.p.rewind_s / self._frame_dt() - 1e-9))
+        while len(self._history) > keep:
+            self._history.popleft()
+
+    def _rewind_step(self) -> Command:
+        """The next backing-up command: the newest history entry, speed reversed. An
+        entry lasts entry.speed / rewind_speed frames (about the same distance)."""
+        while self._carry <= 0:
+            if not self._history:
+                self._rewinding, self._rewind_spent, self._entry = False, True, None
+                return Command.stop()
+            self._entry = self._history.pop()
+            self._carry += self._entry.speed / self.p.rewind_speed
+        self._carry -= 1
+        return Command(wheel=self._entry.wheel, speed=-self.p.rewind_speed)
+
+    def _rewind_frame(self, lane: LaneEstimate) -> Command:
+        self._rewind_good = self._rewind_good + 1 if lane.confidence != Confidence.LOST else 0
+        if self._rewind_good >= self.p.recover_frames:          # the road is back: stop, then drive
+            self._rewinding, self._entry, self._carry = False, None, 0.0
+            self.lost_since, self.good_frames = None, 0
+            self.turn_since, self.tight_frames, self.turn_blocked = None, 0, False
+            return Command.stop()
+        return self._rewind_step()
 
     def _cap(self, confidence: Confidence) -> float:
         if confidence == Confidence.DASHES:
@@ -80,7 +144,12 @@ class Controller:
         """Lane lost (or not back yet): keep the wheel, drive slowly, then stop."""
         if self.lost_since is None:
             self.lost_since = t
-        if t - self.lost_since > self.p.memory_timeout_s or self.last == Command.stop():
+        if t - self.lost_since > self.p.memory_timeout_s:
+            if self._history and not self._rewind_spent:
+                self._rewinding, self._rewind_good, self._carry = True, 0, 0.0
+                return self._rewind_step()
+            return Command.stop()
+        if self.last == Command.stop():
             return Command.stop()
         return Command(wheel=self.last.wheel, speed=min(self.last.speed, self.p.lost_speed))
 
@@ -129,6 +198,20 @@ class Controller:
 
     def step(self, lane: LaneEstimate, t: float) -> Command:
         """The command for this frame (t = time in seconds)."""
+        if self._last_t is not None and t > self._last_t:
+            self._dts.append(t - self._last_t)
+        self._last_t = t
+        if lane.confidence != Confidence.LOST:
+            self._rewind_spent = False
+        if self._rewinding:
+            self.last = self._rewind_frame(lane)
+            return self.last
+        cmd = self._drive(lane, t)
+        if not self._rewinding:
+            self._remember(cmd)
+        return cmd
+
+    def _drive(self, lane: LaneEstimate, t: float) -> Command:
         if self.turn_since is None and self._starts_turn_memory(lane):
             self.turn_since, self.agree_frames = t, 0
             self.turn_wheel = self.turn_start_wheel = self.last.wheel
