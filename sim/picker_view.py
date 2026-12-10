@@ -61,7 +61,9 @@ def _display(text: str) -> str:
 # --- card pictures ------------------------------------------------------------------
 
 _tracks: Dict[object, Tuple[Optional[Track], List[str]]] = {}
-_thumbs: Dict[object, np.ndarray] = {}
+_sheets: Dict[object, np.ndarray] = {}
+_thumbs: Dict[object, Tuple[np.ndarray, np.ndarray]] = {}   # (sheet, picture), by sheet and size
+CACHE_SIZE = 64
 
 
 def _key(picker: TrackPicker, card: Card):
@@ -90,15 +92,31 @@ def card_track(picker: TrackPicker, card: Card) -> Tuple[Optional[Track], List[s
     return _tracks[key]
 
 
-def thumbnail(track: Track, size: Tuple[int, int]) -> np.ndarray:
-    """The track's sheet from above, fitted into size (w, h) on the panel colour (BGR)."""
+def _sheet(track: Track) -> np.ndarray:
+    """The track's sheet from above (BGR), drawn once per track."""
     key = (str(track.name), track.style, track.floor, track.center_line, track.sheet_cm,
-           hash(track.points.tobytes()), hash(track.widths.tobytes()), size)
-    if key not in _thumbs:
+           hash(track.points.tobytes()), hash(track.widths.tobytes()))
+    if key not in _sheets:
         tex = render_texture(track, ppc=THUMB_PPC)
         w_cm, h_cm = track.sheet_cm
         (x0, y0), (x1, y1) = np.round(tex.world_to_px(np.array([[0.0, 0.0], [w_cm, h_cm]]))).astype(int)
-        sheet = tex.image[max(0, y0):y1, max(0, x0):x1]
+        _sheets[key] = tex.image[max(0, y0):y1, max(0, x0):x1]
+        _trim(_sheets)
+    return _sheets[key]
+
+
+def _trim(cache: dict) -> None:
+    """Forget the oldest entries past CACHE_SIZE (dragging the window makes many sizes)."""
+    while len(cache) > CACHE_SIZE:
+        cache.pop(next(iter(cache)))
+
+
+def thumbnail(track: Track, size: Tuple[int, int]) -> np.ndarray:
+    """The track's sheet from above, fitted into size (w, h) on the panel colour (BGR)."""
+    sheet = _sheet(track)
+    key = (id(sheet), size)
+    hit = _thumbs.get(key)
+    if hit is None or hit[0] is not sheet:
         sh, sw = sheet.shape[:2]
         scale = min(size[0] / sw, size[1] / sh)
         tw, th = max(1, round(sw * scale)), max(1, round(sh * scale))
@@ -107,8 +125,21 @@ def thumbnail(track: Track, size: Tuple[int, int]) -> np.ndarray:
         out[:] = PANEL[::-1]
         top, left = (size[1] - th) // 2, (size[0] - tw) // 2
         out[top:top + th, left:left + tw] = small
-        _thumbs[key] = out
-    return _thumbs[key]
+        hit = _thumbs[key] = (sheet, out)
+        _trim(_thumbs)
+    return hit[1]
+
+
+_surfaces: Dict[int, Tuple[np.ndarray, pygame.Surface]] = {}
+
+
+def _picture_surface(picture: np.ndarray) -> pygame.Surface:
+    """The card picture as a surface, converted once (pictures are cached, so they live on)."""
+    hit = _surfaces.get(id(picture))
+    if hit is None or hit[0] is not picture:
+        hit = _surfaces[id(picture)] = (picture, _to_surface(picture))
+        _trim(_surfaces)
+    return hit[1]
 
 
 def _to_surface(bgr: np.ndarray) -> pygame.Surface:
@@ -407,7 +438,7 @@ def _draw_card(screen, picker: TrackPicker, layout: PickerLayout, i: int) -> Non
             except Exception as exc:            # a file that loads but cannot be drawn
                 track, warnings = None, [f"cannot draw this track ({exc})"]
         if picture is not None:
-            screen.blit(_to_surface(picture), t)
+            screen.blit(_picture_surface(picture), t)
         else:
             pygame.draw.rect(screen, PANEL_2, t)
         title = card.title

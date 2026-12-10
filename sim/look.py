@@ -149,10 +149,20 @@ def shadow(size: Tuple[int, int], radius: int, blur: int, alpha: int = 110) -> p
 
 @lru_cache(maxsize=256)
 def _tint_layer(size: Tuple[int, int], radius: int, level: int, add: bool) -> pygame.Surface:
-    base = pygame.Surface(size)
-    base.fill((0, 0, 0) if add else (255, 255, 255))
-    base.blit(smooth_round_rect(size, radius, (level, level, level, 255)), (0, 0))
-    return base
+    """level inside the rounded rect, 0 (add) or 255 (multiply) outside, blended at the
+    corners. Made from one smooth white mask per size, so an animation stays cheap."""
+    layer = pygame.Surface(size)
+    layer.fill((0, 0, 0))
+    layer.blit(smooth_round_rect(size, radius, (255, 255, 255, 255)), (0, 0))    # 255 in, 0 out
+    if add:
+        layer.fill((level,) * 3, special_flags=pygame.BLEND_RGB_MULT)          # level in, 0 out
+    else:
+        layer.fill((255 - level,) * 3, special_flags=pygame.BLEND_RGB_MULT)    # 255 - level in, 0 out
+        white = pygame.Surface(size)
+        white.fill((255, 255, 255))
+        white.blit(layer, (0, 0), special_flags=pygame.BLEND_RGB_SUB)           # level in, 255 out
+        layer = white
+    return layer
 
 
 def tint(surface: pygame.Surface, rect: pygame.Rect, radius: int, amount: float) -> None:

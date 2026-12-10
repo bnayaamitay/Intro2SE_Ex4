@@ -149,7 +149,7 @@ class Layout:
 
 
 def _to_surface(bgr: np.ndarray) -> pygame.Surface:
-    rgb = np.ascontiguousarray(bgr[:, :, ::-1])
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
     return pygame.image.frombuffer(rgb.tobytes(), (rgb.shape[1], rgb.shape[0]), "RGB")
 
 
@@ -174,7 +174,8 @@ def _draw_camera(screen: pygame.Surface, session: Session) -> None:
     frame = session.last.frame
     big = cv2.resize(frame, screen.get_size(), interpolation=cv2.INTER_LINEAR)
     big = draw_center(big, session.last.result, scale=screen.get_width() / frame.shape[1])
-    screen.blit(_to_surface(big), (0, 0))
+    rgb = cv2.cvtColor(big, cv2.COLOR_BGR2RGB)
+    screen.blit(pygame.image.frombuffer(rgb, screen.get_size(), "RGB"), (0, 0))   # no copy: drawn now
 
 
 def _top_texts(session) -> List[str]:
@@ -252,9 +253,10 @@ def _band(surf: pygame.Surface, center, r_out: float, r_in: float, a0: float, a1
     pygame.draw.polygon(surf, color, outer + inner)
 
 
-def _smooth(rect: pygame.Rect, draw: Callable[[pygame.Surface, float], None]) -> pygame.Surface:
-    """draw(surface, k) on a surface k times the rect's size, scaled down: smooth edges."""
-    k = SUPERSAMPLE
+def _smooth(rect: pygame.Rect, draw: Callable[[pygame.Surface, float], None], u: float = 1.0) -> pygame.Surface:
+    """draw(surface, k) on a surface k times the rect's size, scaled down: smooth edges.
+    A big window (u = 2 on a 200% screen) needs less of it: k = 4 at u = 1, 2 at u = 2."""
+    k = max(2, round(SUPERSAMPLE / u))
     big = pygame.Surface((rect.w * k, rect.h * k), pygame.SRCALPHA)
     draw(big, k)
     return pygame.transform.smoothscale(big, rect.size)
@@ -278,7 +280,7 @@ def _draw_gauges(screen: pygame.Surface, session: Session, layout: Layout) -> py
         if frac > 0:
             _band(surf, c, ro, ri, 225, 225 - 270 * frac, CURB if speed < 0 else LANE)
 
-    screen.blit(_smooth(g, speed_face), g)
+    screen.blit(_smooth(g, speed_face, u), g)
     value = f"R {round(-speed)}%" if speed < 0 else f"{round(speed)}%"
     label = layout.value.render(value, True, WHITE)
     screen.blit(label, label.get_rect(center=(g.centerx, g.centery - round(4 * u))))
@@ -306,7 +308,7 @@ def _draw_gauges(screen: pygame.Surface, session: Session, layout: Layout) -> py
         pygame.draw.circle(surf, WHITE, rot(0, 0), ring * k)
         pygame.draw.circle(surf, CURB, rot(0, -rw), 5.5 * u * k)
 
-    screen.blit(_smooth(g, wheel_face), g)
+    screen.blit(_smooth(g, wheel_face, u), g)
     cap = layout.caption.render(f"WHEEL {round(wheel)}%", True, MUTED)
     rect = cap.get_rect(center=(g.centerx, g.centery + round(45 * u)))
     screen.blit(cap, rect)

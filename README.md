@@ -335,6 +335,12 @@ the same delays and car model as the driver's, so driving by hand feels like the
 in Manual the driver keeps running, so the yellow line still shows what it sees. Design:
 [docs/superpowers/specs/2026-12-06-broadcast-window-design.md](docs/superpowers/specs/2026-12-06-broadcast-window-design.md).
 
+The window is drawn at the screen's real pixels, so it stays sharp when Windows scales the
+display (125%, 200%, ...), and it opens at the same size on screen. Drag its edges to resize
+it: the race keeps its 16:9 shape (with bars at the sides when needed), and the track screen
+fills the window. Design:
+[docs/superpowers/specs/2026-12-10-sim-visual-polish-design.md](docs/superpowers/specs/2026-12-10-sim-visual-polish-design.md).
+
 ## Simulator: choosing, saving and loading tracks
 
 `python simulate.py` opens on the track screen, a grid of cards. Each card shows the track

@@ -248,3 +248,27 @@ def test_picker_survives_a_resize(tmp_path, monkeypatch):
                          [click(pos)]])
     assert run_app(maker([]), p, size=SIZE, max_frames=4) is None
     assert p.selected == 3
+
+
+def test_a_new_card_size_does_not_draw_the_track_again(monkeypatch):
+    from sim import picker_view
+    calls = []
+    real = picker_view.render_texture
+
+    def counting(track, ppc):
+        calls.append(ppc)
+        return real(track, ppc=ppc)
+
+    monkeypatch.setattr(picker_view, "render_texture", counting)
+    track = load_track("oval")
+    for w in (301, 302, 303):                 # dragging the window: a new size every frame
+        assert thumbnail(track, (w, 200)).shape == (200, w, 3)
+    assert len(calls) <= 1
+
+
+def test_the_picture_caches_stay_small():
+    from sim import picker_view
+    track = load_track("oval")
+    for w in range(100, 400, 2):
+        thumbnail(track, (w, 100))
+    assert len(picker_view._thumbs) <= picker_view.CACHE_SIZE
