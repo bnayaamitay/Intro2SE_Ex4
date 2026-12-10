@@ -207,6 +207,11 @@ class Race:
             return True
         return self._stop_after is not None and self.laps >= self._stop_after
 
+    def push(self, angle_deg: float) -> None:
+        """Turn the car by angle_deg (+ = right), as a bump or a hand would: its place
+        and speed stay, and the driver is not told."""
+        self.car.state.heading += math.radians(angle_deg)
+
     def step(self) -> StepInfo:
         """One frame of the race."""
         dt = 1.0 / self.sim.fps
