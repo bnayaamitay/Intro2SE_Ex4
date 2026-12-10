@@ -147,21 +147,13 @@ def shadow(size: Tuple[int, int], radius: int, blur: int, alpha: int = 110) -> p
     return out
 
 
-@lru_cache(maxsize=256)
-def _tint_layer(size: Tuple[int, int], radius: int, level: int, add: bool) -> pygame.Surface:
-    """level inside the rounded rect, 0 (add) or 255 (multiply) outside, blended at the
-    corners. Made from one smooth white mask per size, so an animation stays cheap."""
+@lru_cache(maxsize=64)
+def _tint_layer(size: Tuple[int, int], radius: int) -> pygame.Surface:
+    """White inside the rounded rect, black outside, blended at the corners: one per
+    size, whatever the amount (a hover animation asks for a new amount every frame)."""
     layer = pygame.Surface(size)
     layer.fill((0, 0, 0))
-    layer.blit(smooth_round_rect(size, radius, (255, 255, 255, 255)), (0, 0))    # 255 in, 0 out
-    if add:
-        layer.fill((level,) * 3, special_flags=pygame.BLEND_RGB_MULT)          # level in, 0 out
-    else:
-        layer.fill((255 - level,) * 3, special_flags=pygame.BLEND_RGB_MULT)    # 255 - level in, 0 out
-        white = pygame.Surface(size)
-        white.fill((255, 255, 255))
-        white.blit(layer, (0, 0), special_flags=pygame.BLEND_RGB_SUB)           # level in, 255 out
-        layer = white
+    layer.blit(smooth_round_rect(size, radius, (255, 255, 255, 255)), (0, 0))
     return layer
 
 
@@ -173,14 +165,9 @@ def tint(surface: pygame.Surface, rect: pygame.Rect, radius: int, amount: float)
     if shown.w <= 0 or shown.h <= 0 or abs(amount) < 1 / 128:
         return
     offset = (rect.left - shown.left, rect.top - shown.top)
-    if amount > 0:
-        # the pixels times amount (zero outside the corners), added back on top
-        level = min(255, round(amount * 256 / 2) * 2)
-        extra = surface.subsurface(shown).copy()
-        extra.blit(_tint_layer(rect.size, radius, level, True), offset, special_flags=pygame.BLEND_RGB_MULT)
-        surface.blit(extra, shown, special_flags=pygame.BLEND_RGB_ADD)
-    else:
-        level = max(0, min(255, round((1 + amount) * 256 / 2) * 2))
-        layer = _tint_layer(rect.size, radius, level, False)
-        surface.blit(layer, shown, area=pygame.Rect(-offset[0], -offset[1], shown.w, shown.h),
-                     special_flags=pygame.BLEND_RGB_MULT)
+    # the pixels times |amount| inside the corners (zero outside), then added or taken away
+    part = surface.subsurface(shown).copy()
+    part.blit(_tint_layer(rect.size, radius), offset, special_flags=pygame.BLEND_RGB_MULT)
+    level = min(255, round(abs(amount) * 256))
+    part.fill((level, level, level), special_flags=pygame.BLEND_RGB_MULT)
+    surface.blit(part, shown, special_flags=pygame.BLEND_RGB_ADD if amount > 0 else pygame.BLEND_RGB_SUB)

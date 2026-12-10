@@ -46,3 +46,13 @@ def test_draw_center_scales_the_line():
     yellow = near(out, (0, 255, 255))
     assert yellow[500:700, 600:720].any()
     assert not yellow[:300].any()
+
+
+def test_draw_center_scales_x_and_y_apart():
+    from dataclasses import replace
+    r = replace(result(), target_image=(330.0, 250.0))
+    out = draw_center(np.zeros((720, 1280, 3), np.uint8), r, scale=(2.0, 1.5))
+    yellow = near(out, (0, 255, 255))
+    assert yellow[290:520, 620:700].any()          # (320..340, 190..350) x (2, 1.5)
+    assert not yellow[560:].any()                   # one scale for both would reach row 700
+    assert near(out, (58, 54, 216), tol=20)[375, 660]      # the dot at (330 x 2, 250 x 1.5)

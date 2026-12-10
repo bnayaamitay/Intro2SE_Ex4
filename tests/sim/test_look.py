@@ -74,3 +74,14 @@ def test_tint_on_a_rect_partly_outside_the_surface():
     tint(s, pygame.Rect(50, -30, 100, 60), 10, 0.15)
     assert s.get_at((70, 10))[0] == pytest.approx(115, abs=2)
     tint(s, pygame.Rect(50, -30, 100, 60), 10, -0.28)
+
+
+def test_hover_tints_do_not_fill_memory():
+    from sim import look
+    pygame.init()
+    s = pygame.Surface((700, 700))
+    look._tint_layer.cache_clear()
+    for k in range(200):                         # an animation: a new amount every frame
+        tint(s, pygame.Rect(10, 10, 600, 570), 24, 0.15 * k / 200)
+        tint(s, pygame.Rect(10, 10, 600, 570), 24, -0.28 * k / 200)
+    assert look._tint_layer.cache_info().currsize <= 2

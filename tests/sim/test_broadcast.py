@@ -124,7 +124,7 @@ def test_camera_line_is_drawn_at_window_size(monkeypatch):
 
     monkeypatch.setattr(broadcast, "draw_center", spy)
     render(pygame.Surface((2560, 1440)), s, Layout((2560, 1440)))
-    assert seen == [((1440, 2560), 4.0)]
+    assert seen == [((1440, 2560), (4.0, 4.0))]
 
 
 @pytest.mark.parametrize("size", [(1280, 720), (2560, 1440)])
@@ -271,3 +271,23 @@ def test_too_small_snaps_to_the_minimum(monkeypatch):
     scripted(monkeypatch, [[resize(300, 900)]])
     run_window(s, size=(1280, 720), max_frames=4)
     assert seen[-1] == (640, 900)
+
+
+def test_camera_line_follows_a_frame_that_is_not_16_9(monkeypatch):
+    from dataclasses import replace
+    from sim import broadcast
+    pygame.init()
+    s = Session(sim=FAST)
+    for _ in range(3):
+        s.tick(Held())
+    s.last = replace(s.last, frame=np.zeros((480, 640, 3), np.uint8))    # a 4:3 camera
+    seen = []
+    real = broadcast.draw_center
+
+    def spy(frame, result, scale=1.0):
+        seen.append(scale)
+        return real(frame, result, scale=scale)
+
+    monkeypatch.setattr(broadcast, "draw_center", spy)
+    render(pygame.Surface((1280, 720)), s, Layout((1280, 720)))
+    assert seen == [(2.0, 1.5)]

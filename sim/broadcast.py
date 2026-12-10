@@ -173,7 +173,8 @@ def _draw_camera(screen: pygame.Surface, session: Session) -> None:
         return
     frame = session.last.frame
     big = cv2.resize(frame, screen.get_size(), interpolation=cv2.INTER_LINEAR)
-    big = draw_center(big, session.last.result, scale=screen.get_width() / frame.shape[1])
+    w, h = screen.get_size()
+    big = draw_center(big, session.last.result, scale=(w / frame.shape[1], h / frame.shape[0]))
     rgb = cv2.cvtColor(big, cv2.COLOR_BGR2RGB)
     screen.blit(pygame.image.frombuffer(rgb, screen.get_size(), "RGB"), (0, 0))   # no copy: drawn now
 
