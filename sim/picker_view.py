@@ -24,7 +24,7 @@ import pygame  # noqa: E402
 from sim import library  # noqa: E402
 from sim.look import (ASPHALT, BUTTON_LIFT, BUTTON_LIGHT, BUTTON_LIGHT_DARK, BUTTON_LIGHT_ON,  # noqa: E402
                       CURB, FONTS, INK, LANE, MUTED, PANEL, PANEL_2, WHITE, Hover, brighten, round_rect,
-                      shadow, tint)
+                      shadow, smooth_ring, tint)
 from sim.draw import render_texture  # noqa: E402
 from sim.picker import COLUMNS, RANDOM_KINDS, Card, TrackPicker  # noqa: E402
 from sim.track import Track, load_track  # noqa: E402
@@ -34,7 +34,8 @@ DOUBLE_CLICK_MS = 400
 THUMB_PPC = 2.0           # texture pixels per cm for the card pictures
 CARD_LIFT = 6             # how far (u) the card under the mouse rises
 CARD_LIGHT = 0.15         # ... and how much brighter it gets
-CARD_DIM = 0.28           # how much darker the other cards get meanwhile
+RING_GAP = 3              # the selected card's ring: its distance (u) from the card
+RING_WIDTH = 2.5          # ... and its width (u)
 
 
 _HEB = "\u0590-\u05ff"                      # Hebrew letters and vowel marks
@@ -463,11 +464,10 @@ def _draw_card(screen, picker: TrackPicker, layout: PickerLayout, i: int) -> Non
             _text(screen, layout.font, "x", WHITE, center=d.center)
     if lift > 0:
         tint(screen, r, radius, CARD_LIGHT * lift)
-    dim = CARD_DIM * layout.cards_hover.any() * (1 - lift)
-    if dim > 0:
-        tint(screen, r, radius, -dim)
-    if selected:
-        pygame.draw.rect(screen, LANE, r, max(3, round(4 * u)), border_radius=round(12 * u))
+    if selected:                                     # a thin yellow ring, a little outside the card
+        gap, width = round(RING_GAP * u), max(2, round(RING_WIDTH * u))
+        ring = r.inflate(2 * (gap + width), 2 * (gap + width))
+        screen.blit(smooth_ring(ring.size, radius + gap + width, width, LANE + (255,)), ring)
 
 
 def _draw_dialog(screen, layout: PickerLayout, title: str, body: str, hint: str, buttons: bool) -> None:
@@ -493,8 +493,9 @@ def render_picker(screen: pygame.Surface, picker: TrackPicker, layout: PickerLay
     """Draw the whole track screen for the picker's current state."""
     u = layout.u
     screen.fill(ASPHALT)
-    room = round(CARD_LIFT * u) + 2                 # a lifted card in the top row is not cut off
-    screen.set_clip(layout.grid.inflate(2 * room, 0).move(0, -room).union(layout.grid.inflate(2 * room, 0)))
+    # room around the grid, so a lifted card and the selection ring are not cut off
+    room = round((CARD_LIFT + RING_GAP + RING_WIDTH) * u) + 2
+    screen.set_clip(layout.grid.inflate(2 * room, 2 * room))
     for i in range(len(picker.cards)):
         if layout.card_rect(i).colliderect(layout.grid):
             _draw_card(screen, picker, layout, i)

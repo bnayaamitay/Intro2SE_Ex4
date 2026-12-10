@@ -53,13 +53,14 @@ The user picked each change on a page of real before/after screenshots
 |---|--------|------|
 | 1 | Real pixels (DPI aware) | yes |
 | 2 | Gauges: bold, wheel label inside, smooth edges | A, without tick marks |
-| 3 | Card under the mouse lifts | C: it gets brighter and the other cards dim |
+| 3 | Card under the mouse lifts | A: it gets brighter (the user first picked C, then dropped the dimming of the other cards) |
 | 4 | Buttons react to the mouse | yes |
 | 5 | One font (Segoe UI) | yes |
 | 6 | Semi-transparent top chips | yes |
 | 7 | Soft shadow under cards | yes |
 | 8 | Yellow line and steering dot drawn after scaling | yes |
 | 9 | The window can be resized by dragging | yes (asked for after the page) |
+| 10 | The selected card: a thin smooth yellow ring 3u outside the card, 2.5u wide (was a 4u border on the card's edge) | yes (asked for after the page) |
 
 ## Design
 
@@ -110,11 +111,9 @@ As in the spike's version A (no ticks):
   under the mouse is found with the existing `PickerLayout.hit`, and the
   picker's `Hover` is updated. There is no hover while a dialog is open.
 - A card with hover value `t` is drawn `6u * t` higher, with a light added over
-  it (brightness +15% at t = 1), and a shadow that grows with `t`. While a card is
-  hovered, the other cards get a dark layer (brightness -28%, scaled by
-  `Hover.any()`).
+  it (brightness +15% at t = 1), and a shadow that grows with `t`. The other cards do not change.
 - Every card has a soft resting shadow (change 7).
-- The selected card keeps its yellow border, also while lifted.
+- The selected card has a thin yellow ring (2.5u wide, 3u outside the card, smooth), also while lifted.
 
 ### Buttons
 

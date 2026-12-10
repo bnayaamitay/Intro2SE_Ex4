@@ -5,7 +5,7 @@ import pytest
 os.environ["SDL_VIDEODRIVER"] = "dummy"          # no screen needed
 pygame = pytest.importorskip("pygame")
 
-from sim.look import Hover, smooth_round_rect, stage_rect, tint, window_size   # noqa: E402
+from sim.look import Hover, smooth_ring, smooth_round_rect, stage_rect, tint, window_size   # noqa: E402
 
 
 def test_window_size_scale_one_is_the_base():
@@ -85,3 +85,12 @@ def test_hover_tints_do_not_fill_memory():
         tint(s, pygame.Rect(10, 10, 600, 570), 24, 0.15 * k / 200)
         tint(s, pygame.Rect(10, 10, 600, 570), 24, -0.28 * k / 200)
     assert look._tint_layer.cache_info().currsize <= 2
+
+
+def test_smooth_ring_is_hollow_with_soft_edges():
+    pygame.init()
+    ring = smooth_ring((100, 60), 20, 4, (255, 210, 63, 255))
+    assert ring.get_at((50, 1))[3] == 255             # on the ring
+    assert ring.get_at((50, 30))[3] == 0              # the middle is empty
+    corner = [ring.get_at((x, y))[3] for x in range(12) for y in range(12)]
+    assert any(0 < a < 255 for a in corner)

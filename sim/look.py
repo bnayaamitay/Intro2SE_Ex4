@@ -121,6 +121,17 @@ def smooth_round_rect(size: Tuple[int, int], radius: int, rgba: Tuple[int, ...])
     return pygame.transform.smoothscale(big, (w, h))
 
 
+@lru_cache(maxsize=64)
+def smooth_ring(size: Tuple[int, int], radius: int, width: int, rgba: Tuple[int, ...]) -> pygame.Surface:
+    """The outline of a rounded rectangle, width pixels thick, with smooth edges (shared,
+    cached: do not draw on it)."""
+    w, h = max(1, size[0]), max(1, size[1])
+    k = SUPERSAMPLE
+    big = pygame.Surface((w * k, h * k), pygame.SRCALPHA)
+    pygame.draw.rect(big, rgba, big.get_rect(), width=max(1, width * k), border_radius=radius * k)
+    return pygame.transform.smoothscale(big, (w, h))
+
+
 def round_rect(surface: pygame.Surface, rgba: Tuple[int, ...], rect: pygame.Rect, radius: int) -> None:
     """Draw a smooth rounded rectangle on the surface."""
     if rect.w > 0 and rect.h > 0:

@@ -190,7 +190,7 @@ def test_hovered_card_lifts_and_brightens(tmp_path):
     after = pygame.Surface(SIZE)
     render_picker(after, p, layout)
     assert mean_in(pixels(after), layout.thumb_rect(2)) > mean_in(pixels(before), thumb2) + 5
-    assert mean_in(pixels(after), thumb0) < mean_in(pixels(before), thumb0) - 5
+    assert abs(mean_in(pixels(after), thumb0) - mean_in(pixels(before), thumb0)) < 1    # the others do not dim
 
 
 def test_mouse_away_settles_back(tmp_path):
@@ -228,7 +228,7 @@ def test_cards_have_a_shadow(tmp_path):
     p, layout = picker(tmp_path), PickerLayout(SIZE)
     screen = pygame.Surface(SIZE)
     render_picker(screen, p, layout)
-    r = layout.card_rect(0)
+    r = layout.card_rect(1)                          # not the selected card: its ring is there
     below = screen.get_at((r.centerx, r.bottom + round(3 * layout.u)))
     assert sum(below[:3]) < sum(ASPHALT) - 6
 
@@ -272,3 +272,17 @@ def test_the_picture_caches_stay_small():
     for w in range(100, 400, 2):
         thumbnail(track, (w, 100))
     assert len(picker_view._thumbs) <= picker_view.CACHE_SIZE
+
+
+def test_the_selected_card_has_a_thin_ring_around_it(tmp_path):
+    from sim.look import LANE
+    pygame.init()
+    p, layout = picker(tmp_path), PickerLayout((2560, 1440))
+    screen = pygame.Surface((2560, 1440))
+    render_picker(screen, p, layout)
+    r, u = layout.card_rect(p.selected), layout.u
+    gap, width = round(3 * u), max(2, round(2.5 * u))
+    ring = screen.get_at((r.centerx, r.top - gap - width // 2))[:3]
+    edge = screen.get_at((r.centerx, r.top + 1))[:3]
+    assert np.abs(np.array(ring) - LANE).max() < 30          # yellow, just outside the card
+    assert np.abs(np.array(edge) - LANE).max() > 60          # the card's own edge is not yellow
