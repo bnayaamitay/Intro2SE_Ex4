@@ -24,7 +24,8 @@ from typing import List, Optional, Tuple
 import cv2
 import numpy as np
 
-from driver.lines import line_mask
+from driver.edge_check import far_side_ok, line_thickness_cm
+from driver.lines import line_mask, surface_color
 from driver.params import Params
 
 
@@ -92,8 +93,28 @@ class LaneFinder:
         self.rejected_jumps = 0                 # jumps rejected in a row
         self.odd_widths = 0                     # width measurements ignored in a row
         self.edge_points: List[Tuple[int, str, float]] = []   # this frame's picked (row, side, x)
+        self.line_cm: Optional[float] = None    # usual edge line thickness, learned in both-edge frames
 
     # --- helpers -------------------------------------------------------------
+
+    def _edge_ok(self, thickness_cm: float, bev, valid, mask, surface, y: int, pos: float,
+                 side: str) -> bool:
+        """Is this edge point a line drawn on the sheet? (see driver/edge_check.py) Before
+        the usual thickness is learned, every point is kept."""
+        p = self.p
+        if self.line_cm is None:
+            return True
+        if thickness_cm > p.edge_max_ratio * self.line_cm:
+            return False
+        if p.edge_check == "learned_far":
+            return far_side_ok(bev, valid, mask, surface, y, pos, side, self.ppc, p.edge_far_side_cm,
+                               p.line_diff_threshold / 2)
+        return True
+
+    def _learn_line(self, thick: List[float]) -> None:
+        if thick:
+            frame = float(np.median(thick))
+            self.line_cm = frame if self.line_cm is None else                 self.line_cm + self.p.width_smoothing * (frame - self.line_cm)
 
     def _row_of(self, forward_cm: float, h: int) -> float:
         return h - (forward_cm - self.near_cm) * self.ppc
@@ -432,6 +453,10 @@ class LaneFinder:
         h, w = valid.shape
         mask = line_mask(bev, valid, p)
         self.edge_points = []
+        checking = p.edge_check != "none"
+        if checking:
+            surface = surface_color(bev, valid, p)
+        thick: List[float] = []                 # this frame's kept edge line thicknesses
 
         known_width = self.width_px is not None
         width = self.width_px if known_width else p.startup_width_frac_of_bev * w
@@ -479,9 +504,16 @@ class LaneFinder:
                         pos = None
                 else:
                     carried[side] = 0
-                setattr(r, side, pos)
                 if pos is not None:
                     self.edge_points.append((y, side, pos))
+                    if checking:
+                        slope = 0.0 if prev is None else (pos - prev) / p.row_step_px
+                        t = line_thickness_cm(mask, y, pos, side, slope, self.ppc)
+                        if not self._edge_ok(t, bev, valid, mask, surface, y, pos, side):
+                            pos = None
+                        else:
+                            thick.append(t)
+                setattr(r, side, pos)
                 seen[side] = seen[side] or pos is not None
                 prev_age = (rows[-1].left_age if side == "left" else rows[-1].right_age) if rows else 0
                 setattr(r, side + "_age", prev_age + 1 if pos is not None else 0)
@@ -597,6 +629,9 @@ class LaneFinder:
         confidence = min(q.rule for q in voters)
         if any(q.insane for q in steering):
             confidence = max(Confidence.ONE_EDGE, Confidence(confidence - 1))
+
+        if checking and confidence == Confidence.BOTH_EDGES:
+            self._learn_line(thick)
 
         # smooth over frames; a sharp jump is not followed (likely a wrong lock)
         if self.prev_coeffs is not None:
