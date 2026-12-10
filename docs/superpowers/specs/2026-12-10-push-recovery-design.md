@@ -334,6 +334,16 @@ points with the simulator's ground truth, then the candidate rules are scored on
     it learns the road width (a running value, updated in frames with both edges), and
     drops a point whose line is more than `k` times that thickness, alone or with the
     far-side check. `k` is picked on the probe like the other thresholds.
+- **Choice, changed after the second probe run (the user, 2026-12-10):** no rule met
+  the per-point bar either (learned x4: 0.9 % of true points dropped in laps, 37 % of
+  false points dropped after pushes; learned x3: 2.0 % / 44 %; learned x2.5 with the far
+  side at 5 cm: 6.6 % / 72 %). Dropping a few true points in a frame rarely loses the
+  road, so the per-point bar is too strict a proxy. The rule is now picked **in closed
+  loop**: the finder gets the check as a parameter, and three candidates (learned x4,
+  learned x3, learned x2.5 with the far side at 5 cm) each run the race benchmark and the
+  push benchmark. The winner is the candidate with the most pushes recovered among those
+  without a race-benchmark regression; if none recovers more pushes than `"none"`
+  (no check), fix A is dropped.
 - **Choice:** the rule that drops the most false points while dropping at most 2 % of the
   true points (over all tracks, and on no track more than 5 %). Its thresholds are
   picked in the same run (a small grid). If no rule drops at least half of the false
@@ -344,8 +354,8 @@ points with the simulator's ground truth, then the candidate rules are scored on
   edge lines; the far-side strip is short (4 cm) for that reason, and the real-car
   trial (left to the user, as before) is where it is checked.
 
-New `Params` (their defaults come from the probe): `edge_check` (`"none"`,
-`"thickness"`, `"far_side"` or `"both"`), `edge_max_line_cm`, `edge_far_side_cm`.
+New `Params` (defaults from the closed-loop choice): `edge_check` (`"none"`,
+`"learned"` or `"learned_far"`), `edge_max_ratio` (k) and `edge_far_side_cm`.
 
 ### Fix B: a ladder that fits in the time (driver/controller.py)
 

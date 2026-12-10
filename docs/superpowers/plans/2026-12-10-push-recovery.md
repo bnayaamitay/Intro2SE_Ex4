@@ -50,12 +50,14 @@ benchmark that measures it.
   angles ±40/±60/±90/±120 (72 pushes). `SimParams()` defaults, seed 0, headless,
   8 s after the push. Recovered = not stuck.
 - At most 4 parallel simulation workers.
-- Revision 2: new `Params` `edge_check` (`"none"`, `"thickness"`, `"far_side"`, `"both"`),
-  `edge_max_line_cm`, `edge_far_side_cm` (defaults from the probe) and `rewind_max_s = 1.0`;
+- Revision 2: new `Params` `edge_check` (`"none"`, `"learned"`, `"learned_far"`),
+  `edge_max_ratio`, `edge_far_side_cm` (defaults from the closed-loop choice, Task 8) and
+  `rewind_max_s = 1.0`;
   `memory_timeout_s + rewind_max_s + back_s + search_s <= 5.0` for the defaults.
-- Fix A's choice: the rule that drops the most false edge points while dropping at most 2 %
-  of the true ones overall and at most 5 % on any track; if none drops at least half of
-  the false points, fix A is dropped and the numbers go to the user.
+- Fix A's choice (changed by the user after two probe runs): in closed loop. Candidates
+  learned x4, learned x3, learned x2.5 with far side 5 cm; the winner recovers the most
+  pushes among those without a race-benchmark regression; if none beats `"none"`, fix A
+  is dropped.
 - Success bar: more than 45/72 pushes recovered, and no race-benchmark regression.
 - Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
@@ -363,33 +365,43 @@ Added in revision 2:
   with the numbers; then **stop and report to the user** before Task 8).
 - [ ] Commit: `feat: a ground-truth probe for the lane finder's edge points`.
 
-### Task 8: Fix A in the lane finder
+### Task 8: Fix A in the lane finder, chosen in closed loop
 
 **Files:**
-- modify `driver/lane.py` and `driver/params.py`;
+- modify `driver/lane.py` and `driver/params.py` (and `tests/synth.py` if the chosen rule
+  needs sheet beyond the synthetic edge lines);
 - test in `tests/test_lane.py`.
 
 **Interfaces:**
-- **Consumes:** Task 7's rule functions and the chosen thresholds.
-- **Produces:** `Params.edge_check`, `edge_max_line_cm`, `edge_far_side_cm` with the chosen
-  defaults. The check runs wherever an edge is picked in a row (`_pick_edge` /
-  `_startup_edge` results in `find`). A dropped point counts as no edge in that row.
+- **Consumes:** `driver/edge_check.py` (Task 7).
+- **Produces:** `Params.edge_check` (`"none"`, `"learned"`, `"learned_far"`),
+  `edge_max_ratio`, `edge_far_side_cm`. `LaneFinder.line_cm`: the learned edge line
+  thickness (None until the first frame with both edges; updated in such frames with the
+  frame's median, rate `width_smoothing`; cleared by `reset`). The check runs where an
+  edge is picked in a row; a dropped point counts as no edge in that row. Before a
+  thickness is learned, nothing is dropped.
 
-- [ ] Write the failing tests:
-  - `test_sheet_border_is_not_an_edge`: a synthetic BEV of the sheet with the floor
-    (a different grey) beyond a straight border on the right, and no painted lines. The
-    finder reports LOST (today: ONE_EDGE).
+- [ ] Write the failing tests (each finder first sees 5 frames of a normal road):
+  - `test_floor_border_is_not_an_edge`: the white sheet with a dark floor (a "line" blob)
+    beyond a straight border on the right, no painted lines. With `"learned"`, the
+    finder reports LOST; with `"none"`, ONE_EDGE (as today).
+  - `test_border_fringe_is_not_an_edge_with_far_side`: the sheet, a thin 1 cm dark fringe,
+    then a floor 45 grey levels from the sheet. With `"learned_far"`: LOST.
   - `test_edge_with_little_sheet_beyond_is_kept`: a normal road whose right edge line has
-    the floor 3 cm beyond it. Still BOTH_EDGES.
-  - `test_edge_check_none_is_today`: with `edge_check="none"`, the border frame reads as
-    today (ONE_EDGE).
+    the floor 3 cm beyond it, with `"learned_far"` and `edge_far_side_cm = 4`: still
+    BOTH_EDGES.
+  - `test_finder_learns_the_line_thickness`: after the 5 frames, `line_cm` is about the
+    synthetic line width (1.5 cm, abs 0.5).
 - [ ] Run them. Expected: FAIL.
-- [ ] Implement.
+- [ ] Implement, with the default `"none"`.
 - [ ] Run `pytest tests/test_lane*.py tests/test_driver.py tests/test_real_frames.py -q`.
   Expected: PASS.
-- [ ] Run the race benchmark (`python benchmark.py --workers 4`). Compare with
-  `output/benchmark_before.md` under the regression rule. If it regresses, try the next
-  row of Task 7's table, and ledger it.
+- [ ] Closed-loop choice: for `"none"` and the three candidates, run
+  `python benchmark.py --params <candidate.json> --workers 4` and
+  `python -m sim.pushes --params <candidate.json> --workers 4`. Ledger all eight totals.
+  Set the winner as the default (and fix the synthetic tests if the default needs it), or
+  ledger "fix A dropped" and keep `"none"`.
+- [ ] Run the fast suite. Expected: PASS.
 - [ ] Commit: `feat: the lane finder ignores the border of the sheet`.
 
 ### Task 9: Fix B, a ladder that fits in the time
