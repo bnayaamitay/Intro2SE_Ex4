@@ -26,6 +26,7 @@ import cv2
 import numpy as np
 
 from driver.edge_check import far_side_fraction, line_thickness_cm
+from driver.lane import Confidence
 from driver.lines import line_mask, surface_color
 from driver.params import Params
 from sim.params import SimParams
@@ -41,6 +42,8 @@ LAP_TRACKS = ("oval", "wide_oval", "dark_mat", "white_board", "random:1", "rando
               "long:1", "long:2")
 LAP_S = 20.0
 THICKNESS_GRID = (2.5, 3.0, 4.0, 5.0, 6.0)
+RATIO_GRID = (1.5, 2.0, 2.5, 3.0, 4.0)      # thickness / the learned line thickness
+LEARN_RATE = 0.2                             # like the road width's smoothing
 MIN_FAR_FRAC = 0.5
 
 
@@ -53,6 +56,7 @@ class EdgePoint:
     true: bool
     thickness_cm: float
     far_frac: Tuple[Optional[float], ...]     # one per FAR_CMS
+    ratio: Optional[float] = None             # thickness / the line thickness learned so far
 
 
 class _EdgeDistance:
@@ -101,11 +105,18 @@ class EdgeProbe:
         self.track_name = race.track.name
         self._dist = _EdgeDistance(race.track)
         self._states: deque = deque(maxlen=race.sim.video_delay_frames + 1)
+        self.learned: Optional[float] = None   # typical edge line thickness (cm), from both-edge frames
 
     def step(self) -> Tuple[StepInfo, List[EdgePoint]]:
         self._states.append(replace(self.race.car.state))
         info = self.race.step()
-        return info, self.label_points(info, self._states[0])
+        points = self.label_points(info, self._states[0])
+        for pt in points:
+            pt.ratio = None if self.learned is None else pt.thickness_cm / self.learned
+        if info.result.confidence == Confidence.BOTH_EDGES and points:
+            frame = float(np.median([pt.thickness_cm for pt in points]))
+            self.learned = frame if self.learned is None else self.learned + LEARN_RATE * (frame - self.learned)
+        return info, points
 
     def label_points(self, info: StepInfo, pose) -> List[EdgePoint]:
         drv = self.race.driver
@@ -135,10 +146,15 @@ class EdgeProbe:
 
 # --- the runs ---------------------------------------------------------------------------
 
-def _rows(points: List[EdgePoint]) -> np.ndarray:
-    """Compact rows for pickling: true, thickness, far fractions (NaN = not in view)."""
+_PUSH, _RATIO = 2 + len(FAR_CMS), 3 + len(FAR_CMS)      # columns after the far fractions
+
+
+def _rows(points: List[EdgePoint], push: bool) -> np.ndarray:
+    """Compact rows for pickling: true, thickness, far fractions (NaN = not in view),
+    from a push (1) or a lap (0), ratio to the learned thickness (NaN = none yet)."""
     return np.array([[pt.true, pt.thickness_cm] + [np.nan if f is None else f for f in pt.far_frac]
-                     for pt in points], float).reshape(-1, 2 + len(FAR_CMS))
+                     + [push, np.nan if pt.ratio is None else pt.ratio]
+                     for pt in points], float).reshape(-1, 4 + len(FAR_CMS))
 
 
 def _lap_job(name: str):
@@ -146,7 +162,7 @@ def _lap_job(name: str):
     probe, pts = EdgeProbe(r), []
     while not r.finished and r.index < round(LAP_S * r.sim.fps):
         pts += probe.step()[1]
-    return name, _rows(pts)
+    return name, _rows(pts, False)
 
 
 def _push_job(sc):
@@ -158,7 +174,7 @@ def _push_job(sc):
     r.push(sc.angle_deg)
     while not r.finished and r.index < round((sc.time_s + AFTER_S) * fps):
         pts += probe.step()[1]
-    return sc.track, _rows(pts)
+    return sc.track, _rows(pts, True)
 
 
 def _job(task):
@@ -192,18 +208,29 @@ def _rules():
             col = 2 + i
             out.append((f"both: {t} cm, {f:.0f} cm",
                         lambda r, t=t, c=col: (r[:, 1] <= t) & (np.isnan(r[:, c]) | (r[:, c] >= MIN_FAR_FRAC))))
+    ratio_ok = lambda r, k: np.isnan(r[:, _RATIO]) | (r[:, _RATIO] <= k)
+    for k in RATIO_GRID:
+        out.append((f"learned x{k}", lambda r, k=k: ratio_ok(r, k)))
+        for i, f in enumerate(FAR_CMS):
+            col = 2 + i
+            out.append((f"learned x{k} and far side {f:.0f} cm",
+                        lambda r, k=k, c=col: ratio_ok(r, k) & (np.isnan(r[:, c]) | (r[:, c] >= MIN_FAR_FRAC))))
     return out
 
 
 def score(data: Dict[str, np.ndarray]):
-    """Per rule: (name, false points dropped, true points dropped, worst track's true dropped, track)."""
+    """Per rule: (name, false dropped, true dropped, worst track's true dropped, track,
+    false dropped in pushes, true dropped in laps)."""
     allr = np.vstack(list(data.values()))
     true, false = allr[:, 0] == 1, allr[:, 0] == 0
+    push = allr[:, _PUSH] == 1
     out = []
     for name, keep in _rules():
         k = keep(allr)
         fd = float((~k & false).sum() / max(false.sum(), 1))
         td = float((~k & true).sum() / max(true.sum(), 1))
+        fd_push = float((~k & false & push).sum() / max((false & push).sum(), 1))
+        td_lap = float((~k & true & ~push).sum() / max((true & ~push).sum(), 1))
         worst, worst_track = 0.0, "-"
         for t, rows in data.items():
             tt = rows[:, 0] == 1
@@ -211,7 +238,7 @@ def score(data: Dict[str, np.ndarray]):
                 v = float((~keep(rows) & tt).sum() / tt.sum())
                 if v > worst:
                     worst, worst_track = v, t
-        out.append((name, fd, td, worst, worst_track))
+        out.append((name, fd, td, worst, worst_track, fd_push, td_lap))
     return out
 
 
@@ -219,13 +246,17 @@ def markdown(data: Dict[str, np.ndarray]) -> str:
     allr = np.vstack(list(data.values()))
     n_true, n_false = int((allr[:, 0] == 1).sum()), int((allr[:, 0] == 0).sum())
     lines = [f"Edge points: {n_true} true, {n_false} false (within {TOLERANCE_CM:.0f} cm of an edge line).", "",
-             "| Track | Points | False |", "|---|---|---|"]
+             "| Track | Points | False in laps | False after pushes |", "|---|---|---|---|"]
     for t, rows in data.items():
-        lines.append(f"| {t} | {len(rows)} | {100 * (rows[:, 0] == 0).mean():.0f} % |")
-    lines += ["", "| Rule | False dropped | True dropped | Worst track (true dropped) | OK |", "|---|---|---|---|---|"]
-    for name, fd, td, worst, wt in sorted(score(data), key=lambda r: -r[1]):
+        lap, pu = rows[rows[:, _PUSH] == 0], rows[rows[:, _PUSH] == 1]
+        pct = lambda r: f"{100 * (r[:, 0] == 0).mean():.0f} %" if len(r) else "-"
+        lines.append(f"| {t} | {len(rows)} | {pct(lap)} | {pct(pu)} |")
+    lines += ["", "| Rule | False dropped | True dropped | Worst track (true dropped) | False dropped, pushes "
+              "| True dropped, laps | OK |", "|---|---|---|---|---|---|---|"]
+    for name, fd, td, worst, wt, fdp, tdl in sorted(score(data), key=lambda r: -r[1]):
         ok = "yes" if td <= 0.02 and worst <= 0.05 else ""
-        lines.append(f"| {name} | {100 * fd:.1f} % | {100 * td:.1f} % | {wt} {100 * worst:.1f} % | {ok} |")
+        lines.append(f"| {name} | {100 * fd:.1f} % | {100 * td:.1f} % | {wt} {100 * worst:.1f} % "
+                     f"| {100 * fdp:.1f} % | {100 * tdl:.1f} % | {ok} |")
     return "\n".join(lines) + "\n"
 
 
@@ -233,11 +264,15 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Label the lane finder's edge points with the track's truth.")
     ap.add_argument("--workers", type=int, default=MAX_WORKERS, help=f"parallel races (1-{MAX_WORKERS})")
     ap.add_argument("--out", help="also write the table to this file")
+    ap.add_argument("--save", help="also save the raw points (.npz), for more analysis")
     args = ap.parse_args(argv)
     if not 1 <= args.workers <= MAX_WORKERS:
         print(f"--workers must be 1-{MAX_WORKERS}", file=sys.stderr)
         return 2
-    text = markdown(collect(args.workers))
+    data = collect(args.workers)
+    if args.save:
+        np.savez_compressed(args.save, **{k.replace(":", "_"): v for k, v in data.items()})
+    text = markdown(data)
     print(text)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as f:

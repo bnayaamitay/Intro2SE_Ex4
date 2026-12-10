@@ -327,6 +327,13 @@ points with the simulator's ground truth, then the candidate rules are scored on
     `line_diff_threshold / 2` of the road's surface colour. When less than half the strip
     is in view, the point is kept (we cannot tell);
   - **both:** thickness and far side.
+  - **learned thickness** (added after the first probe run, picked by the user on
+    2026-12-10): no fixed rule met the bar (the best, both at 2.5 cm and 3 cm, dropped
+    85 % of the false points but 25 % of the true ones; the `long:*` tracks are scaled up,
+    so their lines are thicker). The finder learns the usual edge line thickness the way
+    it learns the road width (a running value, updated in frames with both edges), and
+    drops a point whose line is more than `k` times that thickness, alone or with the
+    far-side check. `k` is picked on the probe like the other thresholds.
 - **Choice:** the rule that drops the most false points while dropping at most 2 % of the
   true points (over all tracks, and on no track more than 5 %). Its thresholds are
   picked in the same run (a small grid). If no rule drops at least half of the false
