@@ -291,3 +291,9 @@ def test_camera_line_follows_a_frame_that_is_not_16_9(monkeypatch):
     monkeypatch.setattr(broadcast, "draw_center", spy)
     render(pygame.Surface((1280, 720)), s, Layout((1280, 720)))
     assert seen == [(2.0, 1.5)]
+
+
+def test_b_key_is_push():
+    from sim.broadcast import KEY_HELP
+    assert KEYS[pygame.K_b] is Action.PUSH
+    assert ("B", "bump the car") in KEY_HELP

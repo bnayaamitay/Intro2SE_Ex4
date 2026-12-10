@@ -311,3 +311,29 @@ def test_taking_over_from_a_backing_up_driver_keeps_the_reverse_limit():
     m = ManualControl(SimParams())
     m.start_from(Command(60, -25))
     assert m.update(Held()).speed == -25.0
+
+
+# --- B: bump the car -------------------------------------------------------------------
+
+import math
+
+
+def test_push_action_turns_the_car():
+    s = session()
+    ticks(s, 5)
+    turns = []
+    for _ in range(6):
+        before = s.race.car.state.heading
+        s.handle(Action.PUSH)
+        turns.append(math.degrees(s.race.car.state.heading - before))
+    assert all(40 <= abs(a) <= 120 for a in turns)
+    assert any(a > 0 for a in turns) and any(a < 0 for a in turns)      # both ways
+
+
+def test_push_is_ignored_when_paused():
+    s = session()
+    ticks(s, 5)
+    s.handle(Action.TOGGLE_PAUSE)
+    before = s.race.car.state.heading
+    s.handle(Action.PUSH)
+    assert s.race.car.state.heading == before

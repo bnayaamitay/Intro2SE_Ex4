@@ -16,6 +16,8 @@ from enum import Enum, auto
 from pathlib import Path
 from typing import Deque, Optional, Tuple, Union
 
+import numpy as np
+
 from core.controls import FRAME_HEIGHT, FRAME_WIDTH, WHEEL_CENTER, WHEEL_MAX, WHEEL_MIN, Command
 from driver.driver import DriveResult
 from driver.params import Params
@@ -104,6 +106,7 @@ class Action(Enum):
     QUIT = auto()
     EMERGENCY_STOP = auto()
     TRACKS = auto()             # back to the track screen
+    PUSH = auto()               # bump the car: turn it by 40-120 degrees, either way
 
 
 # what still works while the menu is open
@@ -122,6 +125,7 @@ class Session:
         self.sim = sim or SimParams()
         self.params = params or Params()
         self.seed = seed
+        self._rng = np.random.default_rng(seed)     # the bumps
         self.out_dir = out_dir
         self.mode = "auto"
         self.paused = False
@@ -280,6 +284,10 @@ class Session:
         elif action == Action.TRACKS:
             self.want_tracks = True
             self._stop_recording()
+        elif action == Action.PUSH:
+            if not (self.paused or self.race_over):
+                side = 1.0 if self._rng.random() < 0.5 else -1.0
+                self.race.push(side * self._rng.uniform(40.0, 120.0))
         elif action == Action.EMERGENCY_STOP:
             self.mode = "manual"
             self.manual.speed, self.manual.wheel = 0.0, float(WHEEL_CENTER)

@@ -45,6 +45,7 @@ KEYS: Dict[int, Action] = {
     pygame.K_RETURN: Action.MENU_SELECT,
     pygame.K_KP_ENTER: Action.MENU_SELECT,
     pygame.K_SPACE: Action.EMERGENCY_STOP,
+    pygame.K_b: Action.PUSH,
 }
 
 KEY_HELP = (
@@ -56,6 +57,7 @@ KEY_HELP = (
     ("T", "track screen"),
     ("V", "record"),
     ("P", "pause"),
+    ("B", "bump the car"),
     ("ESC", "this menu"),
 )
 
