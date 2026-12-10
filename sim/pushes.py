@@ -54,7 +54,7 @@ def push_scenarios() -> List[PushScenario]:
 
 def run_push(params: Params, sc: PushScenario, after_s: float = AFTER_S, can_reverse: bool = True) -> PushResult:
     """One push: race to sc.time_s, turn the car by sc.angle_deg, and run on for after_s."""
-    r = Race(load_track(sc.track), SimParams(), params, seed=0)
+    r = Race(load_track(sc.track), SimParams(), params, seed=0, can_reverse=can_reverse)
     fps = r.sim.fps
     while not r.finished and r.index < round(sc.time_s * fps):
         r.step()

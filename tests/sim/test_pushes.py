@@ -42,3 +42,20 @@ def test_markdown_has_a_row_per_track_and_a_total():
     for track in ("oval", "dark_mat", "white_board"):
         assert any(line.startswith(f"| {track} ") for line in text.splitlines())
     assert any(line.startswith("recovered 2/3") for line in text.splitlines())
+
+
+def test_run_push_without_reverse(monkeypatch):
+    import sim.pushes as pushes
+
+    class Seen(Exception):
+        pass
+
+    class Spy(pushes.Race):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            raise Seen(self.driver.controller.can_reverse)
+
+    monkeypatch.setattr(pushes, "Race", Spy)
+    with pytest.raises(Seen) as e:
+        run_push(Params(), PushScenario("oval", 2.0, -40.0), can_reverse=False)
+    assert e.value.args == (False,)
