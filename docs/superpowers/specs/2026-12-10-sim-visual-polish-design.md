@@ -27,7 +27,6 @@ The user picked each change on a page of real before/after screenshots
   Making it sharper would make the simulator less like the real video.
 - Recordings (V) and the CSV do not change. Only the window changes.
 - No new screens, no new controls, no layout changes beyond what is listed here.
-- The window cannot be resized by dragging (that was not asked for).
 
 ## Anti-goals
 
@@ -60,6 +59,7 @@ The user picked each change on a page of real before/after screenshots
 | 6 | Semi-transparent top chips | yes |
 | 7 | Soft shadow under cards | yes |
 | 8 | Yellow line and steering dot drawn after scaling | yes |
+| 9 | The window can be resized by dragging | yes (asked for after the page) |
 
 ## Design
 
@@ -142,6 +142,27 @@ and do not change.
 
 `Layout` uses `FONTS` (Segoe UI first) in place of `"arial"`.
 
+### Resizing the window (change 9)
+
+- The window opens with `pygame.RESIZABLE`, at the size from `window_size`.
+- On `VIDEORESIZE` / `WINDOWSIZECHANGED` the window builds a new `Layout` and a
+  new `PickerLayout` for the new size. Hover state resets, and the picker's scroll
+  is kept and clamped.
+- **The race keeps 16:9.** The camera image must not be stretched out of shape,
+  so the race is drawn in the largest 16:9 rectangle that fits the window, centred,
+  with ASPHALT bars on the sides (`stage_rect(size)`, pure and tested). The race
+  draws into `screen.subsurface(stage)`, and mouse positions are moved by the
+  stage's corner before `Layout.click` or hover sees them.
+- **The track screen fills the whole window.** `PickerLayout` uses
+  `u = min(h / 720, w / 1280)`, so text and buttons stay in proportion when the
+  window is narrow or tall. The grid already scrolls.
+- A minimum size of 640x360 times the scale, so the layouts never get too
+  small to use. It is set on the window if pygame allows it. Otherwise the
+  layouts are built for at least that size, and anything beyond the window is
+  clipped.
+- Caches keyed by size (smooth shapes, shadows, thumbnails) are bounded (LRU),
+  because dragging makes many sizes.
+
 ## Tests
 
 - `window_size`: scale 1 gives the base. Scale 2 on 2880x1800 gives 2560x1440.
@@ -154,6 +175,10 @@ and do not change.
 - Gauges: the `WHEEL` caption's rect is fully inside the wheel face's circle
   (all four corners within the radius), for wheel 0, 50 and 100.
 - `draw_center` with `scale=2` puts the yellow line at twice the coordinates.
+- `stage_rect`: a 16:9 window gives the whole window, a wide window gives side
+  bars, and a tall window gives bars above and below.
+- A resize event during `run_app` rebuilds the layouts. Afterwards a click on
+  the menu button, given in window coordinates, still opens the menu.
 - The existing tests pass. Some read pixels at fixed spots for 1280x720 and pass
   an explicit size, so they keep working.
 
