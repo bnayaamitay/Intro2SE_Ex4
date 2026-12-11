@@ -29,7 +29,14 @@ def test_push_scenarios():
 
 
 @pytest.mark.slow
-def test_one_push_reports_stuck_today():
+def test_one_push_recovers():
+    res = run_push(Params(), PushScenario("oval", 2.0, -120.0))
+    assert res.exits == 1 and not res.stuck and res.back_s is not None
+
+
+@pytest.mark.slow
+def test_one_push_reports_stuck():
+    """The benchmark reports a push the driver does not recover from (a known limit)."""
     res = run_push(Params(), PushScenario("oval", 2.0, -60.0))
     assert res.exits >= 1 and res.stuck
 

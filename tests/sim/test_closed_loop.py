@@ -42,3 +42,47 @@ def test_driver_gets_back_on_the_road_by_itself():
     res = r.result()
     assert res.exits == 1 and not res.stuck, res
     assert r.off_since is None and (r.index - left_at) / r.sim.fps < 5.0 + 1.0
+
+
+def _push_and_recover(angle_deg, can_reverse=True, effects=False):
+    """Race the oval for 2 s, turn the car by angle_deg, and return (result, seconds from
+    the exit until back on the road or None)."""
+    import math
+    r = Race(load_track("oval"), SimParams(effects=effects), seed=0, can_reverse=can_reverse)
+    for _ in range(round(2.0 * r.sim.fps)):
+        r.step()
+    r.push(angle_deg)
+    left_at = back = None
+    while not r.finished and r.index < round(14.0 * r.sim.fps):
+        r.step()
+        if r.exits and left_at is None:
+            left_at = r.index
+        if left_at is not None and r.off_since is None:
+            back = (r.index - left_at) / r.sim.fps
+            break
+    return r.result(), back
+
+
+@pytest.mark.slow
+def test_driver_recovers_from_a_120_degree_push():
+    """Turned almost around: it backs up turned away from the road, then finds it."""
+    res, back = _push_and_recover(-120.0)
+    assert res.exits == 1 and not res.stuck, res
+    assert back is not None and back < 5.0 + 1.0
+
+
+@pytest.mark.slow
+def test_driver_recovers_without_reverse():
+    """Without reverse (the real car's default) it searches forward instead of stopping."""
+    res, back = _push_and_recover(-40.0, can_reverse=False)
+    assert res.exits == 1 and not res.stuck, res
+    assert back is not None and back < 5.0 + 1.0
+
+
+@pytest.mark.slow
+@pytest.mark.xfail(strict=True, reason="known limit: after a 60-90 degree push on the oval the camera "
+                                       "sees only the sheet's border and follows it off the road")
+@pytest.mark.parametrize("angle", [-60.0, 60.0])
+def test_driver_recovers_from_a_60_degree_push(angle):
+    res, back = _push_and_recover(angle)
+    assert not res.stuck, res

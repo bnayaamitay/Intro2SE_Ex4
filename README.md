@@ -231,12 +231,49 @@ count, and coming back behind the exit point means driving that part again. A ca
 within 5 s of leaving ends the race (`stuck`), as if it had been lifted out; in the window it
 is put back on the center line instead, stopped.
 
-**Getting back on the road.** When the driver has seen no road for a while (`memory_timeout_s`),
-it replays its last commands backward: the same wheel, at a low reverse speed (`rewind_speed`,
-25 %), for up to `rewind_s` (2 s) of history. It stops as soon as the camera sees the road for
-a few frames in a row, then drives on as usual. If the history runs out, it stops and waits.
-In a test on the oval, a car turned 40° off its line is back on the road in about 4 s; turned
-60° or more it does not find the road again, and the race ends as `stuck`.
+**Getting back on the road.** When the driver has seen no road for a while (`memory_timeout_s`,
+0.5 s), it climbs a short ladder, each step only if the one before did not find the road (a
+few good frames in a row: one stop, then normal driving):
+
+1. **rewind:** replay its last commands backward, the same wheel at a low reverse speed
+   (`rewind_speed`, 25 %), for at most `rewind_max_s` (1 s);
+2. **back:** reverse with the wheel at full lock away from the road's side (the nose swings
+   toward it), for `back_s` (1 s);
+3. **search:** drive slowly forward (`search_speed`, 15 %) with the wheel at full lock toward
+   the road's side, for `search_s` (2.5 s);
+4. **wait:** stop until any lane is seen again.
+
+The road's side comes from the last lane seen (its direction, or else the last turn). The whole
+ladder fits in the race's 5 s. Without reverse (the real car's default) the first two steps
+are skipped.
+
+**Noticing a push.** If the lane turns more within 0.3 s than the car's own commands can
+explain (`jolt_deg`, 35°), someone turned the car: the driver stops trusting a single edge line
+(it may be the sheet's border seen from outside) until the dashed line or both edges are back,
+and skips the rewind (the commands before the push do not lead back to the road).
+
+**The push benchmark** turns the car 40-120° either way, 2, 4 or 6 s into a race on the oval,
+the dark mat and the white board (72 pushes), and counts how often it is back on the road:
+
+```bash
+python -m sim.pushes --workers 4 [--params my_params.json] [--no-reverse] [--out pushes.md]
+```
+
+Results (2026-12-11, `SimParams()` defaults, seed 0, 8 s after each push):
+
+| Driver | Back on the road | Mean exits |
+|---|---|---|
+| before the ladder and the push check | 45/72 (62 %) | 0.94 |
+| now | 47/72 (65 %) | 0.96 |
+| now, without reverse (`--no-reverse`) | 36/72 (50 %) | 0.93 |
+
+The race benchmark is unchanged by them (the same scores and exits). The main limit is the
+camera: after a 60-90° push it often sees only the sheet's border and the floor, and the lane
+finder takes the border for a road edge. An optional edge check (`edge_check`, off by default)
+tries to drop such lines; on the simulator it did not help (`python -m sim.edge_truth` scores
+the lane finder's edge points against the track).
+
+In the window, `B` bumps the car (40-120°, either way).
 
 With the default driver (seed 0), 26 of `random:1` ... `random:30` are lapped without leaving the road;
 the others have narrow roads and tight turns in a row. A lap of a `long` track takes the
@@ -328,6 +365,7 @@ race goes on. The race-over banner shows the score. Needs `pygame` (in `requirem
 | `T` | back to the track screen (see below) |
 | `V` | start / stop recording (same files as `python -m sim.run --record`) |
 | `P` | quick pause |
+| `B` | bump the car: turn it by 40-120°, either way (see the push benchmark above) |
 | `ESC` | menu: Resume, Restart, Tracks, Quit, and this list of keys |
 
 The `≡` button and the Auto / Manual switch can also be clicked. Manual commands go through
@@ -430,8 +468,8 @@ simulator, with these differences:
 | `SPACE` | stop now: Manual, speed 0, wheel straight, stop sent at once. If `W` is still held, it counts only after it is released |
 | `S` | slows down to 0, never reverses |
 
-Without `--allow-reverse`, no reverse command reaches the car: when the driver backs up to
-find the road, the car stops instead. Reverse on this car has not been checked yet, so the
+Without `--allow-reverse`, no reverse command reaches the car, and the driver knows it: when
+it loses the road it skips backing up and searches forward, turned toward the road. Reverse on this car has not been checked yet, so the
 window prints a warning; check it with the wheels in the air first (step 5 below).
 | `P`, `ESC` | the car stops while paused or in the menu, and goes on in Manual at speed 0 |
 | `R` | stops the car, forgets the lane and starts the clock from 0 |
@@ -462,11 +500,14 @@ If no video arrives within 5 s, it exits with a hint to check the WiFi.
 4. `M` with a road in front of the camera (a sheet with two lines): the wheels turn toward
    the lane's center.
 5. `python simulate.py --car --allow-reverse`, `M`, then cover the camera: after
-   `memory_timeout_s` the wheels spin backward slowly for up to 2 s, then stop.
-5. Close the window while the wheels spin: they stop.
-6. In Manual with the wheels spinning, switch the car off and on again, or walk out of WiFi
+   `memory_timeout_s` the wheels spin backward slowly for up to 2 s (straight, then turned),
+   then forward slowly at full lock for 2.5 s, then stop.
+6. Close the window while the wheels spin: they stop.
+7. In Manual with the wheels spinning, switch the car off and on again, or walk out of WiFi
    range: when it reconnects, the wheels must stay stopped. This shows what the car does
    when its packets stop.
+8. On the mat, after the steps above: drive in Auto and turn the car by hand, about 60-90°.
+   Watch it find the road again, once without and once with `--allow-reverse`.
 
 ## Tuning and benchmark
 
