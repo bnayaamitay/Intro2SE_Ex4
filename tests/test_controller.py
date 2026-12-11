@@ -516,3 +516,34 @@ def test_no_rewind_after_a_push_without_reverse():
 def test_ladder_fits_the_race_limit():
     p = Params()
     assert p.memory_timeout_s + p.rewind_max_s + p.back_s + p.search_s <= 5.0
+
+
+# --- final review: one ladder per loss, even when the lane flickers -----------------------
+
+@pytest.mark.parametrize("can_reverse", [False, True])
+def test_a_flicker_after_the_ladder_does_not_start_another(can_reverse):
+    """After a ladder ends in wait, one lane frame now and then (a false line seen from off
+    the road) must not start the search again: a new ladder needs real driving first."""
+    c = Controller(P, can_reverse=can_reverse)
+    t = make_doubt(c)
+    rows = ladder(c, n=200, t=t)                               # memory, (back,) search, wait
+    assert rows[-1][0] == "stop"
+    t = rows[-1][2] + JDT
+    searches = 0
+    for k in range(int(30.0 / JDT)):                           # 30 s: one lane frame every 4 s
+        lane_ = hlane(Confidence.ONE_EDGE, 0.0) if k % 80 == 0 else LOST
+        cmd = c.step(lane_, t); t += JDT
+        searches += c.searching
+        assert not c.rewinding, k                             # never replays the history from before the push
+    assert searches == 0
+
+
+def test_a_new_loss_after_a_search_recovery_does_not_replay_old_history():
+    c = Controller(P)
+    t = into_search(c, make_doubt(c))
+    cmds, t = feed(c, [hlane(Confidence.BOTH_EDGES, 0.0)] * P.recover_frames, t)   # found: stop
+    assert cmds[-1] == Command.stop()
+    _, t = feed(c, [hlane(Confidence.BOTH_EDGES, 0.0)] * 2, t)                     # drives a little
+    rows = ladder(c, t=t)
+    rewound = [cmd for ph, cmd, _ in rows if ph == "rewind"]
+    assert all(cmd.wheel == pytest.approx(50.0) for cmd in rewound)               # only the new driving

@@ -264,7 +264,7 @@ Results (2026-12-11, `SimParams()` defaults, seed 0, 8 s after each push):
 | Driver | Back on the road | Mean exits |
 |---|---|---|
 | before the ladder and the push check | 45/72 (62 %) | 0.94 |
-| now | 47/72 (65 %) | 0.96 |
+| now | 47/72 (65 %) | 0.97 |
 | now, without reverse (`--no-reverse`) | 36/72 (50 %) | 0.93 |
 
 The race benchmark is unchanged by them (the same scores and exits). The main limit is the

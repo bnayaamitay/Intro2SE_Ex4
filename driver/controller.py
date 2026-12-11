@@ -243,6 +243,9 @@ class Controller:
 
     def _enter(self, step: str, t: float) -> None:
         self._step, self._step_since = step, t
+        if step in ("back", "search"):          # the car has left the recorded path
+            self._history.clear()
+            self._entry, self._carry = None, 0.0
 
     def _ladder_command(self, t: float) -> Command:
         """The command of the current step, moving on to the next one when it is over."""
