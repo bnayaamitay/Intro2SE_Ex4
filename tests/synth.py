@@ -133,10 +133,14 @@ def _draw_extra(img, cv, kind, center, width, line, line_cm, f_lo=30.0):
 def make_bev(params, *, style="dark", center_cm=lambda f: 0.0, width_cm=30.0, dash_len_cm=6.0,
              dash_gap_cm=6.0, line_cm=1.5, edges=("left", "right"), edge_until_cm=None,
              dashes=True, extras=(), neighbor_offset_cm=None, extras_from_cm=30.0,
-             dash_offset_cm=0.0) -> np.ndarray:
-    """A BEV-sized BGR image of a road (see module docstring for coordinates)."""
+             dash_offset_cm=0.0, outside=None) -> np.ndarray:
+    """A BEV-sized BGR image of a road (see module docstring for coordinates).
+    outside: the colour beyond the road (default: the style's); "surface" = the sheet
+    goes on beyond the edge lines, as on a real mat."""
     cv = _Canvas(params)
     colors = STYLES[style]
+    if outside is not None:
+        colors = (colors[0], colors[1], colors[0] if outside == "surface" else tuple(outside))
     img = np.zeros((cv.h, cv.w, 3), np.uint8)
     img[:] = colors[2]
     center, width = center_cm, _as_func(width_cm)

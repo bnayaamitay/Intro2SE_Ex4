@@ -48,6 +48,11 @@ class CarLink:
         self._thread: Optional[threading.Thread] = None
         self.closed = False
 
+    @property
+    def allow_reverse(self) -> bool:
+        """Whether a negative speed reaches the car (otherwise it is sent as stop)."""
+        return self._allow_reverse
+
     def start(self) -> "CarLink":
         self._thread = threading.Thread(target=self._run, name="car-link", daemon=True)
         self._thread.start()

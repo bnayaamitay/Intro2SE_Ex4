@@ -195,3 +195,50 @@ def test_recording_keeps_the_steering_dot_on_its_spot_when_the_stream_changes_si
     (shape, last) = written[-1]
     assert shape == (360, 640)
     assert np.allclose(last.center_image, [[320, 180]]) and np.allclose(last.target_image, (320, 180))
+
+
+# --- reverse: only when the link allows it ------------------------------------------
+
+def road_image(params):
+    from driver.birdseye import BirdsEye
+    from tests.synth import make_bev, render_frame
+    return render_frame(make_bev(params), BirdsEye(params, params.calibration("car")))
+
+
+def drive_then_lose(link, seconds_lost=6.0):
+    now = [0.0]
+    cam = FakeCamera()
+    s = CarSession(cam, link, clock=lambda: now[0])
+    s.handle(Action.TOGGLE_MODE)
+    road, black = road_image(s.params), np.zeros((720, 1280, 3), np.uint8)
+    i = 0
+    for image, n in ((road, 20), (black, int(seconds_lost / 0.05))):
+        for _ in range(n):
+            now[0] = i * 0.05
+            feed(cam, now, i, image)
+            s.tick(Held())
+            i += 1
+    return s
+
+
+class NoReverseLink(FakeLink):
+    allow_reverse = False
+
+
+class ReverseLink(FakeLink):
+    allow_reverse = True
+
+
+def test_car_session_without_reverse_never_reverses():
+    link = NoReverseLink()
+    s = drive_then_lose(link)
+    assert any(c.speed > 0 for c in link.sent[:25])                      # it drove on the road
+    assert all(c.speed >= 0 for c in link.sent)
+    assert any(c == Command(wheel=c.wheel, speed=s.params.search_speed) and c.wheel in (0, 100)
+               for c in link.sent)
+
+
+def test_car_session_with_reverse_lets_the_driver_reverse():
+    s = CarSession(FakeCamera(), ReverseLink())
+    assert s.driver.controller.can_reverse is True
+    assert CarSession(FakeCamera(), FakeLink()).driver.controller.can_reverse is False

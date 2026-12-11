@@ -108,6 +108,12 @@ class Params:
     curve_smoothing: float = 0.5
     poly_degree: int = 2
     min_center_points: int = 5
+    # a road edge is a thin line drawn on the sheet: drop edge points that are not
+    # ("none" = no check; "learned" = the line is at most edge_max_ratio times the usual
+    # edge line thickness; "learned_far" = that, and the sheet goes on beyond the line)
+    edge_check: str = "none"
+    edge_max_ratio: float = 3.0
+    edge_far_side_cm: float = 5.0     # the far-side strip: from 1 cm to this far beyond the line
 
     # --- steering (cm) ---
     steer_lookahead_cm: float = 9.0
@@ -133,6 +139,15 @@ class Params:
     # --- backing up: lost for longer than memory_timeout_s, replay the last commands backward ---
     rewind_s: float = 2.0             # seconds of commands kept to replay
     rewind_speed: float = 25.0        # % reverse speed while backing up (the car allows up to 30)
+    rewind_max_s: float = 1.0         # the replay lasts at most this long, then "back" starts
+
+    # --- a push: the lane turns more than our own commands explain ---
+    jolt_deg: float = 35.0            # an unexplained turn this big (deg) within jolt_window_s is a push
+    jolt_window_s: float = 0.3
+    back_s: float = 1.0               # after the rewind: back up turning away from the road, this long
+    search_speed: float = 15.0        # then drive forward turning toward the road (% speed)...
+    search_s: float = 2.5             # ...for at most this long, then stop and wait
+    # (memory_timeout_s + rewind_max_s + back_s + search_s <= 5: the race calls a car stuck after 5 s off the road)
 
     # --- turn memory: a hairpin whose exit is out of view ---
     turn_commit_wheel: float = 15.0   # a turn is "tight" when |wheel - 50| is at least this (radius ~25 cm)
@@ -174,10 +189,12 @@ _POSITIVE = {
     "poly_degree", "min_center_points", "recover_frames", "edge_min_len_frac", "dash_max_len_frac",
     "dash_max_thick_frac", "startup_width_frac_of_bev", "turn_commit_drop", "turn_commit_s",
     "turn_commit_speed", "edge_min_span_frac", "center_max_step_frac", "march_max_cm", "pair_max_slope_diff",
-    "min_road_width_cm", "rewind_s", "rewind_speed",
+    "min_road_width_cm", "rewind_s", "rewind_speed", "jolt_deg", "jolt_window_s", "search_speed",
+    "rewind_max_s", "edge_max_ratio", "edge_far_side_cm",
 }
+EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0
-_NON_NEGATIVE = {"turn_commit_wheel", "turn_commit_ramp", "march_min_tilt"}
+_NON_NEGATIVE = {"turn_commit_wheel", "turn_commit_ramp", "march_min_tilt", "back_s", "search_s"}
 
 
 def _check(name: str, value, default):
@@ -257,6 +274,8 @@ def load_params(path: Optional[Union[str, Path]]) -> Params:
             if key in _NON_NEGATIVE and value < 0:
                 raise ValueError(f"{key} must be 0 or more, got {value!r}")
         setattr(params, key, value)
+    if params.edge_check not in EDGE_CHECKS:
+        raise ValueError(f"edge_check must be one of {', '.join(EDGE_CHECKS)}, got {params.edge_check!r}")
     if params.default_camera not in params.calibrations:
         raise ValueError(f"default_camera {params.default_camera!r} has no calibration")
     return params

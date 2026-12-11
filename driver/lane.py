@@ -24,7 +24,8 @@ from typing import List, Optional, Tuple
 import cv2
 import numpy as np
 
-from driver.lines import line_mask
+from driver.edge_check import far_side_ok, line_thickness_cm
+from driver.lines import line_mask, surface_color
 from driver.params import Params
 
 
@@ -44,6 +45,8 @@ class LaneEstimate:
     target_cm: Optional[Tuple[float, float]]  # (lateral cm, forward cm) of the steering point
     curvature: float                          # max |curvature| ahead, 1/cm
     road_width_cm: Optional[float]
+    heading_deg: Optional[float] = None       # the lane's direction at the steering point, + = right,
+                                              # from this frame alone (not smoothed); None when lost
 
 
 def _lost(road_width_cm: Optional[float]) -> LaneEstimate:
@@ -89,8 +92,29 @@ class LaneFinder:
         self.prev_ys: Optional[np.ndarray] = None      # ...and the rows of its points
         self.rejected_jumps = 0                 # jumps rejected in a row
         self.odd_widths = 0                     # width measurements ignored in a row
+        self.edge_points: List[Tuple[int, str, float]] = []   # this frame's picked (row, side, x)
+        self.line_cm: Optional[float] = None    # usual edge line thickness, learned in both-edge frames
 
     # --- helpers -------------------------------------------------------------
+
+    def _edge_ok(self, thickness_cm: float, bev, valid, mask, surface, y: int, pos: float,
+                 side: str) -> bool:
+        """Is this edge point a line drawn on the sheet? (see driver/edge_check.py) Before
+        the usual thickness is learned, every point is kept."""
+        p = self.p
+        if self.line_cm is None:
+            return True
+        if thickness_cm > p.edge_max_ratio * self.line_cm:
+            return False
+        if p.edge_check == "learned_far":
+            return far_side_ok(bev, valid, mask, surface, y, pos, side, self.ppc, p.edge_far_side_cm,
+                               p.line_diff_threshold / 2)
+        return True
+
+    def _learn_line(self, thick: List[float]) -> None:
+        if thick:
+            frame = float(np.median(thick))
+            self.line_cm = frame if self.line_cm is None else                 self.line_cm + self.p.width_smoothing * (frame - self.line_cm)
 
     def _row_of(self, forward_cm: float, h: int) -> float:
         return h - (forward_cm - self.near_cm) * self.ppc
@@ -428,6 +452,11 @@ class LaneFinder:
         p = self.p
         h, w = valid.shape
         mask = line_mask(bev, valid, p)
+        self.edge_points = []
+        checking = p.edge_check != "none"
+        if checking:
+            surface = surface_color(bev, valid, p)
+        thick: List[float] = []                 # this frame's kept edge line thicknesses
 
         known_width = self.width_px is not None
         width = self.width_px if known_width else p.startup_width_frac_of_bev * w
@@ -475,6 +504,15 @@ class LaneFinder:
                         pos = None
                 else:
                     carried[side] = 0
+                if pos is not None:
+                    self.edge_points.append((y, side, pos))
+                    if checking:
+                        slope = 0.0 if prev is None else (pos - prev) / p.row_step_px
+                        t = line_thickness_cm(mask, y, pos, side, slope, self.ppc)
+                        if not self._edge_ok(t, bev, valid, mask, surface, y, pos, side):
+                            pos = None
+                        else:
+                            thick.append(t)
                 setattr(r, side, pos)
                 seen[side] = seen[side] or pos is not None
                 prev_age = (rows[-1].left_age if side == "left" else rows[-1].right_age) if rows else 0
@@ -579,6 +617,10 @@ class LaneFinder:
         coeffs = np.polyfit(ys, xs, deg)
         if len(coeffs) < p.poly_degree + 1:
             coeffs = np.concatenate([np.zeros(p.poly_degree + 1 - len(coeffs)), coeffs])
+        # the lane's direction from this frame's own points: a straight line through them,
+        # before the smoothing and the jump filter below (they would hide a sudden turn of
+        # the car); BEV x and y share one scale, and forward is up (y falls)
+        heading = math.degrees(math.atan(-np.polyfit(ys, xs, 1)[0])) if len(np.unique(ys)) > 1 else None
 
         # rows whose missing edge is outside the camera's view do not vote:
         # not seeing what the camera cannot see is not a sign of trouble
@@ -587,6 +629,9 @@ class LaneFinder:
         confidence = min(q.rule for q in voters)
         if any(q.insane for q in steering):
             confidence = max(Confidence.ONE_EDGE, Confidence(confidence - 1))
+
+        if checking and confidence == Confidence.BOTH_EDGES:
+            self._learn_line(thick)
 
         # smooth over frames; a sharp jump is not followed (likely a wrong lock)
         if self.prev_coeffs is not None:
@@ -608,7 +653,7 @@ class LaneFinder:
         if known_width and reach < p.steer_lookahead_cm:  # the rows do not reach the steering point
             order = np.array([(x, y) for y, x in pts], float)
             extra = self._march(order, edge_px, dash_px, valid, self.width_px)
-        return self._estimate(coeffs, ys, confidence, width_cm, h, w, extra)
+        return self._estimate(coeffs, ys, confidence, width_cm, h, w, extra, heading)
 
     def _to_cm(self, pts: np.ndarray, h: int, w: int) -> np.ndarray:
         """BEV px (x, y) -> (lateral cm, forward cm from the camera)."""
@@ -626,7 +671,8 @@ class LaneFinder:
         k = int(far_enough[0]) if len(far_enough) else int(np.argmax(dist))
         return float(cm[k, 0]), float(cm[k, 1])
 
-    def _estimate(self, coeffs, ys, confidence, width_cm, h, w, extra=None) -> LaneEstimate:
+    def _estimate(self, coeffs, ys, confidence, width_cm, h, w, extra=None,
+                  heading: Optional[float] = None) -> LaneEstimate:
         p = self.p
         top = ys.min()                                    # farthest row with a point
         far_cm = self._forward_of(top, h)
@@ -656,4 +702,5 @@ class LaneFinder:
             target_cm=target,
             curvature=curvature,
             road_width_cm=width_cm,
+            heading_deg=heading,
         )

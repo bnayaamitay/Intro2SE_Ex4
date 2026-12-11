@@ -7,29 +7,43 @@ turn the wheels so the car's path goes through it.
 Speed: fast on straights, slow in sharp turns, slower when we are less sure of
 the lane. Speed goes up a little each frame but drops at once.
 
-Memory mode: if the lane is lost, keep the last wheel and drive slowly; if it
-stays lost for too long, back up: replay the last commands (rewind_s seconds of
-them) in reverse order, with the same wheel and the speed reversed. Reversing at
-the same wheel angle goes back along the same arc, to where the lane was still
-seen. A few good frames in a row end it (one stop, then normal driving); with
-nothing left to replay, stop. This uses only the camera and our own commands.
-Coming back needs a few good frames in a row.
+Lost the lane: a short ladder, each step tried only if the one before did not find
+the road again (a few good frames in a row: one stop, then normal driving):
+- memory: keep the last wheel and drive slowly;
+- rewind: replay the last commands (rewind_s seconds of them, for at most rewind_max_s;
+  none after a push) in reverse order, with
+  the same wheel and the speed reversed. Reversing at the same wheel angle goes back
+  along the same arc, to where the lane was still seen;
+- back: reverse with the wheel at full lock away from the road's side (the nose
+  swings toward it);
+- search: drive slowly forward with the wheel at full lock toward the road's side;
+- wait: stop until any lane is seen again.
+The road's side is decided once, when the ladder starts. Without reverse, rewind and
+back are skipped. The ladder runs once per loss. This uses only the camera and our
+own commands.
 
 Turn memory: in a hairpin the road after the turn is out of the camera's view,
 so the lane estimate suddenly jumps toward "straight" (or is lost). If that
 happens while we are already in a tight turn, keep turning the same way, a
 little harder each frame and slowly, until the lane agrees again, both edges
 are seen, or a short time passes.
+
+A push: if the lane turns more within a short window than the car's own commands
+explain (someone turned the car), the controller stops trusting a single edge line
+(it may be the road seen from outside) until the dashed center line or both edges
+are back for a few frames.
 """
 
 from __future__ import annotations
 
 import math
 from collections import deque
+from dataclasses import replace
 from typing import Deque, Optional, Tuple
 
 import numpy as np
 
+from core import car_specs
 from core.controls import WHEEL_CENTER, WHEEL_MAX, Command
 from driver.lane import Confidence, LaneEstimate
 from driver.params import Params
@@ -58,9 +72,13 @@ def speed_for_curvature(kappa: float, params: Params) -> float:
     return float(np.interp(abs(kappa), ks, ss))
 
 
+_REVERSE_STEPS = ("rewind", "back")
+
+
 class Controller:
-    def __init__(self, params: Params):
+    def __init__(self, params: Params, can_reverse: bool = True):
         self.p = params
+        self.can_reverse = can_reverse
         self.last = Command.stop()
         self.lost_since: Optional[float] = None   # time the lane was lost, None = not lost
         self.good_frames = 0
@@ -71,13 +89,19 @@ class Controller:
         self.turn_blocked = False   # after a turn memory, no new one before a normal command
         self.tight_frames = 0       # commands in a row turning tightly the same way
         self._history: Deque[Command] = deque()   # commands sent moving forward, newest last
-        self._rewinding = False
-        self._rewind_good = 0       # good frames in a row while backing up
-        self._rewind_spent = False  # history used up while lost: no new rewind before a good frame
+        self._step: Optional[str] = None   # the ladder step: rewind, back, search, wait; None = off
+        self._step_since = 0.0
+        self._found = 0             # good frames in a row during the ladder
+        self.road_side = 1          # +1 the road is to the right, -1 to the left (set when the ladder starts)
+        self._last_heading: Optional[float] = None   # of the last lane seen (even a doubted one)
+        self._last_forward_wheel = float(WHEEL_CENTER)
         self._entry: Optional[Command] = None     # the history entry being replayed
         self._carry = 0.0           # frames left of it
         self._last_t: Optional[float] = None
         self._dts: Deque[float] = deque(maxlen=9)
+        self._doubting = False      # after a push: one edge line counts as lost
+        self._trusted = 0           # frames in a row at DASHES or better
+        self._jolt: Deque[Tuple[float, Optional[float], float]] = deque()   # (t, heading, own yaw deg)
 
     @property
     def in_turn_memory(self) -> bool:
@@ -85,19 +109,91 @@ class Controller:
 
     @property
     def rewinding(self) -> bool:
-        """Backing up along the way we came."""
-        return self._rewinding
+        """Backing up: along the way we came, then turned away from the road."""
+        return self._step in _REVERSE_STEPS
+
+    @property
+    def searching(self) -> bool:
+        """Driving slowly forward, turned toward the road."""
+        return self._step == "search"
+
+    @property
+    def doubting(self) -> bool:
+        """A push was noticed: a single edge line is not trusted until the road is clearly back."""
+        return self._doubting
 
     def forget_motion(self, running: Command) -> None:
         """Someone else drove the car (manual, a pause, a put-back): the history is not
         its path any more. Drop it, end a rewind or a memory mode, and go on from the
         command the car was running (never from a reverse)."""
         self._history.clear()
-        self._rewinding, self._rewind_good, self._rewind_spent = False, 0, False
+        self._step, self._found = None, 0
+        self._last_heading, self._last_forward_wheel = None, float(WHEEL_CENTER)
         self._entry, self._carry = None, 0.0
         self.lost_since, self.good_frames = None, 0
         self.turn_since, self.tight_frames, self.turn_blocked = None, 0, False
+        self._doubting, self._trusted = False, 0
+        self._jolt.clear()
         self.last = Command(wheel=running.wheel, speed=max(0.0, running.speed))
+
+    # --- a push ----------------------------------------------------------------------
+
+    def _own_yaw(self, dt: float) -> float:
+        """Degrees the car turned (+ right) over dt under the command in force (self.last)."""
+        v = self.last.speed / 100 * car_specs.MAX_SPEED_CM_S
+        steer = math.radians((self.last.wheel - WHEEL_CENTER) / (WHEEL_MAX - WHEEL_CENTER)
+                             * car_specs.MAX_STEER_DEG)
+        return math.degrees(v / car_specs.WHEELBASE_CM * math.tan(steer) * dt)
+
+    def _jolt_check(self, lane: LaneEstimate, t: float) -> bool:
+        """True (and doubting from now on) if the lane's heading changed, within
+        jolt_window_s, by more than jolt_deg beyond what our own commands could explain.
+        When the car turns right by a, the lane's heading drops by a. The car may turn
+        less than its commands say (a corner the lane follows, slipping wheels), so any
+        change between 0 and -a is explained; only the part outside counts.
+        Off in turn memory (the road after a hairpin comes in at a new angle) and during
+        the ladder."""
+        if self.turn_since is not None or self._step is not None:
+            self._jolt.clear()
+            return False
+        dt = t - self._last_t if self._last_t is not None and t > self._last_t else 0.0
+        heading = lane.heading_deg if lane.confidence != Confidence.LOST else None
+        self._jolt.append((t, heading, self._own_yaw(dt)))
+        while self._jolt[0][0] < t - self.p.jolt_window_s - 1e-6:
+            self._jolt.popleft()
+        if heading is None:
+            return False
+        entries = list(self._jolt)
+        seen = [i for i, e in enumerate(entries) if e[1] is not None]
+        if len(seen) < 3:
+            return False
+        # one odd frame is a misreading: the two newest readings must both be unexplained,
+        # against each of the (up to) two oldest ones before them
+        olds, news = seen[:min(2, len(seen) - 2)], seen[-2:]
+        if min(self._unexplained(entries, a, b) for a in olds for b in news) <= self.p.jolt_deg:
+            return False
+        self._doubting, self._trusted = True, 0
+        self._jolt.clear()
+        return True
+
+    @staticmethod
+    def _unexplained(entries, a: int, b: int) -> float:
+        """Degrees of the heading change from entry a to entry b that the commands in
+        between cannot explain (anything between none and all of their turn is explained)."""
+        turned = sum(e[2] for e in entries[a + 1:b + 1])
+        change = entries[b][1] - entries[a][1]
+        lo, hi = sorted((0.0, -turned))
+        return max(lo - change, change - hi, 0.0)
+
+    def _doubt(self, lane: LaneEstimate) -> LaneEstimate:
+        """Count trusted frames (ending the doubt after recover_frames), and while
+        doubting return a single edge line as a lost lane."""
+        self._trusted = self._trusted + 1 if lane.confidence >= Confidence.DASHES else 0
+        if self._doubting and self._trusted >= self.p.recover_frames:
+            self._doubting = False
+        if self._doubting and lane.confidence == Confidence.ONE_EDGE:
+            return replace(lane, confidence=Confidence.LOST)
+        return lane
 
     # --- backing up -------------------------------------------------------------------
 
@@ -112,26 +208,73 @@ class Controller:
         while len(self._history) > keep:
             self._history.popleft()
 
-    def _rewind_step(self) -> Command:
+    def _rewind_step(self) -> Optional[Command]:
         """The next backing-up command: the newest history entry, speed reversed. An
-        entry lasts entry.speed / rewind_speed frames (about the same distance)."""
+        entry lasts entry.speed / rewind_speed frames (about the same distance).
+        None when the history is used up."""
         while self._carry <= 0:
             if not self._history:
-                self._rewinding, self._rewind_spent, self._entry = False, True, None
-                return Command.stop()
+                self._entry = None
+                return None
             self._entry = self._history.pop()
             self._carry += self._entry.speed / self.p.rewind_speed
         self._carry -= 1
         return Command(wheel=self._entry.wheel, speed=-self.p.rewind_speed)
 
-    def _rewind_frame(self, lane: LaneEstimate) -> Command:
-        self._rewind_good = self._rewind_good + 1 if lane.confidence != Confidence.LOST else 0
-        if self._rewind_good >= self.p.recover_frames:          # the road is back: stop, then drive
-            self._rewinding, self._entry, self._carry = False, None, 0.0
+    def _decide_road_side(self) -> int:
+        h = self._last_heading
+        if h is not None and abs(h) >= 5.0:
+            return 1 if h > 0 else -1
+        if abs(self._last_forward_wheel - WHEEL_CENTER) >= 0.5:
+            return 1 if self._last_forward_wheel > WHEEL_CENTER else -1
+        return 1
+
+    def _lock(self, side: int) -> float:
+        return float(WHEEL_MAX) if side > 0 else 0.0
+
+    def _start_ladder(self, t: float) -> Command:
+        self.road_side = self._decide_road_side()
+        self._found, self._entry, self._carry = 0, None, 0.0
+        # after a push the history was driven before the car was turned: replaying it does
+        # not lead back to the road, so back up turned at once
+        first = "search" if not self.can_reverse else "back" if self._doubting else "rewind"
+        self._enter(first, t)
+        return self._ladder_command(t)
+
+    def _enter(self, step: str, t: float) -> None:
+        self._step, self._step_since = step, t
+        if step in ("back", "search"):          # the car has left the recorded path
+            self._history.clear()
+            self._entry, self._carry = None, 0.0
+
+    def _ladder_command(self, t: float) -> Command:
+        """The command of the current step, moving on to the next one when it is over."""
+        p = self.p
+        if self._step == "rewind":
+            cmd = self._rewind_step() if t - self._step_since < p.rewind_max_s else None
+            if cmd is not None:
+                return cmd
+            self._enter("back", t)
+        if self._step == "back":
+            if t - self._step_since < p.back_s:
+                return Command(wheel=self._lock(-self.road_side), speed=-p.rewind_speed)
+            self._enter("search", t)
+        if self._step == "search":
+            if t - self._step_since < p.search_s:
+                return Command(wheel=self._lock(self.road_side), speed=p.search_speed)
+            self._enter("wait", t)
+        return Command.stop()
+
+    def _ladder_frame(self, lane: LaneEstimate, t: float) -> Command:
+        if self._step == "wait":                                 # only lost frames get here
+            return Command.stop()
+        self._found = self._found + 1 if lane.confidence != Confidence.LOST else 0
+        if self._found >= self.p.recover_frames:                 # the road is back: stop, then drive
+            self._step, self._entry, self._carry = None, None, 0.0
             self.lost_since, self.good_frames = None, 0
             self.turn_since, self.tight_frames, self.turn_blocked = None, 0, False
             return Command.stop()
-        return self._rewind_step()
+        return self._ladder_command(t)
 
     def _cap(self, confidence: Confidence) -> float:
         if confidence == Confidence.DASHES:
@@ -145,9 +288,8 @@ class Controller:
         if self.lost_since is None:
             self.lost_since = t
         if t - self.lost_since > self.p.memory_timeout_s:
-            if self._history and not self._rewind_spent:
-                self._rewinding, self._rewind_good, self._carry = True, 0, 0.0
-                return self._rewind_step()
+            if self._history:                    # we drove here: find the road again
+                return self._start_ladder(t)
             return Command.stop()
         if self.last == Command.stop():
             return Command.stop()
@@ -198,17 +340,25 @@ class Controller:
 
     def step(self, lane: LaneEstimate, t: float) -> Command:
         """The command for this frame (t = time in seconds)."""
+        self._jolt_check(lane, t)
+        if lane.confidence != Confidence.LOST and lane.heading_deg is not None:
+            self._last_heading = lane.heading_deg
+        if self._step == "wait" and lane.confidence != Confidence.LOST:
+            # the ladder is over: any lane ends the wait and the doubt, then the usual gate
+            self._step, self._doubting = None, False
+            self.lost_since, self.good_frames = t, 0
+        lane = self._doubt(lane)
         if self._last_t is not None and t > self._last_t:
             self._dts.append(t - self._last_t)
         self._last_t = t
-        if lane.confidence != Confidence.LOST:
-            self._rewind_spent = False
-        if self._rewinding:
-            self.last = self._rewind_frame(lane)
+        if self._step is not None:
+            self.last = self._ladder_frame(lane, t)
             return self.last
         cmd = self._drive(lane, t)
-        if not self._rewinding:
+        if self._step is None:                   # only driving goes into the history, never the ladder
             self._remember(cmd)
+            if cmd.speed > 0:
+                self._last_forward_wheel = cmd.wheel
         return cmd
 
     def _drive(self, lane: LaneEstimate, t: float) -> Command:

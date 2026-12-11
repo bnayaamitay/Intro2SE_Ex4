@@ -75,7 +75,8 @@ class RaceResult:
 class Race:
     def __init__(self, track: Track, sim: Optional[SimParams] = None, params: Optional[Params] = None,
                  seed: int = 0, mode: str = "headless",
-                 control: Optional[Callable[[DriveResult], Union[Command, ManualCommand]]] = None):
+                 control: Optional[Callable[[DriveResult], Union[Command, ManualCommand]]] = None,
+                 can_reverse: bool = True):
         if mode not in ("headless", "marshal"):
             raise ValueError(f"mode must be 'headless' or 'marshal', got {mode!r}")
         self.track = track
@@ -87,7 +88,7 @@ class Race:
         self.camera = Camera(self.sim, render_texture(track, self.sim.texture_px_per_cm, seed), rng)
         x, y, h = track.pose_at(0.0)
         self.car = Car(self.sim, CarState(x, y, h), rng)
-        self.driver = Driver(self.params, DRIVER_CAMERA)
+        self.driver = Driver(self.params, DRIVER_CAMERA, can_reverse)
 
         self.index = 0
         self._frames: deque = deque()
@@ -206,6 +207,11 @@ class Race:
         if self.stuck:
             return True
         return self._stop_after is not None and self.laps >= self._stop_after
+
+    def push(self, angle_deg: float) -> None:
+        """Turn the car by angle_deg (+ = right), as a bump or a hand would: its place
+        and speed stay, and the driver is not told."""
+        self.car.state.heading += math.radians(angle_deg)
 
     def step(self) -> StepInfo:
         """One frame of the race."""

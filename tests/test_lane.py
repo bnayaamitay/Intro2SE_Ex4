@@ -142,3 +142,86 @@ def test_dashes_far_from_the_edges_midpoint_lower_confidence():
     est = run(finder(), make_bev(P, dash_offset_cm=9.0))
     assert est.confidence == Confidence.DASHES
     assert est.center_offset == pytest.approx(0.0, abs=0.04)       # still the edges' midpoint
+
+
+def tilted(deg, around_cm=P.steer_lookahead_cm):      # turned about the steering point
+    k = math.tan(math.radians(deg))
+    return lambda f: k * (f - around_cm)
+
+
+def test_heading_of_a_straight_lane_is_zero():
+    est = run(finder(), make_bev(P))
+    assert abs(est.heading_deg) < 3
+
+
+@pytest.mark.parametrize("deg", [30.0, -30.0])
+def test_heading_of_a_tilted_lane(deg):
+    est = run(finder(), make_bev(P, center_cm=tilted(deg)))
+    assert est.heading_deg == pytest.approx(deg, abs=3)
+
+
+def test_heading_is_not_smoothed():
+    f = finder()
+    run(f, make_bev(P), times=3)
+    est = run(f, make_bev(P, center_cm=tilted(20.0)))
+    smoothed = math.degrees(math.atan(-np.polyfit(est.center_bev[:, 1], est.center_bev[:, 0], 1)[0]))
+    assert smoothed < 13                                   # the center line is smoothed...
+    assert est.heading_deg == pytest.approx(20.0, abs=3)   # ...the heading is not
+
+
+def test_lost_has_no_heading():
+    est = run(finder(), np.zeros((int(P.bev_length_cm * PPC), W_PX, 3), np.uint8))
+    assert est.confidence == Confidence.LOST and est.heading_deg is None
+
+
+# --- the edge check: a road edge is a thin line with the sheet beyond it ---------------
+
+from dataclasses import replace as _replace
+
+SHEET, INK = (235, 235, 235), (20, 20, 20)
+
+
+def lateral_px(cm):
+    return int(round(W_PX / 2 + cm * PPC))
+
+
+def learned_finder(check, **kw):
+    """A finder with the edge check on, after 5 frames of a normal road (sheet beyond)."""
+    f = LaneFinder(_replace(P, edge_check=check, **kw), PPC, P.bev_near_cm)
+    run(f, make_bev(P, style="white", outside="surface"), times=5)
+    return f
+
+
+def border_bev(floor, fringe_cm=None, at_cm=15.0):
+    """The white sheet, and the floor beyond a straight border at at_cm to the right."""
+    img = np.zeros_like(make_bev(P, style="white"))
+    img[:] = SHEET
+    img[:, lateral_px(at_cm):] = floor
+    if fringe_cm is not None:
+        img[:, lateral_px(at_cm - fringe_cm):lateral_px(at_cm)] = INK
+    return img
+
+
+def test_finder_learns_the_line_thickness():
+    f = learned_finder("learned")
+    assert f.line_cm == pytest.approx(1.5, abs=0.5)
+
+
+def test_floor_border_is_not_an_edge():
+    dark_floor = (60, 50, 45)                       # a "line" blob beyond the border
+    assert run(learned_finder("none"), border_bev(dark_floor)).confidence == Confidence.ONE_EDGE
+    assert run(learned_finder("learned"), border_bev(dark_floor)).confidence == Confidence.LOST
+
+
+def test_border_fringe_is_not_an_edge_with_far_side():
+    grey_floor = (190, 190, 190)                    # 45 from the sheet: not a line pixel
+    img = border_bev(grey_floor, fringe_cm=1.0)
+    assert run(learned_finder("learned"), img).confidence == Confidence.ONE_EDGE
+    assert run(learned_finder("learned_far", edge_far_side_cm=4.0), img).confidence == Confidence.LOST
+
+
+def test_edge_with_little_sheet_beyond_is_kept():
+    img = make_bev(P, style="white", outside="surface")
+    img[:, lateral_px(15.75 + 3.0):] = (190, 190, 190)     # the floor 3 cm beyond the right line
+    est = run(learned_finder("learned_far", edge_far_side_cm=4.0), img)
+    assert est.confidence == Confidence.BOTH_EDGES
