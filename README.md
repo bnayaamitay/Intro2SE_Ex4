@@ -206,9 +206,10 @@ python -m sim.run --track dark_mat              # one 60 s race, no window
 python -m sim.run --track random:7 --record     # also save original video, overlay video and CSV
 ```
 
-Tracks: `dark_mat` and `white_board` (traced from the reference footage), `oval`,
-`wide_oval` (a bigger oval with gentle turns), `random:<number>`, `long:<number>` and
-`board:<number>`. The
+Tracks: `dark_mat` and `white_board` (traced from the reference footage), `real_mat` (the
+real pink mat), `oval`, `wide_oval` (a bigger oval with gentle turns), `random:<number>`,
+`long:<number>`, `board:<number>` and `narrow:<number>`. Any of them can be put on another
+floor with `@<floor>`, for example `narrow:2003@light_wood`. The
 same number is always the same track, and a random track starts where the road is
 straightest.
 
@@ -229,6 +230,20 @@ straightest.
   random tracks. The benchmark has a `board` group of 20 boards. How the real camera sees
   pink, with its white balance and exposure, still has to be checked on a real board
   (`tools/grab_frame.py`).
+
+- `narrow:<number>`: a 70 x 100 cm board like the real pink mat: a 12-15 cm road that winds
+  around a shape grown from 20 cm grid cells, 2 cm from the sheet edge, with turns down to
+  9.5 cm. These tracks are not scaled to the car, so some turns are tighter than the car
+  can drive on the center line (it turns no tighter than about 11 cm).
+- `real_mat`: the real pink mat, traced from an overhead video and kept at its real size
+  (100 x 70 cm, road 12.4 cm, lap 3.1 m). It loops around a Π-shaped island: two
+  hairpins and four corners whose mean radius is 10-11 cm, with hand-drawn spots of 6-8 cm.
+
+**Floors.** Around the sheet: `dark_mat`, `tiles`, `wood` (orange-brown), `light_wood` (the
+real floor as the car's camera sees it in one light: grey, BGR about 112/116/112),
+`beige_wood` (the same floor in warmer light, about 88/102/107: the camera's white balance
+changes with the light), `grey_wood`, `dark_carpet` and `light_tiles`. Random tracks and
+boards keep their three old floors; narrow boards use all eight.
 
 **Leaving the road.** The car is off the road when a corner of it is beyond the middle of an
 edge line. Each exit costs 0.25 laps from the score (`score = laps - 0.25 x exits`, not
@@ -538,6 +553,35 @@ the dark mat, the white board and the reference videos.
 `--workers` is the number of races run in parallel. Each one is a full process, so keep it
 well below the number of CPU cores: on a laptop, 4 is safe. A full tuner run (200
 candidates) takes about 3 hours with 4 workers.
+
+### Floor sweep (2026-12-13)
+
+```bash
+python -m sim.floors --workers 4 --out output/floors.md      # every group on every floor
+python -m sim.floors --floors light_wood beige_wood --groups real_mat narrow
+```
+
+The same races on each floor around the sheet (default driver, 60 s races; laps driven,
+mean exits, share of races that ended off the road). The benchmark also has the groups
+`narrow` and `real_mat`.
+
+| Floor | Narrow boards (20): laps / exits / stuck | Real mat (10) | Boards (20) |
+|---|---|---|---|
+| `light_wood` | 1.42 / 2.45 / 75% | 0.34 / 2.30 / 100% | 5.16 / 0.15 / 0% |
+| `beige_wood` | 1.49 / 2.00 / 80% | 0.31 / 2.50 / 100% | 5.17 / 0.05 / 0% |
+| `wood` | 1.39 / 2.00 / 80% | 0.30 / 3.00 / 100% | 4.96 / 0.15 / 5% |
+| `grey_wood` | 1.48 / 2.05 / 80% | 0.37 / 2.20 / 100% | 5.18 / 0.00 / 0% |
+| `tiles` | 0.68 / 1.75 / 100% | 0.37 / 2.20 / 100% | 5.32 / 0.00 / 0% |
+| `light_tiles` | 1.83 / 2.55 / 70% | 0.43 / 2.80 / 100% | 5.17 / 0.00 / 0% |
+| `dark_mat` | 0.99 / 2.00 / 80% | 0.38 / 1.40 / 100% | 5.28 / 0.00 / 0% |
+| `dark_carpet` | 1.16 / 1.90 / 70% | 0.38 / 1.60 / 100% | 5.09 / 0.05 / 5% |
+
+The floor makes little difference; the turns do. Ordinary boards are lapped about five
+times with almost no exits on every floor. On the narrow boards and the real mat the
+current driver leaves the road at the first turn tighter than it can drive on the center
+line: on the real mat every race ends at the bottom-right hairpin, 30-43 % into the lap.
+The seam between the sheet and the floor that misled the real car is not reproduced here
+yet.
 
 ### Latest run (2026-12-09)
 

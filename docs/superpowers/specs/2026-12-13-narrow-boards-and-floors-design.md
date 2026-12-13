@@ -109,3 +109,13 @@ sheet edge, so the car meets the seam right there (stage 3).
 - A fifth new floor, `beige_wood` (BGR about 88, 102, 107), asked for by the user: in the
   recording `car_20261213_143821` the same wood floor came out beige rather than grey,
   because the camera's white balance follows the light.
+
+## For stage 2 (added): speed on hand-drawn dashes
+
+Replaying the driver on `car_20261213_143821`: it saw only the dashes or only one edge in
+80-95 % of the frames. With dashes only, the speed cap (`cap_dashes`, 25) set the speed in
+90-96 % of those frames; the curvature read from the wobbly hand-drawn dashes (radius about
+40 cm on straights that read about 300 cm from both edges) would have held it near 55
+instead of 70. The user asked for both in stage 2, with the wide line: a higher dashes cap
+when the dashes are steady, and a curvature estimate that hand-drawn wobble does not move
+(a longer span or a few frames).
