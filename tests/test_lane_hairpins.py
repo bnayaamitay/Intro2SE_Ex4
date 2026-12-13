@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from driver.lane import Confidence, LaneFinder, _Row
-from driver.params import Params
+from tests.traced_world import traced_params as Params
 from tests.synth import make_bev
 
 P = Params()

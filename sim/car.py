@@ -21,11 +21,12 @@ from typing import Union
 
 import numpy as np
 
+from core import car_specs
 from core.controls import WHEEL_CENTER, WHEEL_MAX, Command
 from sim.params import SimParams
 
 SUBSTEPS = 4
-REAR_OVERHANG_CM = 2.0          # body behind the rear axle (Claude's call)
+REAR_OVERHANG_CM = car_specs.REAR_OVERHANG_CM
 
 
 @dataclass(frozen=True)

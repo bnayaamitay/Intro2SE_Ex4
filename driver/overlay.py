@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Tuple, Union
+
 import cv2
 import numpy as np
 
@@ -10,15 +12,27 @@ from driver.driver import DriveResult
 
 YELLOW = (0, 255, 255)
 GREEN = (80, 230, 80)
+DOT = (58, 54, 216)         # the steering point: red, in a white ring
+WHITE = (255, 255, 255)
 
 
-def draw_center(frame: np.ndarray, result: DriveResult) -> np.ndarray:
-    """A copy of the frame with only the lane center (yellow)."""
+def draw_center(frame: np.ndarray, result: DriveResult,
+                scale: Union[float, Tuple[float, float]] = 1.0) -> np.ndarray:
+    """A copy of the frame with the lane center (yellow) and the point the driver steers
+    toward (a red dot in a white ring). scale is the frame's size over the size of the
+    frame the driver saw, one number or (x, y) (the window scales the camera up first,
+    then draws sharp lines)."""
     out = frame.copy()
     h = out.shape[0]
+    scale = np.broadcast_to(np.asarray(scale, float), (2,))
     if len(result.center_image) >= 2:
-        pts = np.round(result.center_image).astype(np.int32).reshape(-1, 1, 2)
+        pts = np.round(np.asarray(result.center_image) * scale).astype(np.int32).reshape(-1, 1, 2)
         cv2.polylines(out, [pts], False, YELLOW, max(2, round(h / 120)), cv2.LINE_AA)
+    if result.target_image is not None:
+        center = tuple(int(round(v)) for v in np.asarray(result.target_image) * scale)
+        r = max(3, round(h / 70))
+        cv2.circle(out, center, r + max(1, round(h / 240)), WHITE, -1, cv2.LINE_AA)
+        cv2.circle(out, center, r, DOT, -1, cv2.LINE_AA)
     return out
 
 

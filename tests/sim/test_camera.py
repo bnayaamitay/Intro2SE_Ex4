@@ -21,7 +21,7 @@ def straight(width=30.0):
 def drive_straight(lateral_cm, width=30.0):
     t = straight(width)
     cam = Camera(SimParams(effects=False), render_texture(t, 4.0, 0), np.random.default_rng(0))
-    d = Driver(Params(), "dark_mat")
+    d = Driver(Params())                                           # the car camera, as simulated
     state = CarState(100.0 + lateral_cm, 400.0, -np.pi / 2)        # heading -y, on the left straight
     for k in range(5):
         r = d.step(cam.clean(state), k / 25)
@@ -52,7 +52,7 @@ def test_looking_off_the_texture_shows_floor_not_black():
     tex = render_texture(t, 4.0, 0)
     far_away = CarState(-200.0, -200.0, -np.pi * 3 / 4)        # beyond the texture corner, facing out
     f = Camera(SimParams(effects=False), tex, np.random.default_rng(0)).clean(far_away)
-    below = f[200:, :].reshape(-1, 3)
+    below = f[int(SimParams().horizon_row) + 15:, :].reshape(-1, 3)    # clear of the soft horizon
     assert np.all(np.abs(below.astype(int) - np.array(tex.floor_bgr)).max(axis=1) <= 40)
 
 def test_render_is_fast_enough():

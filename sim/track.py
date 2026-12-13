@@ -20,6 +20,8 @@ from typing import Optional, Tuple, Union
 
 import numpy as np
 
+from core import car_specs
+
 SAMPLES_PER_SEGMENT = 50
 
 
@@ -66,12 +68,13 @@ class Track:
     name: str
     points: np.ndarray          # (M, 2) center line, about 1 cm apart, closed (no repeated point)
     widths: np.ndarray          # (M,) road width in cm at each point
-    style: str                  # "white_paper" or "dark_mat"
+    style: str                  # "white_paper", "pink_paper" or "dark_mat"
     sheet_cm: Tuple[float, float]   # paper / mat size; the track lies inside [0, w] x [0, h]
     floor: str                  # what is around the sheet: "dark_mat", "tiles" or "wood"
     line_cm: float = 1.0        # edge line width
     control_points: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
     control_widths: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
+    center_line: bool = True    # a dashed line in the middle of the road
 
     def __post_init__(self):
         self.points = np.asarray(self.points, float)
@@ -99,14 +102,27 @@ class Track:
         width = float(cw[0]) if np.all(cw == cw[0]) else [float(w) for w in cw]
         data = {"name": self.name, "style": self.style, "floor": self.floor,
                 "sheet_cm": list(self.sheet_cm), "line_cm": self.line_cm, "width_cm": width,
+                "center_line": self.center_line,
                 "control_points": [[float(x), float(y)] for x, y in ctrl]}
         Path(path).write_text(json.dumps(data, indent=1), encoding="utf-8")
 
     @classmethod
     def from_json(cls, path: Union[str, Path]) -> "Track":
         d = json.loads(Path(path).read_text(encoding="utf-8"))
-        return cls.from_control_points(d["name"], d["control_points"], d["width_cm"], d["style"],
-                                       d["sheet_cm"], d["floor"], d.get("line_cm", 1.0))
+        track = cls.from_control_points(d["name"], d["control_points"], d["width_cm"], d["style"],
+                                        d["sheet_cm"], d["floor"], d.get("line_cm", 1.0))
+        track.center_line = bool(d.get("center_line", True))
+        return track
+
+    def scaled(self, k: float) -> "Track":
+        """The same track k times bigger (sheet, road, edge lines and center line)."""
+        if k == 1.0:
+            return self
+        ctrl = None if self.control_points is None else self.control_points * k
+        cw = None if self.control_widths is None else self.control_widths * k
+        return Track(self.name, self.points * k, self.widths * k, self.style,
+                     (self.sheet_cm[0] * k, self.sheet_cm[1] * k), self.floor, self.line_cm * k, ctrl, cw,
+                     self.center_line)
 
     # --- questions about the track --------------------------------------------
 
@@ -175,25 +191,44 @@ def oval_track(sheet_cm=(84.1, 118.9), width_cm: float = 20.0, margin_cm: float 
 
 
 TRACKS_DIR = Path(__file__).parent / "tracks"
-TRACK_NAMES = "dark_mat, white_board, oval, wide_oval, random:<number>, long:<number>"
+TRACK_NAMES = "dark_mat, white_board, oval, wide_oval, random:<number>, long:<number>, board:<number>"
+
+
+def tightest_turn_cm(track: Track) -> float:
+    """Radius (cm) of the track's tightest turn, center line."""
+    from sim.generate import _curvature
+    return float(1.0 / _curvature(track.points).max())
+
+
+def fit_to_car(track: Track) -> Track:
+    """The track scaled so its tightest turn is car_specs.TIGHTEST_TURN_CM (the shape is kept)."""
+    return track.scaled(car_specs.TIGHTEST_TURN_CM / tightest_turn_cm(track))
 
 
 def load_track(name: str) -> Track:
     """A track by name: "dark_mat", "white_board", "oval", "wide_oval", "random:<seed>"
-    (a random A0 track) or "long:<seed>" (a long random track on a 3 x 4 m mat).
+    (a random A0 track), "long:<seed>" (a long random track on a 3 x 4 m mat) or
+    "board:<seed>" (a hand-drawn 70 x 100 cm board, light pink or white), the title of a
+    saved track (tracks/, see sim/library.py) or the path of a track .json file.
 
     wide_oval is a bigger oval (120 x 160 cm sheet, turns of about 31 cm radius); the
     others have tighter turns."""
     if name in ("dark_mat", "white_board"):
-        return Track.from_json(TRACKS_DIR / f"{name}.json")
+        return fit_to_car(Track.from_json(TRACKS_DIR / f"{name}.json"))
     if name == "oval":
         return oval_track()
     if name == "wide_oval":
         track = oval_track(sheet_cm=(120.0, 160.0), width_cm=18.0)
         track.name = "wide_oval"
         return track
-    for prefix, kind in (("random:", "a0"), ("long:", "long")):
+    for prefix, kind in (("random:", "a0"), ("long:", "long"), ("board:", "board")):
         if name.startswith(prefix) and name[len(prefix):].isdigit():
             from sim.generate import generate_track
             return generate_track(int(name[len(prefix):]), kind)
-    raise ValueError(f"unknown track {name!r}; use one of: {TRACK_NAMES}")
+    from sim import library
+    if name.lower().endswith(".json") and Path(name).is_file():
+        return library.load(name)[0]
+    saved = library.find(name, library.TRACKS_HOME)
+    if saved is not None:
+        return library.load(saved)[0]
+    raise ValueError(f"unknown track {name!r}; use one of: {TRACK_NAMES}, a saved track's title or a .json file")

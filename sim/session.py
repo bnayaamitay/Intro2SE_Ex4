@@ -8,12 +8,15 @@ session and draws what it holds, so all of this can be tested without a screen.
 
 from __future__ import annotations
 
+import re
 import time
 from collections import deque
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 from pathlib import Path
 from typing import Deque, Optional, Tuple, Union
+
+import numpy as np
 
 from core.controls import FRAME_HEIGHT, FRAME_WIDTH, WHEEL_CENTER, WHEEL_MAX, WHEEL_MIN, Command
 from driver.driver import DriveResult
@@ -27,8 +30,7 @@ from sim.track import load_track
 SPEED_STEP = 2.0        # % per frame while W / S is held
 WHEEL_STEP = 4.0        # wheel units per frame while A / D is held, and back to straight
 FIRST_TRACK = "dark_mat"
-MENU_ITEMS = ("Resume", "Restart", "Next track", "Quit")
-OFF_TRACK_BANNER_S = 1.0
+MENU_ITEMS = ("Resume", "Restart", "Tracks", "Quit")
 TRAIL_FRAMES = 75
 
 
@@ -53,7 +55,8 @@ class ManualControl:
 
     def start_from(self, cmd: Command) -> None:
         """Take over from the driver's last command, so the car does not jerk."""
-        self.wheel, self.speed = float(cmd.wheel), float(cmd.speed)
+        self.wheel = float(cmd.wheel)
+        self.speed = max(-self.sim.reverse_max_pct, min(100.0, float(cmd.speed)))
 
     def stop(self) -> None:
         """Throttle to 0 (the car was put back on the road, stopped)."""
@@ -71,6 +74,12 @@ class ManualControl:
             back = WHEEL_CENTER - self.wheel
             self.wheel += max(-WHEEL_STEP, min(WHEEL_STEP, back))
         return ManualCommand(self.wheel, self.speed)
+
+
+def _file_safe(name: str) -> str:
+    """The name with only ASCII letters, digits, _ and - (OpenCV cannot write to other
+    file names on Windows); "track" if nothing is left."""
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_") or "track"
 
 
 def track_after(name: str) -> str:
@@ -95,6 +104,9 @@ class Action(Enum):
     MENU_DOWN = auto()
     MENU_SELECT = auto()
     QUIT = auto()
+    EMERGENCY_STOP = auto()
+    TRACKS = auto()             # back to the track screen
+    PUSH = auto()               # bump the car: turn it by 40-120 degrees, either way
 
 
 # what still works while the menu is open
@@ -105,18 +117,23 @@ class Session:
     """One window's worth of racing: the current race (marshal mode, so leaving the
     road puts the car back), Auto or Manual, the menu, pause and recording."""
 
+    has_track = True            # the window draws the map and the lap chips
+
     def __init__(self, track: str = FIRST_TRACK, sim: Optional[SimParams] = None,
                  params: Optional[Params] = None, seed: int = 0, out_dir: str = "output",
                  record: bool = False):
         self.sim = sim or SimParams()
         self.params = params or Params()
         self.seed = seed
+        self._rng = np.random.default_rng(seed)     # the bumps
         self.out_dir = out_dir
         self.mode = "auto"
         self.paused = False
         self.menu_open = False
         self.menu_index = 0
         self.quit = False
+        self.want_tracks = False    # the window shows the track screen while this is set
+        self.menu_items = MENU_ITEMS
         self._recorder: Optional[Recorder] = None
         self._new_race(track)
         if record:
@@ -127,6 +144,11 @@ class Session:
     @property
     def recording(self) -> bool:
         return self._recorder is not None
+
+    @property
+    def fps(self) -> float:
+        """Frames per second the window runs at."""
+        return self.sim.fps
 
     @property
     def race_over(self) -> bool:
@@ -141,18 +163,37 @@ class Session:
     def best_lap(self) -> Optional[float]:
         return min(self.race.lap_times) if self.race.lap_times else None
 
+    @property
+    def exits(self) -> int:
+        """Times the car has left the road this race."""
+        return self.race.exits
+
+    @property
+    def score(self) -> float:
+        """Laps so far minus the exit penalties."""
+        return self.race.result().score
+
+    @property
+    def seconds_to_put_back(self) -> Optional[float]:
+        """While the car is off the road: seconds until the marshal puts it back."""
+        if self.race.off_since is None:
+            return None
+        return max(0.0, self.sim.return_limit_s - (self.clock - self.race.off_since))
+
     # --- the race -----------------------------------------------------------------
 
     def _new_race(self, track: str) -> None:
         self._stop_recording()
+        # a restart reuses the loaded track: a saved file may have changed or gone since
+        same = getattr(self, "race", None) is not None and track == self.track_name
+        loaded = self.race.track if same else load_track(track)
         self.track_name = track
-        self.race = Race(load_track(track), self.sim, self.params, seed=self.seed,
+        self.race = Race(loaded, self.sim, self.params, seed=self.seed,
                          mode="marshal", control=self._control)
         self.manual = ManualControl(self.sim)
         self.last: Optional[StepInfo] = None
         self.wanted: Union[Command, ManualCommand] = Command.stop()
         self.trail: Deque[Tuple[float, float]] = deque(maxlen=TRAIL_FRAMES)
-        self.off_track_until = -1.0
         self.paused = self.menu_open = False
         self._held = Held()
 
@@ -161,17 +202,15 @@ class Session:
         return self.wanted
 
     def tick(self, held: Held) -> Optional[StepInfo]:
-        """One race frame, unless paused, in the menu or the race is over."""
-        if self.paused or self.menu_open or self.race_over:
+        """One race frame, unless paused, in the menu, on the track screen or the race is over."""
+        if self.paused or self.menu_open or self.want_tracks or self.race_over:
             return None
         self._held = held
         info = self.race.step()
         self.last = info
         self.trail.append((info.state.x, info.state.y))
-        if info.off_track:
-            self.off_track_until = self.clock + OFF_TRACK_BANNER_S
-            if self.mode == "manual":
-                self.manual.stop()              # the marshal put the car back, stopped
+        if info.put_back and self.mode == "manual":
+            self.manual.stop()                  # the marshal put the car back, stopped
         if self._recorder is not None:
             self._recorder.write(info.frame, replace(info.result, command=self.wanted), info.t, info.index)
         return info
@@ -179,7 +218,7 @@ class Session:
     # --- recording ------------------------------------------------------------------
 
     def _start_recording(self) -> None:
-        base = f"{self.track_name.replace(':', '_')}_{self.seed}_{time.strftime('%Y%m%d_%H%M%S')}"
+        base = f"{_file_safe(self.race.track.name)}_{self.seed}_{time.strftime('%Y%m%d_%H%M%S')}"
         stem, n = base, 1
         while (Path(self.out_dir) / f"{stem}.csv").exists():   # never overwrite a recording
             n += 1
@@ -207,6 +246,7 @@ class Session:
                 self.manual.start_from(self.last.result.command if self.last else Command.stop())
                 self.mode = "manual"
             else:
+                self.race.driver.forget_motion(Command(self.wanted.wheel, self.wanted.speed))
                 self.mode = "auto"
         elif action == Action.RESTART:
             self._new_race(self.track_name)
@@ -234,10 +274,20 @@ class Session:
                 self.paused = False
             elif item == "Restart":
                 self.handle(Action.RESTART)
-            elif item == "Next track":
-                self.handle(Action.NEXT_TRACK)
+            elif item == "Tracks":
+                self.handle(Action.TRACKS)
             elif item == "Quit":
                 self.handle(Action.QUIT)
         elif action == Action.QUIT:
             self.quit = True
             self._stop_recording()
+        elif action == Action.TRACKS:
+            self.want_tracks = True
+            self._stop_recording()
+        elif action == Action.PUSH:
+            if not (self.paused or self.race_over):
+                side = 1.0 if self._rng.random() < 0.5 else -1.0
+                self.race.push(side * self._rng.uniform(40.0, 120.0))
+        elif action == Action.EMERGENCY_STOP:
+            self.mode = "manual"
+            self.manual.speed, self.manual.wheel = 0.0, float(WHEEL_CENTER)

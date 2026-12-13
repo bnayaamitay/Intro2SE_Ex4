@@ -8,7 +8,7 @@ def test_defaults_are_straight_and_stopped():
 def test_wheel_is_clamped(wheel, expected):
     assert Command(wheel=wheel).wheel == expected
 
-@pytest.mark.parametrize("speed,expected", [(-5, 0), (150, 100), (60, 60)])
+@pytest.mark.parametrize("speed,expected", [(-5, -5), (-50, -30), (150, 100), (60, 60)])
 def test_speed_is_clamped(speed, expected):
     assert Command(speed=speed).speed == expected
 
@@ -36,3 +36,6 @@ def test_csv_row_missing_center_is_empty_not_zero():
 def test_csv_row_rejects_non_finite_center():
     with pytest.raises(ValueError):
         csv_row(0.0, 0, Command(), center_offset=math.nan)
+
+def test_overlay_text_shows_reverse():
+    assert overlay_text(Command(wheel=50, speed=-25)) == ("Wheel: 50%", "Speed: -25%")

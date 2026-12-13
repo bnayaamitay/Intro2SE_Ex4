@@ -1,5 +1,5 @@
 import numpy as np
-from driver.params import Params
+from tests.traced_world import traced_params as Params
 from driver.lines import surface_color, line_mask
 from tests.synth import make_bev
 

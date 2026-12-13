@@ -131,9 +131,17 @@ def test_menu_navigation_wraps_and_selects():
     assert s.menu_index == 0
     s.handle(Action.MENU_DOWN)
     s.handle(Action.MENU_DOWN)
-    assert MENU_ITEMS[s.menu_index] == "Next track"
+    assert MENU_ITEMS[s.menu_index] == "Tracks"
     s.handle(Action.MENU_SELECT)
-    assert s.track_name == "white_board" and not s.menu_open
+    assert s.want_tracks and not s.menu_open
+
+
+def test_tracks_stops_the_race_and_ends_a_recording(tmp_path):
+    s = session(out_dir=str(tmp_path), record=True)
+    ticks(s, 2)
+    s.handle(Action.TRACKS)
+    assert s.want_tracks and not s.recording
+    assert s.tick(Held()) is None and s.race.index == 2
 
 
 def test_resume_closes_the_menu():
@@ -173,15 +181,20 @@ def test_race_over_stops_ticking():
     assert s.race_over and s.tick(Held()) is None and s.clock == pytest.approx(2.0)
 
 
-def test_off_track_in_manual_resets_the_throttle():
-    s = session(sim=SimParams(effects=False, race_seconds=6.0))
+def test_off_track_in_manual_counts_an_exit_and_puts_back_after_5_s():
+    s = session(sim=SimParams(effects=False, race_seconds=20.0))
     s.handle(Action.TOGGLE_MODE)
     s.manual.speed = 60.0
     for _ in range(150):
         s.tick(Held(right=True))
         if s.last.off_track:
             break
-    assert s.last.off_track and s.manual.speed == 0.0 and s.off_track_until > s.clock
+    assert s.last.off_track and s.exits == 1 and 0 < s.seconds_to_put_back <= 5.0
+    assert s.manual.speed > 0                                     # still yours to drive back
+    while s.seconds_to_put_back is not None:
+        s.tick(Held(right=True))                                  # keep driving the wrong way
+    assert s.last.put_back and s.manual.speed == 0.0 and s.exits == 1
+    assert s.score == pytest.approx(s.race.result().score)
 
 
 def test_recording_writes_closed_files_with_the_manual_speed(tmp_path):
@@ -240,3 +253,87 @@ def test_a_new_recording_never_overwrites_the_last_one(tmp_path):
     csvs = sorted(tmp_path.glob("*.csv"))
     rows = sorted(len(list(csv.DictReader(open(p, encoding="utf-8")))) for p in csvs)
     assert len(csvs) == 2 and rows == [2, 3]
+
+
+def test_emergency_stop_switches_to_manual_at_rest():
+    s = Session(sim=SimParams(effects=False))
+    for _ in range(20):
+        s.tick(Held())
+    s.handle(Action.EMERGENCY_STOP)
+    assert s.mode == "manual" and s.manual.speed == 0 and s.manual.wheel == 50
+
+
+def test_session_tells_the_window_its_kind():
+    s = Session(sim=SimParams())
+    assert s.has_track and s.fps == SimParams().fps and s.menu_items == MENU_ITEMS
+
+
+def test_recording_name_is_ascii_for_a_hebrew_title(tmp_path):
+    from sim import library
+    from sim.track import load_track
+    path = library.save(load_track("oval"), "מסלול שלי", tmp_path / "tracks")
+    s = session(track=str(path), out_dir=str(tmp_path / "out"), record=True)
+    ticks(s, 3)
+    s.close()
+    names = [p.name for p in (tmp_path / "out").iterdir()]
+    assert len(names) == 3 and all(n.isascii() for n in names)
+
+
+def test_restart_on_a_saved_track_whose_file_was_deleted_keeps_racing(tmp_path):
+    from sim import library
+    from sim.track import load_track
+    path = library.save(load_track("oval"), "Mine", tmp_path)
+    s = session(track=str(path))
+    ticks(s, 3)
+    library.delete(path)
+    s.handle(Action.RESTART)
+    assert s.race.index == 0 and s.tick(Held()) is not None
+
+
+def test_switching_to_auto_does_not_replay_what_the_driver_wanted_in_manual():
+    s = session(sim=SimParams(effects=False, race_seconds=30.0))
+    s.handle(Action.TOGGLE_MODE)
+    s.manual.speed = 40.0
+    for k in range(200):
+        s.tick(Held(right=True) if k > 40 else Held())
+        if s.race.driver.controller.rewinding:
+            break
+    assert s.race.driver.controller.rewinding          # the driver alone thinks it is lost
+    s.handle(Action.TOGGLE_MODE)
+    speeds = [s.tick(Held()).result.command.speed for _ in range(5)]
+    assert all(v >= 0 for v in speeds), speeds
+
+
+def test_taking_over_from_a_backing_up_driver_keeps_the_reverse_limit():
+    m = ManualControl(SimParams(reverse_max_pct=0.0))     # the real car's manual control
+    m.start_from(Command(60, -25))
+    assert m.update(Held()).speed == 0.0
+    m = ManualControl(SimParams())
+    m.start_from(Command(60, -25))
+    assert m.update(Held()).speed == -25.0
+
+
+# --- B: bump the car -------------------------------------------------------------------
+
+import math
+
+
+def test_push_action_turns_the_car():
+    s = session()
+    ticks(s, 5)
+    turns = []
+    for _ in range(6):
+        before = s.race.car.state.heading
+        s.handle(Action.PUSH)
+        turns.append(math.degrees(s.race.car.state.heading - before))
+    assert all(40 <= abs(a) <= 120 for a in turns)
+    assert any(a > 0 for a in turns) and any(a < 0 for a in turns)      # both ways
+
+
+def test_push_is_ignored_when_paused():
+    s = session()
+    ticks(s, 5)
+    s.handle(Action.TOGGLE_PAUSE)
+    before = s.race.car.state.heading
+    s.handle(Action.PUSH)
+    assert s.race.car.state.heading == before

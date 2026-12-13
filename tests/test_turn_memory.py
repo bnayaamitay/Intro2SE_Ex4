@@ -1,5 +1,6 @@
 import numpy as np, pytest
-from driver.params import Params, load_params
+from driver.params import load_params
+from tests.traced_world import traced_params as Params
 from driver.lane import LaneEstimate, Confidence
 from driver.controller import Controller
 
@@ -57,7 +58,7 @@ def test_new_params_must_be_positive(tmp_path, key):
         load_params(tmp_path / "p.json")
 
 
-def test_lost_for_good_stops_after_turn_memory_then_memory_mode():
+def test_lost_for_good_backs_up_after_turn_memory_then_memory_mode():
     c = Controller(P)
     _, t = into_turn(c)
     limit = t + P.turn_commit_s + P.memory_timeout_s + 0.1
@@ -71,7 +72,7 @@ def test_lost_for_good_stops_after_turn_memory_then_memory_mode():
         if ended is not None and c.in_turn_memory:
             restarted = True
         k += 1
-    assert not restarted and cmd.speed == 0.0
+    assert not restarted and c.rewinding and cmd.speed < 0          # backing up, not turning again
 
 def test_lane_returning_with_a_normal_hairpin_wheel_ends_the_memory():
     c = Controller(P)
