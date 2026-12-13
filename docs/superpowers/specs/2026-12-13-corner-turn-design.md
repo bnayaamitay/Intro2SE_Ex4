@@ -1,0 +1,68 @@
+# Corner turn (90 degree turns on the real mat)
+
+Part of #40 (stage 2 branch). Short design.
+
+## Why
+
+On the real mat the car misses 90 degree turns (recording `output/car_20261213_214638`, a white
+sheet with a straight that ends in a sharp left turn). The lane finder builds the center row
+by row from the bottom of the bird's-eye view, so while one edge line still runs up the view
+the center runs straight; the turn's dashes cross the view sideways and the rows do not
+catch them. The steering point stays on the straight until the corner is under the car
+(wheel 16 at frame 868, too late). Before the turn the car is on the inside and the driver
+steers it back to the dashes, away from the turn (wheel 68 - 69 before a left turn). And the
+car comes in at up to 70 %, while the real car slows about a second after the command.
+
+The turn is possible: the car turns on an 11 cm radius. Turning at full lock when the
+center of the road after the turn is 11 cm ahead of the rear axle puts the car on that
+center after 90 degrees, cutting about 3 cm toward the inner corner. With the road 12.4 cm
+wide and the lens 3.9 cm ahead of the rear axle, that moment is when the far edge line of
+the turn (the line across the road) is about 13 cm ahead of the lens: inside the view (it
+starts 6.5 cm ahead), so the corner can be seen when the turn must start.
+
+## Approaches
+
+- **Corner detection (chosen).** Find the line across the road ahead and the side where the
+  road goes on; at the right distance turn at full lock to that side until the road is
+  straight ahead again; and limit the real car's top speed so it is slow at the corner.
+- **Follow the road around the bend in the lane finder.** More general, but much more work
+  and risk for every other case; left for later.
+
+## The design
+
+1. Lane finder (`driver/lane.py`), switch `corner` (off by default):
+   - Rays: 9 columns across the lane ahead (the lane center at the steering point, plus
+     -0.4 .. +0.4 road widths); along each, from the bottom of the view up to `corner_max_cm`
+     (40 cm), the first pixel of a line (the line mask without the dashes, in view).
+   - A corner line: at least 6 rays hit, a straight line through the hits (refit without
+     hits farther than 1.5 cm from it) has at least 6 hits and is at most `corner_max_angle_deg`
+     (35) from across the road.
+   - The side: the same rays 0.6 - 1.2 road widths to each side of the lane; the road goes
+     on to the side where at least 60 % of them hit that line (it continues past the lane)
+     and the other side at most 30 %. Else no corner.
+   - `LaneEstimate` gets `corner_cm: Optional[float]` (forward distance of the line at the
+     lane center, from the lens) and `corner_side: int` (-1 left, +1 right, 0 none).
+2. Controller (`driver/controller.py`), switch `corner` (the same parameter):
+   - When a corner with a side is at most `corner_turn_cm` (14) ahead: full lock to that side
+     at `corner_speed` (30 %), until a lane is seen with no corner line and its heading within
+     `corner_done_deg` (25) of straight, held at least `corner_min_s` (1.0 s) and at most
+     `corner_max_s` (8 s; the real car is slow). Meanwhile the turn memory, the push check
+     and the ladder are off (it is our own turn).
+   - `speed_max` (100 by default): the top speed in any case.
+3. `params/real_speeds.json`: `corner` on, `speed_max` 35.
+
+## Checks
+
+- Unit tests on drawn views: a straight road has no corner; a left and a right 90 degree
+  corner give the side and a distance close to the drawn one; a line across the whole view
+  with no side (a T or the end of the sheet) gives no side.
+- Controller tests: the turn starts at the distance, holds full lock, ends on a straight lane
+  with no corner line, and not before `corner_min_s`; `speed_max` caps every frame.
+- Replay of `output/car_20261213_214638`: the corner is found at frames 198 - 200 at 13 - 15 cm
+  with side left. Then a drive on the mat.
+
+## What it costs if wrong
+
+A line across the road that is not a corner (the end of a sheet, a crossing) with the road
+seeming to go on to one side would start a full-lock turn; the turn ends when a straight lane
+is found again, at most 8 s later.
