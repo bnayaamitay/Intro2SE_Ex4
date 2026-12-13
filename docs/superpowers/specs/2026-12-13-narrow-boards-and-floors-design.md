@@ -94,3 +94,15 @@ about 35 cm. A 4 cm shift needs about 13-20 cm of travel, and the camera sees a 
 only 14-17 cm ahead. So the decision must come when the turn first shows, or from a
 memory of the closed loop after the first lap. The outer line is about 2 cm from the
 sheet edge, so the car meets the seam right there (stage 3).
+
+## Revision 1 (while building)
+
+- The real mat, traced: road 11.5-13.3 cm (mean 12.4), loop 308 cm. Each turn's mean
+  radius is about what was measured before (hairpins 181 degrees over about 33 cm, so
+  about 11 cm; 90-degree corners about 10 cm), but the hand-drawn lines have tighter
+  spots: 7.1-8.1 cm in the outer corners and hairpins, 6.1-7.6 cm in the two inner
+  corners of the island.
+- Narrow boards use the winding generator of the long tracks (the outline of a grown grid
+  shape), with 20 cm cells stretched to fill the sheet, rather than the corner generator:
+  the corner generator gave round loops in the middle of the sheet with no hairpins. The
+  dents of the shape give turns of 9.5-11.6 cm near the sheet edge.

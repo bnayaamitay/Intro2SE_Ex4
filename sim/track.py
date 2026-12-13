@@ -192,7 +192,7 @@ def oval_track(sheet_cm=(84.1, 118.9), width_cm: float = 20.0, margin_cm: float 
 
 
 TRACKS_DIR = Path(__file__).parent / "tracks"
-TRACK_NAMES = ("dark_mat, white_board, oval, wide_oval, random:<number>, long:<number>, board:<number>, narrow:<number>; "
+TRACK_NAMES = ("dark_mat, white_board, real_mat, oval, wide_oval, random:<number>, long:<number>, board:<number>, narrow:<number>; "
                "<name>@<floor> puts any of them on another floor")
 
 
@@ -208,7 +208,8 @@ def fit_to_car(track: Track) -> Track:
 
 
 def load_track(name: str) -> Track:
-    """A track by name: "dark_mat", "white_board", "oval", "wide_oval", "random:<seed>"
+    """A track by name: "dark_mat", "white_board", "real_mat" (the real pink mat, at its real
+    size), "oval", "wide_oval", "random:<seed>"
     (a random A0 track), "long:<seed>" (a long random track on a 3 x 4 m mat) or
     "board:<seed>" (a hand-drawn 70 x 100 cm board, light pink or white), "narrow:<seed>"
     (the same with 12-15 cm roads and very tight turns, at real size), the title of a
@@ -235,6 +236,8 @@ def load_track(name: str) -> Track:
 def _load_plain(name: str) -> Track:
     if name in ("dark_mat", "white_board"):
         return fit_to_car(Track.from_json(TRACKS_DIR / f"{name}.json"))
+    if name == "real_mat":                  # at its real size: its turns are tighter than the car's
+        return Track.from_json(TRACKS_DIR / "real_mat.json")
     if name == "oval":
         return oval_track()
     if name == "wide_oval":
