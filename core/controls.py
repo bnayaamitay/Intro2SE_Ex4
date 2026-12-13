@@ -107,8 +107,9 @@ STEERING_REVERSED = False    # set True if the car turns the wrong way
 THROTTLE_STOP_BYTE = 0x80    # byte sent for speed = 0
 SPEED_MAX_BYTE = 0xA0        # byte sent for speed = 100 (start low, raise after testing)
 SPEED_FLOOR_BYTE = 0x88      # the smallest positive speed: the least throttle that starts the car
-                             # on the mat (estimated from a drive: 0x84 stood still, 0x88 crawled;
-                             # to be measured)
+                             # (measured 2026-12-13 from a standstill: on the floor it started at
+                             # 0x85 and 0x88 in two runs, not at 0x86 in one; on the mat 0x84 stood
+                             # still and 0x88 crawled; it drives steadily from about 0x8A)
 
 # The car expects this 16-byte UDP packet; only steering, throttle and the
 # checksum change from one packet to the next.
