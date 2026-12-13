@@ -97,6 +97,15 @@ class Params:
     one_edge_dash_side: bool = False  # one edge line in view and dashes half a road beyond it (in at least
     one_edge_flip_rows: int = 3       # one_edge_flip_rows rows, more than on the near side): the road is
                                       # beyond the line (the car crossed it, deep in a tight turn)
+    corner: bool = False              # sharp 90 degree corners: find the line across the road ahead and
+    corner_max_cm: float = 40.0       # the side the road goes on (rays up to this far ahead)...
+    corner_max_angle_deg: float = 35.0  # ...a line at most this far from across the road...
+    corner_turn_cm: float = 14.0      # ...and at this distance (from the lens) turn at full lock to that side
+    corner_speed: float = 30.0        # speed % meanwhile
+    corner_done_deg: float = 25.0     # the turn ends on a lane within this of straight ahead, no line across,
+    corner_min_s: float = 1.0         # held at least this long...
+    corner_max_s: float = 8.0         # ...and at most this long (the real car is slow)
+    speed_max: float = 100.0          # top speed %, in any case
 
     # --- checks and smoothing ---
     sanity_max_frac: float = 0.2
@@ -234,7 +243,8 @@ _POSITIVE = {
     "steady_shift_frac", "steady_heading_deg", "steady_min_frames", "cap_dashes_rise", "cap_dashes_top",
     "wide_min_curvature", "wide_full_curvature", "wide_step_cm", "wide_return_cm",
     "loop_match_turns", "loop_tolerance", "loop_prepare_cm", "steer_lookahead_max_cm",
-    "dash_gap_cm", "dash_gap_piece_cm", "dash_chain_cm", "dash_chain_angle_deg", "one_edge_flip_rows",
+    "dash_gap_cm", "dash_gap_piece_cm", "dash_chain_cm", "dash_chain_angle_deg", "one_edge_flip_rows", "corner_max_cm", "corner_max_angle_deg", "corner_turn_cm",
+    "corner_speed", "corner_done_deg", "corner_min_s", "corner_max_s", "speed_max",
 }
 EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0

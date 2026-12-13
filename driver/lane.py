@@ -17,7 +17,7 @@ width W, which is measured while driving.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import IntEnum
 from typing import List, Optional, Tuple
 
@@ -50,6 +50,9 @@ class LaneEstimate:
     curvature_raw: float = 0.0                # the curvature before the fit's uncertainty is taken off
     curvature_sigma: float = 0.0              # standard error of the fitted curvature (1/cm); inf = unknown
     bend: int = 0                             # +1 the road bends right, -1 left, 0 straight
+    corner_cm: Optional[float] = None         # a sharp corner: forward cm (from the lens) of the line across
+                                              # the road ahead; None = no such line
+    corner_side: int = 0                      # the side the road goes on there: -1 left, +1 right, 0 unknown
 
 
 def _lost(road_width_cm: Optional[float]) -> LaneEstimate:
@@ -559,6 +562,61 @@ class LaneFinder:
     # --- main ----------------------------------------------------------------
 
     def find(self, bev: np.ndarray, valid: np.ndarray) -> LaneEstimate:
+        """The lane in this bird's-eye view (and, with the corner switch, a sharp corner ahead)."""
+        self._edge_px = None
+        est = self._find(bev, valid)
+        if not self.p.corner or self._edge_px is None:
+            return est
+        h, w = valid.shape
+        c0 = w / 2 if est.target_cm is None else w / 2 + est.target_cm[0] * self.ppc
+        W = self.width_px if self.width_px is not None else self.p.startup_width_frac_of_bev * w
+        cm, side = self._corner(self._edge_px, valid, c0, W)
+        return replace(est, corner_cm=cm, corner_side=side) if cm is not None else est
+
+    def _corner(self, edge_px: np.ndarray, valid: np.ndarray, c0: float, W: float) -> Tuple[Optional[float], int]:
+        """A line across the road ahead: rays straight ahead across the lane hit the edge
+        lines at one straight line, near "across"; the road goes on to the side where
+        that line goes on past the lane (and not to the other). Returns (forward cm from
+        the lens, side), (cm, 0) for a line across with no clear side, (None, 0) for none."""
+        p = self.p
+        h, w = valid.shape
+        y0, top = h - 1, max(0, int(self._row_of(p.corner_max_cm, h)))
+        seen = edge_px & valid
+
+        def hit(x: float) -> Optional[int]:
+            x = int(round(x))
+            if not 0 <= x < w:
+                return None
+            idx = np.flatnonzero(seen[top:y0 + 1, x][::-1])
+            return None if len(idx) == 0 else y0 - int(idx[0])
+
+        pts = [(x, hit(x)) for x in c0 + np.linspace(-0.4, 0.4, 9) * W]
+        pts = np.array([(x, y) for x, y in pts if y is not None], float)
+        if len(pts) < 6:
+            return None, 0
+        tol = 1.5 * self.ppc
+        k, c = np.polyfit(pts[:, 0], pts[:, 1], 1)
+        pts = pts[np.abs(pts[:, 1] - (k * pts[:, 0] + c)) <= tol]
+        if len(pts) < 6:
+            return None, 0
+        k, c = np.polyfit(pts[:, 0], pts[:, 1], 1)
+        if math.degrees(math.atan(abs(k))) > p.corner_max_angle_deg:
+            return None, 0
+        cm = self._forward_of(k * c0 + c, h)
+
+        def goes_on(sign: float) -> float:
+            xs = c0 + sign * np.linspace(0.6, 1.2, 7) * W
+            xs = [x for x in xs if 0 <= round(x) < w]
+            if not xs:
+                return 0.0
+            on = [y is not None and abs(y - (k * x + c)) <= tol for x, y in ((x, hit(x)) for x in xs)]
+            return sum(on) / len(xs)
+
+        left, right = goes_on(-1.0), goes_on(1.0)
+        side = -1 if left >= 0.6 and right <= 0.3 else 1 if right >= 0.6 and left <= 0.3 else 0
+        return cm, side
+
+    def _find(self, bev: np.ndarray, valid: np.ndarray) -> LaneEstimate:
         p = self.p
         h, w = valid.shape
         mask = line_mask(bev, valid, p)
@@ -572,6 +630,7 @@ class LaneFinder:
         width = self.width_px if known_width else p.startup_width_frac_of_bev * w
         dash_px = self._dash_shapes(mask, width, valid)
         edge_px = self._long_lines(mask & ~dash_px, p.edge_min_len_frac * width, p.edge_min_span_frac * width)
+        self._edge_px = edge_px
 
         rows: List[_Row] = []
         center = self._prev_x(h - 1)
