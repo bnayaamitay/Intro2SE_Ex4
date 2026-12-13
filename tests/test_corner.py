@@ -80,3 +80,93 @@ def test_line_across_with_road_both_ways_has_no_side():
 def test_switch_off_finds_nothing():
     est = find(OFF, corner_view(OFF, side=-1))
     assert est.corner_cm is None and est.corner_side == 0
+
+
+# --- the turn (controller) ---------------------------------------------------
+
+from driver.controller import Controller
+from driver.lane import LaneEstimate
+
+CP = traced_params(corner=True, speed_max=40.0)
+DT = 0.05
+
+
+def lane(conf=Confidence.BOTH_EDGES, x_cm=0.0, heading=0.0, corner_cm=None, side=0):
+    if conf == Confidence.LOST:
+        return LaneEstimate(np.zeros((0, 2)), conf, None, None, 0.0, 30.0, corner_cm=corner_cm, corner_side=side)
+    return LaneEstimate(np.zeros((5, 2)), conf, x_cm / 40, (x_cm, 15.0), 0.0, 30.0, heading_deg=heading,
+                        corner_cm=corner_cm, corner_side=side)
+
+
+def drive(c, lanes, t0=0.0):
+    out = []
+    for i, l in enumerate(lanes):
+        out.append(c.step(l, t0 + i * DT))
+    return out, t0 + len(lanes) * DT
+
+
+def warm(p=CP):
+    c = Controller(p)
+    _, t = drive(c, [lane()] * 40)
+    return c, t
+
+
+def test_far_corner_does_not_turn_yet():
+    c, t = warm()
+    cmds, _ = drive(c, [lane(corner_cm=30.0, side=-1)] * 3, t)
+    assert not c.in_corner and abs(cmds[-1].wheel - 50) < 5
+
+
+def test_corner_at_the_distance_turns_full_lock_to_its_side():
+    c, t = warm()
+    cmds, _ = drive(c, [lane(corner_cm=13.0, side=-1)], t)
+    assert c.in_corner and cmds[-1].wheel == 0.0 and 0 < cmds[-1].speed <= CP.corner_speed
+    c, t = warm()
+    cmds, _ = drive(c, [lane(corner_cm=13.0, side=1)], t)
+    assert cmds[-1].wheel == 100.0
+
+
+def test_turn_holds_through_lost_frames():
+    c, t = warm()
+    _, t = drive(c, [lane(corner_cm=13.0, side=-1)], t)
+    cmds, _ = drive(c, [lane(Confidence.LOST)] * 30, t)
+    assert c.in_corner and all(m.wheel == 0.0 and m.speed > 0 for m in cmds)
+
+
+def test_turn_ends_on_a_straight_lane_after_min_time():
+    c, t = warm()
+    _, t = drive(c, [lane(corner_cm=13.0, side=-1)], t)
+    n = int(CP.corner_min_s / DT) - 2
+    drive(c, [lane(heading=5.0)] * n, t)
+    assert c.in_corner                                   # too early
+    drive(c, [lane(heading=5.0)] * 4, t + n * DT)
+    assert not c.in_corner
+
+
+def test_a_slanted_lane_or_a_line_across_keeps_turning():
+    c, t = warm()
+    _, t = drive(c, [lane(corner_cm=13.0, side=-1)], t)
+    _, t = drive(c, [lane(heading=-50.0)] * 40, t)
+    assert c.in_corner
+    drive(c, [lane(heading=0.0, corner_cm=20.0)] * 5, t)
+    assert c.in_corner
+
+
+def test_turn_ends_after_max_time():
+    c, t = warm()
+    _, t = drive(c, [lane(corner_cm=13.0, side=-1)], t)
+    drive(c, [lane(Confidence.LOST)] * (int(CP.corner_max_s / DT) + 3), t)
+    assert not c.in_corner
+
+
+def test_speed_max_caps_driving():
+    c, t = warm()
+    cmds, _ = drive(c, [lane()] * 200, t)
+    assert max(m.speed for m in cmds) <= CP.speed_max
+
+
+def test_switch_off_ignores_corners():
+    p = traced_params()
+    c, t = warm(p)
+    cmds, _ = drive(c, [lane(corner_cm=13.0, side=-1)] * 3, t)
+    assert not c.in_corner and abs(cmds[-1].wheel - 50) < 5

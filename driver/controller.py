@@ -101,6 +101,8 @@ class Controller:
         self.turn_wheel = float(WHEEL_CENTER)
         self.turn_start_wheel = float(WHEEL_CENTER)
         self.turn_cm = 0.0          # distance driven since the turn memory started
+        self.corner_since: Optional[float] = None   # time the corner turn started, None = off
+        self.corner_side = 0        # -1 left, +1 right: the side of the corner turn
         self.agree_frames = 0
         self.turn_blocked = False   # after a turn memory, no new one before a normal command
         self.tight_frames = 0       # commands in a row turning tightly the same way
@@ -122,6 +124,10 @@ class Controller:
         self.wide_offset_cm = 0.0   # the wide line's shift of the steering point (cm, + = right)
         self.loop = LoopMemory(params)
         self._steady_prev: Optional[Tuple[float, float]] = None   # (lateral cm, heading) of the last accepted frame
+
+    @property
+    def in_corner(self) -> bool:
+        return self.corner_since is not None
 
     @property
     def in_turn_memory(self) -> bool:
@@ -175,7 +181,7 @@ class Controller:
         change between 0 and -a is explained; only the part outside counts.
         Off in turn memory (the road after a hairpin comes in at a new angle) and during
         the ladder."""
-        if self.turn_since is not None or self._step is not None:
+        if self.turn_since is not None or self._step is not None or self.corner_since is not None:
             self._jolt.clear()
             return False
         dt = t - self._last_t if self._last_t is not None and t > self._last_t else 0.0
@@ -478,7 +484,34 @@ class Controller:
                 self._last_forward_wheel = cmd.wheel
         return cmd
 
+    def _corner(self, lane: LaneEstimate, t: float) -> Optional[Command]:
+        """A sharp corner: at corner_turn_cm, full lock to its side until a lane is seen
+        straight ahead with no line across it (between corner_min_s and corner_max_s).
+        The command while turning, or None (no corner turn now)."""
+        p = self.p
+        if self.corner_since is None:
+            if lane.corner_cm is None or lane.corner_side == 0 or lane.corner_cm > p.corner_turn_cm:
+                return None
+            self.corner_since, self.corner_side = t, lane.corner_side
+        else:
+            held = t - self.corner_since
+            straight = (lane.confidence != Confidence.LOST and lane.corner_cm is None
+                        and lane.heading_deg is not None and abs(lane.heading_deg) <= p.corner_done_deg)
+            if held > p.corner_max_s or (held >= p.corner_min_s and straight):
+                self.corner_since, self.corner_side = None, 0
+                self.lost_since, self.tight_frames, self.turn_blocked = None, 0, True
+                return None
+        wheel = float(WHEEL_CENTER + self.corner_side * (WHEEL_MAX - WHEEL_CENTER))
+        return Command(wheel=wheel, speed=min(p.corner_speed, p.speed_max))
+
     def _drive(self, lane: LaneEstimate, t: float) -> Command:
+        if self.p.corner:
+            held = self._corner(lane, t)
+            if held is not None:
+                self.turn_since = None
+                self._interrupted()
+                self.last = held
+                return held
         if self.turn_since is None and self._starts_turn_memory(lane):
             self.turn_since, self.agree_frames, self.turn_cm = t, 0, 0.0
             self.turn_wheel = self.turn_start_wheel = self.last.wheel
@@ -508,7 +541,7 @@ class Controller:
             wheel = steer_to_wheel(self._wide_target(lane), self.p)
         else:
             wheel = steer_to_wheel(lane.target_cm, self.p)
-        target = min(speed_for_curvature(lane.curvature, self.p), self._cap(lane.confidence))
+        target = min(speed_for_curvature(lane.curvature, self.p), self._cap(lane.confidence), self.p.speed_max)
         speed = min(target, self.last.speed + self.p.speed_rise_per_frame)
         tight = abs(wheel - WHEEL_CENTER) >= self.p.turn_commit_wheel
         if self.p.wide_line and lane.bend * (wheel - WHEEL_CENTER) < 0:
