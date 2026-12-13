@@ -8,5 +8,7 @@
   "turn_commit_speed": 22.0,
   "dash_gap_check": true,
   "dash_chain": true,
-  "one_edge_dash_side": true
+  "one_edge_dash_side": true,
+  "corner": true,
+  "speed_max": 35.0
 }
