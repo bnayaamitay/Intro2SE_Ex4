@@ -119,3 +119,36 @@ def test_a_gentle_turn_is_not_a_tight_one():
     assert 55 < c.last.wheel < 50 + P.turn_commit_wheel
     c.step(lane(0.0, 20.0), 0.4)
     assert not c.in_turn_memory
+
+
+from dataclasses import replace
+from core import car_specs
+
+FAR = replace(P, turn_commit_cm=30.0)
+
+
+def test_with_a_distance_the_memory_outlasts_its_time():
+    c = Controller(FAR)
+    _, t = into_turn(c)
+    for i in range(int(FAR.turn_commit_s / 0.04) + 5):
+        cmd = c.step(lane(1.0, 25.0), t + i * 0.04)
+    assert c.in_turn_memory and cmd.wheel > 75
+
+
+def test_with_a_distance_the_memory_ends_after_that_distance():
+    c = Controller(FAR)
+    _, t = into_turn(c)
+    driven, i = 0.0, 0
+    while i < 2000:
+        cmd = c.step(lane(1.0, 25.0), t + i * 0.04)
+        if not c.in_turn_memory:
+            break
+        driven += cmd.speed / 100 * car_specs.MAX_SPEED_CM_S * 0.04
+        i += 1
+    assert FAR.turn_commit_cm - 1.0 <= driven <= FAR.turn_commit_cm + 1.0
+
+
+def test_turn_distance_must_not_be_negative(tmp_path):
+    (tmp_path / "p.json").write_text('{"turn_commit_cm": -1}')
+    with pytest.raises(ValueError, match="turn_commit_cm"):
+        load_params(tmp_path / "p.json")

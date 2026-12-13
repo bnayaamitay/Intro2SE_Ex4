@@ -94,6 +94,9 @@ class Params:
     dash_chain: bool = False          # a blob too far from the road's direction is still a dash when it
     dash_chain_cm: float = 12.0       # continues a dash: centers at most dash_chain_cm apart, end to end,
     dash_chain_angle_deg: float = 45.0  # and turned at most dash_chain_angle_deg from it (sharp turns)
+    one_edge_dash_side: bool = False  # one edge line in view and dashes half a road beyond it (in at least
+    one_edge_flip_rows: int = 3       # one_edge_flip_rows rows, more than on the near side): the road is
+                                      # beyond the line (the car crossed it, deep in a tight turn)
 
     # --- checks and smoothing ---
     sanity_max_frac: float = 0.2
@@ -189,6 +192,7 @@ class Params:
     turn_commit_wheel: float = 15.0   # a turn is "tight" when |wheel - 50| is at least this (radius ~25 cm)
     turn_commit_drop: float = 12.0    # a sudden change of the wanted wheel by more than this starts it
     turn_commit_s: float = 0.8        # longest time it lasts
+    turn_commit_cm: float = 0.0       # > 0: it lasts this far instead (cm driven; slow real cars need it)
     turn_commit_ramp: float = 1.5     # wheel units per frame added toward full lock meanwhile
     turn_commit_speed: float = 20.0   # speed % cap meanwhile
 
@@ -230,11 +234,11 @@ _POSITIVE = {
     "steady_shift_frac", "steady_heading_deg", "steady_min_frames", "cap_dashes_rise", "cap_dashes_top",
     "wide_min_curvature", "wide_full_curvature", "wide_step_cm", "wide_return_cm",
     "loop_match_turns", "loop_tolerance", "loop_prepare_cm", "steer_lookahead_max_cm",
-    "dash_gap_cm", "dash_gap_piece_cm", "dash_chain_cm", "dash_chain_angle_deg",
+    "dash_gap_cm", "dash_gap_piece_cm", "dash_chain_cm", "dash_chain_angle_deg", "one_edge_flip_rows",
 }
 EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0
-_NON_NEGATIVE = {"turn_commit_wheel", "turn_commit_ramp", "march_min_tilt", "back_s", "search_s",
+_NON_NEGATIVE = {"turn_commit_cm", "turn_commit_wheel", "turn_commit_ramp", "march_min_tilt", "back_s", "search_s",
                  "curve_sure_sigmas", "wide_sure_sigmas", "wide_margin_cm", "steer_lookahead_per_speed_s"}
 
 

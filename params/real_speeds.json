@@ -7,5 +7,6 @@
   "lost_speed": 22.0,
   "turn_commit_speed": 22.0,
   "dash_gap_check": true,
-  "dash_chain": true
+  "dash_chain": true,
+  "one_edge_dash_side": true
 }

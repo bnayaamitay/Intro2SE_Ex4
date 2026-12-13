@@ -100,6 +100,7 @@ class Controller:
         self.turn_since: Optional[float] = None   # time the turn memory started, None = off
         self.turn_wheel = float(WHEEL_CENTER)
         self.turn_start_wheel = float(WHEEL_CENTER)
+        self.turn_cm = 0.0          # distance driven since the turn memory started
         self.agree_frames = 0
         self.turn_blocked = False   # after a turn memory, no new one before a normal command
         self.tight_frames = 0       # commands in a row turning tightly the same way
@@ -440,13 +441,16 @@ class Controller:
             self.agree_frames += 1
         else:
             self.agree_frames = 0
-        if (lane.confidence >= Confidence.DASHES or t - self.turn_since > p.turn_commit_s
-                or self.agree_frames >= p.recover_frames):
+        over = (self.turn_cm >= p.turn_commit_cm if p.turn_commit_cm > 0
+                else t - self.turn_since > p.turn_commit_s)
+        if lane.confidence >= Confidence.DASHES or over or self.agree_frames >= p.recover_frames:
             self.turn_since = None
             self.turn_blocked = True
             return None
         self.turn_wheel = min(WHEEL_MAX, max(0.0, self.turn_wheel + side * p.turn_commit_ramp))
-        return Command(wheel=self.turn_wheel, speed=min(self.last.speed, p.turn_commit_speed))
+        cmd = Command(wheel=self.turn_wheel, speed=min(self.last.speed, p.turn_commit_speed))
+        self.turn_cm += cmd.speed / 100 * car_specs.MAX_SPEED_CM_S * self._frame_dt()
+        return cmd
 
     def step(self, lane: LaneEstimate, t: float) -> Command:
         """The command for this frame (t = time in seconds)."""
@@ -476,7 +480,7 @@ class Controller:
 
     def _drive(self, lane: LaneEstimate, t: float) -> Command:
         if self.turn_since is None and self._starts_turn_memory(lane):
-            self.turn_since, self.agree_frames = t, 0
+            self.turn_since, self.agree_frames, self.turn_cm = t, 0, 0.0
             self.turn_wheel = self.turn_start_wheel = self.last.wheel
         if self.turn_since is not None:
             held = self._turn_memory(lane, t)

@@ -86,6 +86,7 @@ class _Row:
     cy: Optional[float] = None   # row of the center point when it is not this row (one-edge rows)
     left_age: int = 0            # rows in a row (up to this one) in which this edge was seen
     right_age: int = 0
+    flipped: int = 0             # 1: the road is beyond the one edge line, 2: and this row is on a dash
 
 
 class LaneFinder:
@@ -220,6 +221,38 @@ class LaneFinder:
                 if grew:
                     break
 
+    def _flip_one_edge(self, rows: List[_Row], dash_px: np.ndarray, W: float) -> None:
+        """One edge line in view, and dashes half a road beyond it in more rows than on the
+        side we took: the car crossed that line (deep in a tight turn), so the road is beyond
+        it. The one-edge rows move there: onto the dash where a row has one, else half a road
+        beyond the line."""
+        p = self.p
+        if not p.one_edge_dash_side:
+            return
+        band = p.center_band_frac * W
+        far = {}
+        for r in rows:
+            if r.rule != Confidence.ONE_EDGE:
+                continue
+            edge, sign = (r.left, -1.0) if r.left is not None else (r.right, 1.0)
+            want = edge + sign * W / 2
+            best = None
+            for s, e in _runs(dash_px[r.y]):
+                mid = (s + e) / 2
+                if abs(mid - want) <= band and (best is None or abs(mid - want) < abs(best - want)):
+                    best = mid
+            if best is not None:
+                far[r.y] = best
+        near = sum(1 for r in rows if r.rule == Confidence.DASHES)
+        if len(far) < p.one_edge_flip_rows or len(far) <= near:
+            return
+        for r in rows:
+            if r.rule != Confidence.ONE_EDGE:
+                continue
+            edge, sign = (r.left, -1.0) if r.left is not None else (r.right, 1.0)
+            r.center = far.get(r.y, edge + sign * W / 2)
+            r.flipped = 2 if r.y in far else 1
+
     def _has_close_piece(self, labels, stats, i: int, x: int, y: int, w: int, h: int) -> bool:
         """True if another blob at least dash_gap_piece_cm long lies within dash_gap_cm of blob i:
         then blob i is a piece of a solid line the camera sees broken, not a dash."""
@@ -347,7 +380,7 @@ class LaneFinder:
             for q in rows:
                 x_edge = getattr(q, side)
                 other = q.right if side == "left" else q.left
-                if q.rule != Confidence.ONE_EDGE or x_edge is None or other is not None:
+                if q.rule != Confidence.ONE_EDGE or x_edge is None or other is not None or q.flipped == 2:
                     continue
                 near = np.argsort(np.abs(ey - q.y))[:5]
                 if len(np.unique(ey[near])) < 2:
@@ -355,7 +388,8 @@ class LaneFinder:
                 slope = np.polyfit(ey[near], ex[near], 1)[0]          # x change per row
                 forward = np.array([-slope, -1.0]) / math.hypot(slope, 1.0)   # rows go up = forward
                 right = np.array([-forward[1], forward[0]])           # image x right, y down
-                cx, cy = np.array([x_edge, q.y]) + sign * (W / 2) * right
+                into = -sign if q.flipped else sign               # the road is beyond a crossed line
+                cx, cy = np.array([x_edge, q.y]) + into * (W / 2) * right
                 q.center, q.cy = float(cx), float(cy)
 
     def _march(self, pts: np.ndarray, edge_px: np.ndarray, dash_px: np.ndarray, valid: np.ndarray,
@@ -654,6 +688,7 @@ class LaneFinder:
                 r.blind = self._missing_edges_out_of_view(r, W, valid)
             rows.append(r)
 
+        self._flip_one_edge(rows, dash_px, frame_width if frame_width is not None else width)
         narrow_widths = self._drop_false_pairs(rows, self.width_px) if known_width else []
         self._bridge_dash_gaps(rows, (frame_width or width) * p.dash_max_len_frac)
         self._normal_centers(rows, frame_width if frame_width is not None else width)
