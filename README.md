@@ -567,21 +567,21 @@ mean exits, share of races that ended off the road). The benchmark also has the 
 
 | Floor | Narrow boards (20): laps / exits / stuck | Real mat (10) | Boards (20) |
 |---|---|---|---|
-| `light_wood` | 1.42 / 2.45 / 75% | 0.34 / 2.30 / 100% | 5.16 / 0.15 / 0% |
-| `beige_wood` | 1.49 / 2.00 / 80% | 0.31 / 2.50 / 100% | 5.17 / 0.05 / 0% |
-| `wood` | 1.39 / 2.00 / 80% | 0.30 / 3.00 / 100% | 4.96 / 0.15 / 5% |
-| `grey_wood` | 1.48 / 2.05 / 80% | 0.37 / 2.20 / 100% | 5.18 / 0.00 / 0% |
-| `tiles` | 0.68 / 1.75 / 100% | 0.37 / 2.20 / 100% | 5.32 / 0.00 / 0% |
-| `light_tiles` | 1.83 / 2.55 / 70% | 0.43 / 2.80 / 100% | 5.17 / 0.00 / 0% |
-| `dark_mat` | 0.99 / 2.00 / 80% | 0.38 / 1.40 / 100% | 5.28 / 0.00 / 0% |
-| `dark_carpet` | 1.16 / 1.90 / 70% | 0.38 / 1.60 / 100% | 5.09 / 0.05 / 5% |
+| `light_wood` | 1.33 / 1.85 / 85% | 0.34 / 2.30 / 100% | 5.06 / 0.10 / 5% |
+| `beige_wood` | 1.06 / 2.40 / 85% | 0.29 / 2.30 / 100% | 5.26 / 0.00 / 0% |
+| `wood` | 1.29 / 1.90 / 80% | 0.33 / 2.10 / 100% | 5.22 / 0.00 / 0% |
+| `grey_wood` | 1.56 / 2.10 / 80% | 0.33 / 1.70 / 100% | 5.25 / 0.05 / 0% |
+| `tiles` | 1.50 / 2.10 / 75% | 0.42 / 3.60 / 90% | 5.25 / 0.00 / 0% |
+| `light_tiles` | 1.71 / 2.65 / 60% | 0.42 / 2.90 / 100% | 5.22 / 0.10 / 0% |
+| `dark_mat` | 1.28 / 2.20 / 80% | 0.35 / 1.50 / 100% | 5.22 / 0.00 / 0% |
+| `dark_carpet` | 1.33 / 1.95 / 65% | 0.41 / 1.60 / 100% | 5.04 / 0.10 / 0% |
 
 The floor makes little difference; the turns do. Ordinary boards are lapped about five
 times with almost no exits on every floor. On the narrow boards and the real mat the
 current driver leaves the road at the first turn tighter than it can drive on the center
-line: on the real mat every race ends at the bottom-right hairpin, 30-43 % into the lap.
-The seam between the sheet and the floor that misled the real car is not reproduced here
-yet.
+line: on the real mat 79 of the 80 races end off the road, about a third into the first
+lap. The seam between the sheet and the floor that misled the real car is not
+reproduced here yet.
 
 ### Latest run (2026-12-09)
 
