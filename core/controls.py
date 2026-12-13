@@ -146,7 +146,7 @@ def wheel_to_byte(wheel: float, reversed_: Optional[bool] = None) -> int:
 
 def speed_to_byte(speed: float, max_byte: Optional[int] = None, allow_reverse: bool = False,
                   floor_byte: Optional[int] = None) -> int:
-    """Speed -100..100 -> throttle byte. 0 is THROTTLE_STOP_BYTE; a positive speed goes
+    """Speed -100..100 -> throttle byte. A speed that rounds to 0 is THROTTLE_STOP_BYTE; a positive speed goes
     linearly from floor_byte (the least throttle that moves the car, for the smallest speed)
     to max_byte (speed 100). Reverse mirrors both around THROTTLE_STOP_BYTE.
 
@@ -159,7 +159,7 @@ def speed_to_byte(speed: float, max_byte: Optional[int] = None, allow_reverse: b
         floor_byte = SPEED_FLOOR_BYTE
     floor_byte = _clamp(floor_byte, THROTTLE_STOP_BYTE, max_byte)
     speed = _clamp(speed, -SPEED_MAX if allow_reverse else SPEED_MIN, SPEED_MAX)
-    if speed == 0:
+    if round(speed) == 0:                 # what the gauge shows as 0 % must not crawl at the floor
         return THROTTLE_STOP_BYTE
     floor_up, span = floor_byte - THROTTLE_STOP_BYTE, max_byte - floor_byte
     side = 1 if speed > 0 else -1

@@ -94,7 +94,7 @@ def test_speed_zero_is_stop():
 
 
 def test_smallest_positive_speed_is_the_floor():
-    assert speed_to_byte(0.01, floor_byte=0x88) == 0x88
+    assert speed_to_byte(0.51, floor_byte=0x88) == 0x88
     assert speed_to_byte(1, floor_byte=0x88) == 0x88
 
 
@@ -109,7 +109,7 @@ def test_speed_is_monotonic_above_the_floor():
 
 
 def test_reverse_gets_the_mirrored_floor():
-    assert speed_to_byte(-0.01, allow_reverse=True, floor_byte=0x88) == 0x78
+    assert speed_to_byte(-0.51, allow_reverse=True, floor_byte=0x88) == 0x78
     assert speed_to_byte(-100, max_byte=0xA0, allow_reverse=True, floor_byte=0x88) == 0x60
 
 
@@ -120,3 +120,11 @@ def test_floor_above_max_is_clamped():
 def test_default_floor_is_read_at_call_time(monkeypatch):
     monkeypatch.setattr(controls, "SPEED_FLOOR_BYTE", 0x90)
     assert speed_to_byte(1) == 0x90
+
+
+@pytest.mark.parametrize("speed", [0.4, 0.5, -0.4, -0.5, 1e-9])
+def test_a_speed_the_gauge_shows_as_zero_is_stop(speed):
+    # The gauge and the overlay show round(speed): "0%" must not crawl at the floor
+    # (e.g. Manual after Auto, slowed with S down to 0.4 %).
+    assert speed_to_byte(speed, allow_reverse=True, floor_byte=0x88) == 0x80
+    assert speed_to_byte(speed, floor_byte=0x88) == 0x80
