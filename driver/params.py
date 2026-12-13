@@ -170,6 +170,12 @@ class Params:
     wide_step_cm: float = 0.5         # the shift grows by at most this per frame...
     wide_return_cm: float = 0.3       # ...and shrinks by at most this per frame
 
+    # --- the loop memory: learn the loop's tight turns, move outside before they are in view ---
+    loop_memory: bool = False         # on/off (works with wide_line)
+    loop_match_turns: int = 3         # this many turns in a row must repeat a lap to know the loop
+    loop_tolerance: float = 0.25      # distances between turns agree within this part
+    loop_prepare_cm: float = 25.0     # start moving outside this far before the next known turn
+
     # --- turn memory: a hairpin whose exit is out of view ---
     turn_commit_wheel: float = 15.0   # a turn is "tight" when |wheel - 50| is at least this (radius ~25 cm)
     turn_commit_drop: float = 12.0    # a sudden change of the wanted wheel by more than this starts it
@@ -214,6 +220,7 @@ _POSITIVE = {
     "rewind_max_s", "edge_max_ratio", "edge_far_side_cm", "curve_sample_cm",
     "steady_shift_frac", "steady_heading_deg", "steady_min_frames", "cap_dashes_rise", "cap_dashes_top",
     "wide_min_curvature", "wide_full_curvature", "wide_step_cm", "wide_return_cm",
+    "loop_match_turns", "loop_tolerance", "loop_prepare_cm",
 }
 EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0

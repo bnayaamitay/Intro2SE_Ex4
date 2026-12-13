@@ -31,6 +31,11 @@ The wide line (a switch): when a tight turn shows up ahead, the steering point i
 toward the outside of the road (the more so the tighter the turn), which widens the car's
 arc; the shift grows and shrinks a little each frame, so the steering point never jumps.
 
+The loop memory (a switch, with the wide line): the tight turns of the loop are learned
+from our own commands (driver/loop_memory.py); once the loop is known, the shift toward the
+outside starts before the next turn comes into view. An exit, a push or manual driving
+forgets it.
+
 Turn memory: in a hairpin the road after the turn is out of the camera's view,
 so the lane estimate suddenly jumps toward "straight" (or is lost). If that
 happens while we are already in a tight turn, keep turning the same way, a
@@ -55,6 +60,7 @@ import numpy as np
 from core import car_specs
 from core.controls import WHEEL_CENTER, WHEEL_MAX, Command
 from driver.lane import Confidence, LaneEstimate
+from driver.loop_memory import LoopMemory
 from driver.params import Params
 
 
@@ -113,6 +119,7 @@ class Controller:
         self._jolt: Deque[Tuple[float, Optional[float], float]] = deque()   # (t, heading, own yaw deg)
         self.steady_frames = 0      # steady frames in a row (DASHES or better, see _steady)
         self.wide_offset_cm = 0.0   # the wide line's shift of the steering point (cm, + = right)
+        self.loop = LoopMemory(params)
         self._steady_prev: Optional[Tuple[float, float]] = None   # (lateral cm, heading) of the last accepted frame
 
     @property
@@ -147,6 +154,7 @@ class Controller:
         self._doubting, self._trusted = False, 0
         self._jolt.clear()
         self._interrupted()
+        self.loop.forget()
         self.last = Command(wheel=running.wheel, speed=max(0.0, running.speed))
 
     # --- a push ----------------------------------------------------------------------
@@ -186,6 +194,7 @@ class Controller:
         if min(self._unexplained(entries, a, b) for a in olds for b in news) <= self.p.jolt_deg:
             return False
         self._doubting, self._trusted = True, 0
+        self.loop.forget()
         self._jolt.clear()
         return True
 
@@ -246,6 +255,7 @@ class Controller:
         return float(WHEEL_MAX) if side > 0 else 0.0
 
     def _start_ladder(self, t: float) -> Command:
+        self.loop.forget()                      # we left the road: the record no longer fits
         self.road_side = self._decide_road_side()
         self._found, self._entry, self._carry = 0, None, 0.0
         # after a push the history was driven before the car was turned: replaying it does
@@ -332,8 +342,20 @@ class Controller:
         if kappa < p.wide_min_curvature:
             return 0.0
         ramp = min(1.0, (kappa - p.wide_min_curvature) / (p.wide_full_curvature - p.wide_min_curvature))
-        room = max(0.0, (lane.road_width_cm - car_specs.CAR_WIDTH_CM) / 2 - p.wide_margin_cm)
-        return -lane.bend * ramp * room
+        return -lane.bend * ramp * self._wide_room(lane)
+
+    def _wide_room(self, lane: LaneEstimate) -> float:
+        """How far (cm) the car's center may move from the road's center and keep the margin."""
+        if lane.road_width_cm is None:
+            return 0.0
+        return max(0.0, (lane.road_width_cm - car_specs.CAR_WIDTH_CM) / 2 - self.p.wide_margin_cm)
+
+    def _loop_wanted(self, lane: LaneEstimate) -> float:
+        """The shift the loop memory asks for: full, to the outside of a known turn close ahead."""
+        nxt = self.loop.next_turn() if self.p.loop_memory else None
+        if nxt is None or nxt[1] > self.p.loop_prepare_cm:
+            return 0.0
+        return -nxt[0] * self._wide_room(lane)
 
     def _wide_update(self, wanted: float) -> None:
         """Move the shift toward `wanted`: out by at most wide_step_cm per frame, back by at
@@ -436,6 +458,8 @@ class Controller:
         cmd = self._drive(lane, t)
         if self._step is None:                   # only driving goes into the history, never the ladder
             self._remember(cmd)
+            if self.p.loop_memory and cmd.speed > 0:
+                self.loop.observe(cmd.wheel, cmd.speed / 100 * car_specs.MAX_SPEED_CM_S * self._frame_dt())
             if cmd.speed > 0:
                 self._last_forward_wheel = cmd.wheel
         return cmd
@@ -465,7 +489,8 @@ class Controller:
         self.lost_since = None
         self._steady(lane)
         if self.p.wide_line:
-            self._wide_update(self._wide_wanted(lane))
+            wanted = self._wide_wanted(lane)
+            self._wide_update(wanted if wanted != 0.0 else self._loop_wanted(lane))
             wheel = steer_to_wheel(self._wide_target(lane), self.p)
         else:
             wheel = steer_to_wheel(lane.target_cm, self.p)
