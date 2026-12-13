@@ -12,6 +12,7 @@ a point (arc length s), and how far is it to the side of the center line.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 from dataclasses import dataclass, field
@@ -191,7 +192,8 @@ def oval_track(sheet_cm=(84.1, 118.9), width_cm: float = 20.0, margin_cm: float 
 
 
 TRACKS_DIR = Path(__file__).parent / "tracks"
-TRACK_NAMES = "dark_mat, white_board, oval, wide_oval, random:<number>, long:<number>, board:<number>"
+TRACK_NAMES = ("dark_mat, white_board, oval, wide_oval, random:<number>, long:<number>, board:<number>, narrow:<number>; "
+               "<name>@<floor> puts any of them on another floor")
 
 
 def tightest_turn_cm(track: Track) -> float:
@@ -208,11 +210,29 @@ def fit_to_car(track: Track) -> Track:
 def load_track(name: str) -> Track:
     """A track by name: "dark_mat", "white_board", "oval", "wide_oval", "random:<seed>"
     (a random A0 track), "long:<seed>" (a long random track on a 3 x 4 m mat) or
-    "board:<seed>" (a hand-drawn 70 x 100 cm board, light pink or white), the title of a
+    "board:<seed>" (a hand-drawn 70 x 100 cm board, light pink or white), "narrow:<seed>"
+    (the same with 12-15 cm roads and very tight turns, at real size), the title of a
     saved track (tracks/, see sim/library.py) or the path of a track .json file.
 
     wide_oval is a bigger oval (120 x 160 cm sheet, turns of about 31 cm radius); the
-    others have tighter turns."""
+    others have tighter turns.
+
+    "<name>@<floor>" is the same track on another floor (a key of sim.draw.FLOORS)."""
+    if "@" in name:
+        base, floor = name.rsplit("@", 1)
+        from sim.draw import FLOORS
+        if floor in FLOORS:
+            track = copy.copy(load_track(base))
+            track.floor = floor
+            return track
+        try:
+            return _load_plain(name)
+        except ValueError:
+            raise ValueError(f"unknown floor {floor!r} in {name!r}; floors: {', '.join(FLOORS)}") from None
+    return _load_plain(name)
+
+
+def _load_plain(name: str) -> Track:
     if name in ("dark_mat", "white_board"):
         return fit_to_car(Track.from_json(TRACKS_DIR / f"{name}.json"))
     if name == "oval":
@@ -221,7 +241,7 @@ def load_track(name: str) -> Track:
         track = oval_track(sheet_cm=(120.0, 160.0), width_cm=18.0)
         track.name = "wide_oval"
         return track
-    for prefix, kind in (("random:", "a0"), ("long:", "long"), ("board:", "board")):
+    for prefix, kind in (("random:", "a0"), ("long:", "long"), ("board:", "board"), ("narrow:", "narrow")):
         if name.startswith(prefix) and name[len(prefix):].isdigit():
             from sim.generate import generate_track
             return generate_track(int(name[len(prefix):]), kind)

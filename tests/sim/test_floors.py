@@ -54,3 +54,23 @@ def test_library_accepts_new_floor():
          "width_cm": 12.0, "control_points": [[20, 20], [80, 20], [80, 50], [20, 50]]}
     assert library._field_problem(d) is None
     assert BORDER_CM > 40
+
+
+def test_floor_override():
+    plain, moved = load_track("board:2000"), load_track("board:2000@light_wood")
+    assert moved.floor == "light_wood" and plain.floor == "wood"
+    assert np.array_equal(moved.points, plain.points) and np.array_equal(moved.widths, plain.widths)
+    assert moved.style == plain.style
+
+
+def test_unknown_floor_lists_the_floors():
+    import pytest
+    with pytest.raises(ValueError, match="light_wood"):
+        load_track("board:2000@lava")
+
+
+def test_at_sign_in_a_saved_title(tmp_path, monkeypatch):
+    from sim.track import oval_track
+    monkeypatch.setattr(library, "TRACKS_HOME", tmp_path)
+    library.save(oval_track(), "Me@home", tmp_path)
+    assert load_track("Me@home").name == "Me@home"
