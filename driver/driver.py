@@ -47,6 +47,7 @@ class Driver:
         h, w = frame.shape[:2]
         small = cv2.resize(frame, (FRAME_WIDTH, FRAME_HEIGHT), interpolation=cv2.INTER_AREA)
         bev, valid = self.birdseye.warp(small)
+        self.lane_finder.pursuit_cm = self.controller.pursuit_cm()
         lane = self.lane_finder.find(bev, valid)
         command = self.controller.step(lane, t)
 

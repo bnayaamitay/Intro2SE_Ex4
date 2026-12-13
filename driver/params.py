@@ -121,6 +121,9 @@ class Params:
 
     # --- steering (cm) ---
     steer_lookahead_cm: float = 9.0
+    steer_lookahead_per_speed_s: float = 0.0  # the steering point moves this many cm farther per cm/s of
+                                      # speed (a fixed point close ahead over-corrects at speed); 0 = off
+    steer_lookahead_max_cm: float = 25.0  # ...up to this far
     near_window_cm: float = 18.0      # the lane counts as found only with center points this near (both edges of a 32 cm road show from ~15 cm)
     speed_lookahead_cm: float = 30.0
     wheelbase_cm: float = car_specs.WHEELBASE_CM
@@ -220,12 +223,12 @@ _POSITIVE = {
     "rewind_max_s", "edge_max_ratio", "edge_far_side_cm", "curve_sample_cm",
     "steady_shift_frac", "steady_heading_deg", "steady_min_frames", "cap_dashes_rise", "cap_dashes_top",
     "wide_min_curvature", "wide_full_curvature", "wide_step_cm", "wide_return_cm",
-    "loop_match_turns", "loop_tolerance", "loop_prepare_cm",
+    "loop_match_turns", "loop_tolerance", "loop_prepare_cm", "steer_lookahead_max_cm",
 }
 EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0
 _NON_NEGATIVE = {"turn_commit_wheel", "turn_commit_ramp", "march_min_tilt", "back_s", "search_s",
-                 "curve_sure_sigmas", "wide_sure_sigmas", "wide_margin_cm"}
+                 "curve_sure_sigmas", "wide_sure_sigmas", "wide_margin_cm", "steer_lookahead_per_speed_s"}
 
 
 def _check(name: str, value, default):

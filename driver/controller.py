@@ -372,6 +372,16 @@ class Controller:
         off = self.wide_offset_cm
         return x + off * math.cos(h), f - off * math.sin(h)
 
+    # --- the steering point's distance ---------------------------------------------------
+
+    def pursuit_cm(self) -> float:
+        """How far ahead to put the steering point: farther the faster we go (the speed in
+        force, forward only), so that the steering does not over-correct at speed."""
+        p = self.p
+        v = max(0.0, self.last.speed) / 100 * car_specs.MAX_SPEED_CM_S
+        return max(p.steer_lookahead_cm, min(p.steer_lookahead_max_cm,
+                                             p.steer_lookahead_cm + p.steer_lookahead_per_speed_s * v))
+
     def _cap(self, confidence: Confidence) -> float:
         if confidence == Confidence.DASHES:
             p = self.p

@@ -105,6 +105,8 @@ class LaneFinder:
         self.odd_widths = 0                     # width measurements ignored in a row
         self.edge_points: List[Tuple[int, str, float]] = []   # this frame's picked (row, side, x)
         self.line_cm: Optional[float] = None    # usual edge line thickness, learned in both-edge frames
+        self.pursuit_cm: Optional[float] = None  # distance of the steering point (None: steer_lookahead_cm),
+                                                 # set by the driver from the speed
 
     # --- helpers -------------------------------------------------------------
 
@@ -703,7 +705,8 @@ class LaneFinder:
         curve = np.stack([np.polyval(coeffs, rows), rows], axis=1)
         cm = self._to_cm(np.vstack([curve, extra]), h, w)
         dist = np.hypot(cm[:, 0], cm[:, 1])
-        far_enough = np.flatnonzero(dist >= self.p.steer_lookahead_cm)
+        ahead = self.p.steer_lookahead_cm if self.pursuit_cm is None else self.pursuit_cm
+        far_enough = np.flatnonzero(dist >= ahead)
         k = int(far_enough[0]) if len(far_enough) else int(np.argmax(dist))
         return float(cm[k, 0]), float(cm[k, 1])
 
