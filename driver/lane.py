@@ -155,6 +155,8 @@ class LaneFinder:
         side = valid & ~cv2.erode(valid.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
         side[-3:] = False                                # the bottom row of the view is not a side
         n, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+        taken: list = []                                 # (center, axis) of the dashes along the road
+        turned: list = []                                # dash-shaped blobs too far from the road's direction
         for i in range(1, n):
             x, y, w, h, area = stats[i]
             if area < 4:
@@ -176,15 +178,47 @@ class LaneFinder:
             axis = evecs[:, np.argmax(evals)]            # (dx, dy)
             road = np.array([self._road_direction(y + h / 2), 1.0])
             cos = abs(axis @ road) / np.linalg.norm(road)
-            if math.degrees(math.acos(min(1.0, cos))) > p.dash_max_angle_deg:
+            along = math.degrees(math.acos(min(1.0, cos))) <= p.dash_max_angle_deg
+            if not along and not p.dash_chain:
                 continue
             blob = labels[y:y + h, x:x + w] == i
             if (blob & side[y:y + h, x:x + w]).any():
                 continue
             if p.dash_gap_check and self._has_close_piece(labels, stats, i, x, y, w, h):
                 continue
-            out[y:y + h, x:x + w] |= blob
+            if along:
+                out[y:y + h, x:x + w] |= blob
+                taken.append((pts.mean(axis=0), axis))
+            else:
+                turned.append((pts.mean(axis=0), axis, (x, y, w, h), blob))
+        self._chain(out, taken, turned)
         return out
+
+    def _chain(self, out: np.ndarray, taken: list, turned: list) -> None:
+        """Take the turned blobs that continue a taken dash (end to end, turned a little),
+        growing the chain from the dashes along the road into the turn."""
+        p = self.p
+        reach = p.dash_chain_cm * self.ppc
+        limit = math.cos(math.radians(p.dash_chain_angle_deg))
+        grew = True
+        while grew and turned:
+            grew = False
+            for k, (c, axis, (x, y, w, h), blob) in enumerate(turned):
+                for tc, taxis in taken:
+                    d = c - tc
+                    dist = float(np.hypot(*d))
+                    if dist > reach or abs(float(axis @ taxis)) < limit:
+                        continue
+                    mean = axis + taxis if axis @ taxis > 0 else axis - taxis
+                    if abs(float(d @ mean)) < limit * dist * float(np.linalg.norm(mean)):
+                        continue                         # beside the dash, not after it
+                    out[y:y + h, x:x + w] |= blob
+                    taken.append((c, axis))
+                    del turned[k]
+                    grew = True
+                    break
+                if grew:
+                    break
 
     def _has_close_piece(self, labels, stats, i: int, x: int, y: int, w: int, h: int) -> bool:
         """True if another blob at least dash_gap_piece_cm long lies within dash_gap_cm of blob i:
