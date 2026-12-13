@@ -15,8 +15,8 @@ def test_wheel_reversed():
     assert wheel_to_byte(50, reversed_=True) == 0x80
 
 @pytest.mark.parametrize("speed,byte", [(0, 0x80), (100, 0xA0), (60, 147)])
-def test_speed_to_byte(speed, byte):
-    assert speed_to_byte(speed) == byte
+def test_speed_to_byte_without_a_floor(speed, byte):
+    assert speed_to_byte(speed, floor_byte=0x80) == byte
 
 def test_speed_to_byte_custom_max():
     assert speed_to_byte(100, max_byte=0xC0) == 0xC0
@@ -82,5 +82,49 @@ def test_negative_speed_sends_stop_without_allow_reverse():
     assert speed_to_byte(-25) == 0x80
 
 def test_negative_speed_reverses_with_allow_reverse():
-    assert speed_to_byte(-100, max_byte=0xA0, allow_reverse=True) == 0x60
-    assert speed_to_byte(-50, max_byte=0xA0, allow_reverse=True) == 0x70
+    assert speed_to_byte(-100, max_byte=0xA0, allow_reverse=True, floor_byte=0x80) == 0x60
+    assert speed_to_byte(-50, max_byte=0xA0, allow_reverse=True, floor_byte=0x80) == 0x70
+
+
+# --- The speed floor: every positive speed moves the real car (#39) --------
+
+def test_speed_zero_is_stop():
+    assert speed_to_byte(0) == 0x80
+    assert speed_to_byte(0, allow_reverse=True) == 0x80
+
+
+def test_smallest_positive_speed_is_the_floor():
+    assert speed_to_byte(0.51, floor_byte=0x88) == 0x88
+    assert speed_to_byte(1, floor_byte=0x88) == 0x88
+
+
+def test_full_speed_is_max():
+    assert speed_to_byte(100, max_byte=0xA0, floor_byte=0x88) == 0xA0
+
+
+def test_speed_is_monotonic_above_the_floor():
+    bytes_ = [speed_to_byte(s, max_byte=0xA0, floor_byte=0x88) for s in range(0, 101)]
+    assert bytes_ == sorted(bytes_)
+    assert all(0x88 <= b <= 0xA0 for b in bytes_[1:])
+
+
+def test_reverse_gets_the_mirrored_floor():
+    assert speed_to_byte(-0.51, allow_reverse=True, floor_byte=0x88) == 0x78
+    assert speed_to_byte(-100, max_byte=0xA0, allow_reverse=True, floor_byte=0x88) == 0x60
+
+
+def test_floor_above_max_is_clamped():
+    assert speed_to_byte(50, max_byte=0x84, floor_byte=0x88) == 0x84
+
+
+def test_default_floor_is_read_at_call_time(monkeypatch):
+    monkeypatch.setattr(controls, "SPEED_FLOOR_BYTE", 0x90)
+    assert speed_to_byte(1) == 0x90
+
+
+@pytest.mark.parametrize("speed", [0.4, 0.5, -0.4, -0.5, 1e-9])
+def test_a_speed_the_gauge_shows_as_zero_is_stop(speed):
+    # The gauge and the overlay show round(speed): "0%" must not crawl at the floor
+    # (e.g. Manual after Auto, slowed with S down to 0.4 %).
+    assert speed_to_byte(speed, allow_reverse=True, floor_byte=0x88) == 0x80
+    assert speed_to_byte(speed, floor_byte=0x88) == 0x80

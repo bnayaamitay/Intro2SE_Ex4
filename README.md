@@ -96,8 +96,15 @@ Each CSV log row is `time, frame, wheel, speed, center_offset`. `center_offset` 
 the lane center was seen in the image: −1 = left edge, 0 = middle, +1 = right edge,
 empty when no lane was found.
 
-Calibration values for the real car (`STEERING_REVERSED`, `SPEED_MAX_BYTE`) sit at the
-bottom of `core/controls.py` and will be set once we test the car.
+Calibration values for the real car (`STEERING_REVERSED`, `SPEED_MAX_BYTE`,
+`SPEED_FLOOR_BYTE`) sit at the bottom of `core/controls.py`.
+
+Speed 0 is throttle `0x80` (stopped). Any positive speed goes linearly from
+`SPEED_FLOOR_BYTE`, the least throttle that starts the car on the mat, to `SPEED_MAX_BYTE` at
+100 %, so the driver's slowest speeds still move the car (reverse mirrors this below `0x80`).
+To measure the floor: on the mat, in Manual, tap `W` and read the speed gauge when the car
+starts to move; with `SPEED_FLOOR_BYTE = 0x80` (no floor) that percent `p` gives
+`0x80 + p * (SPEED_MAX_BYTE - 0x80) / 100`, rounded up.
 
 ## The car
 
@@ -604,6 +611,9 @@ becomes `0x80`, stopped.
 
 - [ ] `STEERING_REVERSED`: does wheel > 90 really turn right?
 - [ ] `SPEED_MAX_BYTE`: the fastest throttle byte that is still controllable on the track.
+- [x] `SPEED_FLOOR_BYTE`: the least throttle that starts the car: `0x88`. Measured from a
+      standstill (2026-12-13): on the floor it started at `0x85` and `0x88` in two runs (not at
+      `0x86` in one); on the mat `0x84` stood still and `0x88` crawled. Steady from about `0x8A`.
 - [x] Camera: height above the floor (3.0 cm) and the lens (f = 305 px, horizon row 199),
       measured from a ruler on the floor (see [The car](#the-car)).
 - [x] Steering range: full lock at bytes `0x40` / `0xC0`, 19° (`tools/steering_range.py`).

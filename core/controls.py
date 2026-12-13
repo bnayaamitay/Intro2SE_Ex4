@@ -106,6 +106,10 @@ STEERING_BYTE_RIGHT = 0xC0   # byte sent for wheel = 100
 STEERING_REVERSED = False    # set True if the car turns the wrong way
 THROTTLE_STOP_BYTE = 0x80    # byte sent for speed = 0
 SPEED_MAX_BYTE = 0xA0        # byte sent for speed = 100 (start low, raise after testing)
+SPEED_FLOOR_BYTE = 0x88      # the smallest positive speed: the least throttle that starts the car
+                             # (measured 2026-12-13 from a standstill: on the floor it started at
+                             # 0x85 and 0x88 in two runs, not at 0x86 in one; on the mat 0x84 stood
+                             # still and 0x88 crawled; it drives steadily from about 0x8A)
 
 # The car expects this 16-byte UDP packet; only steering, throttle and the
 # checksum change from one packet to the next.
@@ -140,18 +144,26 @@ def wheel_to_byte(wheel: float, reversed_: Optional[bool] = None) -> int:
     return _to_byte(byte)
 
 
-def speed_to_byte(speed: float, max_byte: Optional[int] = None, allow_reverse: bool = False) -> int:
-    """Speed -100..100 -> throttle byte, linear from THROTTLE_STOP_BYTE to max_byte, and
-    the same span below THROTTLE_STOP_BYTE for reverse.
+def speed_to_byte(speed: float, max_byte: Optional[int] = None, allow_reverse: bool = False,
+                  floor_byte: Optional[int] = None) -> int:
+    """Speed -100..100 -> throttle byte. A speed that rounds to 0 is THROTTLE_STOP_BYTE; a positive speed goes
+    linearly from floor_byte (the least throttle that moves the car, for the smallest speed)
+    to max_byte (speed 100). Reverse mirrors both around THROTTLE_STOP_BYTE.
 
     A negative speed sends THROTTLE_STOP_BYTE (stop) unless allow_reverse: reverse has not
-    been checked on the car yet. max_byte=None uses SPEED_MAX_BYTE.
+    been checked on the car yet. None uses SPEED_MAX_BYTE / SPEED_FLOOR_BYTE.
     """
     if max_byte is None:
         max_byte = SPEED_MAX_BYTE
+    if floor_byte is None:
+        floor_byte = SPEED_FLOOR_BYTE
+    floor_byte = _clamp(floor_byte, THROTTLE_STOP_BYTE, max_byte)
     speed = _clamp(speed, -SPEED_MAX if allow_reverse else SPEED_MIN, SPEED_MAX)
-    span = max_byte - THROTTLE_STOP_BYTE
-    return _to_byte(THROTTLE_STOP_BYTE + speed * span / SPEED_MAX)
+    if round(speed) == 0:                 # what the gauge shows as 0 % must not crawl at the floor
+        return THROTTLE_STOP_BYTE
+    floor_up, span = floor_byte - THROTTLE_STOP_BYTE, max_byte - floor_byte
+    side = 1 if speed > 0 else -1
+    return _to_byte(THROTTLE_STOP_BYTE + side * (floor_up + abs(speed) * span / SPEED_MAX))
 
 
 def build_packet(cmd: Command, allow_reverse: bool = False) -> bytes:
