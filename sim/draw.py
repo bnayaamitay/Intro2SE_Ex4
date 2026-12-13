@@ -17,6 +17,7 @@ cm; the picture has `ppc` pixels per cm.
 
 from __future__ import annotations
 
+import copy
 import math
 from dataclasses import dataclass
 from typing import Tuple
@@ -275,7 +276,17 @@ def render_texture(track: Track, ppc: float = 8.0, seed: int = 0) -> Texture:
     size = (round((h + 2 * BORDER_CM) * ppc), round((w + 2 * BORDER_CM) * ppc), 3)
     tex = Texture(np.zeros(size, np.uint8), float(ppc), (-BORDER_CM, -BORDER_CM), FLOORS[track.floor])
     pen = _Pen(tex)
-    _floor(pen, track, rng)
+    paper_floor = track.paper_floor or track.floor
+    if paper_floor == track.floor:
+        _floor(pen, track, rng)
+    else:
+        # A track put on another floor keeps the paper it has on its own floor: draw its own
+        # floor out of sight first (the paper's random draws come after the floor's), then the
+        # new floor from a generator of its own.
+        own = copy.copy(track)
+        own.floor = paper_floor
+        _floor(_Pen(Texture(np.zeros_like(tex.image), tex.ppc, tex.origin_cm, FLOORS[paper_floor])), own, rng)
+        _floor(pen, track, np.random.default_rng([seed, 1]))
     if track.style in ("white_paper", "pink_paper"):
         _paper(pen, track, rng)
     elif track.style == "dark_mat":

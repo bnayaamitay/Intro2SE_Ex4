@@ -82,3 +82,23 @@ def test_at_sign_in_a_saved_title(tmp_path, monkeypatch):
     monkeypatch.setattr(library, "TRACKS_HOME", tmp_path)
     library.save(oval_track(), "Me@home", tmp_path)
     assert load_track("Me@home").name == "Me@home"
+
+
+def _sheet(tex, track):
+    """The sheet's pixels, 1 cm in from its edge (paper, lines and dashes; no floor)."""
+    (c0, r0), (c1, r1) = tex.world_to_px(np.array([[1.0, 1.0], [track.sheet_cm[0] - 1, track.sheet_cm[1] - 1]]))
+    return tex.image[int(r0):int(r1), int(c0):int(c1)]
+
+
+def test_another_floor_keeps_the_same_paper():
+    for name in ("board:2000", "real_mat", "board:2007"):
+        own = load_track(name)
+        ref = _sheet(render_texture(own), own)
+        for floor in FLOORS:
+            moved = load_track(f"{name}@{floor}")
+            assert np.array_equal(_sheet(render_texture(moved), moved), ref), (name, floor)
+
+
+def test_another_floor_is_named_with_it():
+    assert load_track("board:2000@light_wood").name == "board:2000@light_wood"
+    assert load_track("board:2000@light_wood@tiles").name == "board:2000@tiles"

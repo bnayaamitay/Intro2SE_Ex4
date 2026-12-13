@@ -76,6 +76,8 @@ class Track:
     control_points: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
     control_widths: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
     center_line: bool = True    # a dashed line in the middle of the road
+    paper_floor: Optional[str] = None   # set when put on another floor ("<name>@<floor>"): the
+                                        # floor it was made with, so its paper is drawn the same
 
     def __post_init__(self):
         self.points = np.asarray(self.points, float)
@@ -223,8 +225,11 @@ def load_track(name: str) -> Track:
         base, floor = name.rsplit("@", 1)
         from sim.draw import FLOORS
         if floor in FLOORS:
-            track = copy.copy(load_track(base))
-            track.floor = floor
+            inner = load_track(base)
+            track = copy.copy(inner)
+            plain = inner.name if inner.paper_floor is None else inner.name.rsplit("@", 1)[0]
+            track.paper_floor = inner.paper_floor or inner.floor
+            track.name, track.floor = f"{plain}@{floor}", floor
             return track
         try:
             return _load_plain(name)
