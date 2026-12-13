@@ -106,6 +106,10 @@ class Params:
     width_max_change_frac: float = 0.4  # a width this far off the running value is ignored...
     width_reset_frames: int = 10       # ...unless it keeps coming back this many frames in a row
     curve_smoothing: float = 0.5
+    curve_sure_sigmas: float = 0.0    # the curvature counts only the bend larger than this many standard
+                                      # errors of the fit (hand-drawn wobble is not a turn); 0 = off
+    curve_sample_cm: float = 4.0      # center points closer than this along the road are one sample
+                                      # for that error (the points of one dash move together)
     poly_degree: int = 2
     min_center_points: int = 5
     # a road edge is a thin line drawn on the sheet: drop edge points that are not
@@ -190,11 +194,12 @@ _POSITIVE = {
     "dash_max_thick_frac", "startup_width_frac_of_bev", "turn_commit_drop", "turn_commit_s",
     "turn_commit_speed", "edge_min_span_frac", "center_max_step_frac", "march_max_cm", "pair_max_slope_diff",
     "min_road_width_cm", "rewind_s", "rewind_speed", "jolt_deg", "jolt_window_s", "search_speed",
-    "rewind_max_s", "edge_max_ratio", "edge_far_side_cm",
+    "rewind_max_s", "edge_max_ratio", "edge_far_side_cm", "curve_sample_cm",
 }
 EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0
-_NON_NEGATIVE = {"turn_commit_wheel", "turn_commit_ramp", "march_min_tilt", "back_s", "search_s"}
+_NON_NEGATIVE = {"turn_commit_wheel", "turn_commit_ramp", "march_min_tilt", "back_s", "search_s",
+                 "curve_sure_sigmas"}
 
 
 def _check(name: str, value, default):

@@ -50,3 +50,12 @@ def test_unusable_values_are_errors(tmp_path, text, key):
     (tmp_path / "p.json").write_text(text)
     with pytest.raises(ValueError, match=key):
         load_params(tmp_path / "p.json")
+
+
+def test_curve_sure_sigmas_must_not_be_negative(tmp_path):
+    import json as _json
+    from driver.params import load_params as _load
+    path = tmp_path / "p.json"
+    path.write_text(_json.dumps({"curve_sure_sigmas": -1}), encoding="utf-8")
+    with pytest.raises(ValueError):
+        _load(path)

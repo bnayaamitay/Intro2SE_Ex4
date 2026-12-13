@@ -47,10 +47,20 @@ class LaneEstimate:
     road_width_cm: Optional[float]
     heading_deg: Optional[float] = None       # the lane's direction at the steering point, + = right,
                                               # from this frame alone (not smoothed); None when lost
+    curvature_raw: float = 0.0                # the curvature before the fit's uncertainty is taken off
+    curvature_sigma: float = 0.0              # standard error of the fitted curvature (1/cm); inf = unknown
+    bend: int = 0                             # +1 the road bends right, -1 left, 0 straight
 
 
 def _lost(road_width_cm: Optional[float]) -> LaneEstimate:
     return LaneEstimate(np.zeros((0, 2)), Confidence.LOST, None, None, 0.0, road_width_cm)
+
+
+def _circle_curvature(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> float:
+    """Curvature of the circle through three (lateral, forward) cm points, + = bends right."""
+    cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    sides = np.linalg.norm(b - a) * np.linalg.norm(c - b) * np.linalg.norm(c - a)
+    return float(-2 * cross / sides) if sides > 0 else 0.0
 
 
 def _runs(row: np.ndarray) -> List[Tuple[int, int]]:
@@ -90,6 +100,7 @@ class LaneFinder:
         self.width_px: Optional[float] = None   # running road width
         self.prev_coeffs: Optional[np.ndarray] = None  # previous center curve x(row)...
         self.prev_ys: Optional[np.ndarray] = None      # ...and the rows of its points
+        self.prev_cov: Optional[np.ndarray] = None     # ...and the covariance of its fit
         self.rejected_jumps = 0                 # jumps rejected in a row
         self.odd_widths = 0                     # width measurements ignored in a row
         self.edge_points: List[Tuple[int, str, float]] = []   # this frame's picked (row, side, x)
@@ -203,19 +214,30 @@ class LaneFinder:
         return min(cands)[1] if cands else None
 
     def _curvature(self, coeffs, lo_cm: float, hi_cm: float, h: int, w: int) -> float:
+        """Curvature (1/cm, + = bends right) of the center curve from lo_cm to hi_cm ahead."""
         if hi_cm - lo_cm < 5.0:                          # too short to see a bend
             y = self._row_of(lo_cm, h)
             slope = np.polyval(np.polyder(coeffs), y)
             bend = np.polyval(np.polyder(coeffs, 2), y) * self.ppc
-            return float(abs(bend) / (1 + slope ** 2) ** 1.5)
+            return float(bend / (1 + slope ** 2) ** 1.5)
         pts = []
         for f in (lo_cm, (lo_cm + hi_cm) / 2, hi_cm):
             x_px = np.polyval(coeffs, self._row_of(f, h))
             pts.append(np.array([(x_px - w / 2) / self.ppc, f]))
-        a, b, c = pts
-        area2 = abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
-        sides = np.linalg.norm(b - a) * np.linalg.norm(c - b) * np.linalg.norm(c - a)
-        return float(2 * area2 / sides) if sides > 0 else 0.0
+        return _circle_curvature(*pts)
+
+    def _curvature_sigma(self, coeffs, cov, lo_cm: float, hi_cm: float, h: int, w: int) -> float:
+        """Standard error of _curvature from the fit's covariance (inf when there is none)."""
+        if cov is None:
+            return math.inf
+        jac = np.zeros(len(coeffs))
+        for i, c in enumerate(coeffs):
+            step = 1e-6 * max(1.0, abs(c))
+            up, down = np.array(coeffs, float), np.array(coeffs, float)
+            up[i] += step
+            down[i] -= step
+            jac[i] = (self._curvature(up, lo_cm, hi_cm, h, w) - self._curvature(down, lo_cm, hi_cm, h, w)) / (2 * step)
+        return float(math.sqrt(max(0.0, jac @ cov @ jac)))
 
     @staticmethod
     def _missing_edges_out_of_view(r: _Row, W: float, valid: np.ndarray) -> bool:
@@ -608,15 +630,29 @@ class LaneFinder:
         near = [q for q in rows if q.center is not None and q.y >= near_row]
         steering = [q for q in near if q.y >= steer_row] or near
         if len(pts) < p.min_center_points or not steering:
-            self.prev_coeffs = None
+            self.prev_coeffs = self.prev_cov = None
             return _lost(width_cm)
 
         ys = np.array([y for y, _ in pts], float)
         xs = np.array([x for _, x in pts], float)
         deg = min(p.poly_degree, len(np.unique(ys)) - 1)
-        coeffs = np.polyfit(ys, xs, deg)
+        cov = None
+        if len(ys) > deg + 2:                     # enough points for the fit's uncertainty
+            try:
+                coeffs, cov = np.polyfit(ys, xs, deg, cov=True)
+                # neighbouring points are not independent (one dash moves as a whole): count
+                # one sample per curve_sample_cm of road, not one per point
+                samples = max(deg + 3.0, (ys.max() - ys.min()) / self.ppc / p.curve_sample_cm)
+                cov = cov * max(1.0, len(ys) / samples)
+            except (ValueError, np.linalg.LinAlgError):
+                coeffs, cov = np.polyfit(ys, xs, deg), None
+        else:
+            coeffs = np.polyfit(ys, xs, deg)
         if len(coeffs) < p.poly_degree + 1:
-            coeffs = np.concatenate([np.zeros(p.poly_degree + 1 - len(coeffs)), coeffs])
+            pad = p.poly_degree + 1 - len(coeffs)
+            coeffs = np.concatenate([np.zeros(pad), coeffs])
+            if cov is not None:
+                cov = np.pad(cov, ((pad, 0), (pad, 0)))
         # the lane's direction from this frame's own points: a straight line through them,
         # before the smoothing and the jump filter below (they would hide a sudden turn of
         # the car); BEV x and y share one scale, and forward is up (y falls)
@@ -638,7 +674,7 @@ class LaneFinder:
             jump = abs(np.polyval(coeffs, steer_row) - np.polyval(self.prev_coeffs, steer_row))
             jump_limit = p.max_jump_frac * (self.width_px or width)
             if jump > jump_limit and self.rejected_jumps < p.max_rejected_frames:
-                coeffs, ys = self.prev_coeffs, self.prev_ys         # do not follow (yet)
+                coeffs, ys, cov = self.prev_coeffs, self.prev_ys, self.prev_cov   # do not follow (yet)
                 self.rejected_jumps += 1
                 confidence = max(Confidence.ONE_EDGE, Confidence(confidence - 1))
             elif jump > jump_limit:
@@ -647,13 +683,13 @@ class LaneFinder:
                 self.rejected_jumps = 0
                 coeffs = p.curve_smoothing * self.prev_coeffs + (1 - p.curve_smoothing) * coeffs
 
-        self.prev_coeffs, self.prev_ys = coeffs, ys
+        self.prev_coeffs, self.prev_ys, self.prev_cov = coeffs, ys, cov
         extra = np.zeros((0, 2))
         reach = max(math.hypot((x - w / 2) / self.ppc, self._forward_of(y, h)) for y, x in pts)
         if known_width and reach < p.steer_lookahead_cm:  # the rows do not reach the steering point
             order = np.array([(x, y) for y, x in pts], float)
             extra = self._march(order, edge_px, dash_px, valid, self.width_px)
-        return self._estimate(coeffs, ys, confidence, width_cm, h, w, extra, heading)
+        return self._estimate(coeffs, ys, confidence, width_cm, h, w, extra, heading, cov)
 
     def _to_cm(self, pts: np.ndarray, h: int, w: int) -> np.ndarray:
         """BEV px (x, y) -> (lateral cm, forward cm from the camera)."""
@@ -672,7 +708,7 @@ class LaneFinder:
         return float(cm[k, 0]), float(cm[k, 1])
 
     def _estimate(self, coeffs, ys, confidence, width_cm, h, w, extra=None,
-                  heading: Optional[float] = None) -> LaneEstimate:
+                  heading: Optional[float] = None, cov: Optional[np.ndarray] = None) -> LaneEstimate:
         p = self.p
         top = ys.min()                                    # farthest row with a point
         far_cm = self._forward_of(top, h)
@@ -683,14 +719,18 @@ class LaneFinder:
         # curvature ahead (1/cm): the circle through three points of the center
         # curve, from the steering point to the speed look-ahead
         hi_cm = max(steer_cm, min(p.speed_lookahead_cm, far_cm))
-        curvature = self._curvature(coeffs, steer_cm, hi_cm, h, w)
+        signed = self._curvature(coeffs, steer_cm, hi_cm, h, w)
+        sigma = self._curvature_sigma(coeffs, cov, steer_cm, hi_cm, h, w)
+        raw = abs(signed)
+        # only the bend larger than the fit's uncertainty counts (wobble of hand-drawn dashes)
+        curvature = max(0.0, raw - p.curve_sure_sigmas * sigma) if p.curve_sure_sigmas > 0 else raw
         extra = np.zeros((0, 2)) if extra is None else extra
         if len(extra) >= 3:                               # the road goes on sideways: a turn
-            a, b, c = self._to_cm(extra[[0, len(extra) // 2, -1]], h, w)
-            area2 = abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
-            sides = np.linalg.norm(b - a) * np.linalg.norm(c - b) * np.linalg.norm(c - a)
-            if sides > 0:
-                curvature = max(curvature, float(2 * area2 / sides))
+            march = _circle_curvature(*self._to_cm(extra[[0, len(extra) // 2, -1]], h, w))
+            if abs(march) > raw:
+                signed = march
+            raw = max(raw, abs(march))
+            curvature = max(curvature, abs(march))
 
         sample = np.arange(ys.max(), top - 1, -self.p.row_step_px, dtype=float)
         center_bev = np.vstack([np.stack([np.polyval(coeffs, sample), sample], axis=1), extra])
@@ -703,4 +743,7 @@ class LaneFinder:
             curvature=curvature,
             road_width_cm=width_cm,
             heading_deg=heading,
+            curvature_raw=raw,
+            curvature_sigma=sigma,
+            bend=int(np.sign(signed)) if raw > 0 else 0,
         )
