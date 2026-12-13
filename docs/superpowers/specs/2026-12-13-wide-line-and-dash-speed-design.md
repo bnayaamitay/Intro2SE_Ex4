@@ -189,3 +189,49 @@ more exits (within the noise of the baseline).
   come from the measurement.
 - The tightness classes and the matching rule of the loop memory, as long as it forgets
   in every case listed above.
+
+## Revision 1 (after the first measurements, 2026-12-13)
+
+Measured on `light_wood` and `beige_wood`, laps in 60 s (real_mat | narrow | board):
+
+| Set | light | beige |
+|---|---|---|
+| current driver | 0.34 \| 1.33 \| 5.06 | 0.29 \| 1.06 \| 5.26 |
+| 1: sure curvature (2 sigmas) | 0.28 \| 1.12 \| 5.06 | 0.38 \| 1.76 \| 5.06 |
+| 2: steady dashes cap, from 25 | 0.28 \| 1.15 \| 4.48 | 0.36 \| 1.41 \| 4.67 |
+| 2: steady dashes cap, from 40 | 0.30 \| 0.53 \| 4.58 | 0.29 \| 0.94 \| 4.95 |
+| 3a: wide line alone | 0.30 \| 0.73 \| 4.59 | 0.27 \| 0.83 \| 4.52 |
+
+With all parts together, up to half of the board races ended off the road. In marshal mode
+the loop memory gave nothing: the car rarely finishes a lap. On the recording, part 1 does what
+it should: the median curvature on dashes-only frames fell from 0.020 to 0.000.
+
+Two findings from frame-by-frame traces:
+
+- **On the real mat the first exit is on a straight, not in a hairpin.** After the first corner
+  the car speeds up to 70 % on a straight (BOTH_EDGES, curvature about 0). The wheel then swings
+  from 100 to 35 and back to 66 over about 1.3 s, and the car leaves the 12 cm road. The current
+  driver and the wide line behave alike there. The first failure is stability at speed on a narrow
+  road. This is also why every speed increase costs laps.
+- **On the outside of a turn the inner edge leaves the camera's view.** The camera sees only a
+  few cm to each side, so the lane falls back to one edge, which it misreads: a hard left wheel
+  in the middle of a right turn.
+
+**Decision (the user, 2026-12-13):** first, a steering point that moves farther ahead as the car
+goes faster (part 0 below). Parts 1-3 stay in the code, switched off, and are measured again on
+top of part 0.
+
+### 0. Look-ahead that grows with speed (driver/controller.py, driver/driver.py, driver/lane.py)
+
+- Pure pursuit with a fixed 9 cm look-ahead over-corrects at speed. The steering point's
+  distance becomes `min(steer_lookahead_max_cm, steer_lookahead_cm + steer_lookahead_per_speed_s * v)`.
+  Here `v` is the speed in force (the last command, forward only, in cm/s at the car's nominal
+  top speed).
+- Only the steering point (`LaneFinder._target`) moves. The lane's confidence rows, the near
+  window and the curvature keep `steer_lookahead_cm`.
+- The controller computes the distance. The driver hands it to the lane finder before each
+  frame.
+- Parameters: `steer_lookahead_per_speed_s` (seconds; 0 = off, today's behaviour) and
+  `steer_lookahead_max_cm` (default 25).
+- On the real car, the speed per % is not measured (83 cm/s at 100 % comes from a review). The
+  real drive checks that scale.

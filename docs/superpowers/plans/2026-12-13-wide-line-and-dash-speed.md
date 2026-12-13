@@ -233,6 +233,30 @@ Rules (the spec leaves the matching rule to the builder; these are the plan's de
   - Ledger a `Measure part 3c:` line, with laps, exits and best lap.
 - [ ] **Step 6: Commit** `feat: loop memory: learn the loop's tight turns and move outside before they come into view (#40)`.
 
+### Task 5b: Look-ahead that grows with speed (part 0, added in spec Revision 1)
+
+**Files:**
+- Modify: `driver/controller.py` (`pursuit_cm`), `driver/driver.py` (hand it to the finder), `driver/lane.py` (`LaneFinder.pursuit_cm`, `_target`), `driver/params.py`
+- Test: `tests/test_pursuit_lookahead.py`, `tests/test_params.py`
+
+**Interfaces:**
+- `Controller.pursuit_cm() -> float`.
+- `LaneFinder.pursuit_cm: Optional[float]`: when None, `_target` uses `steer_lookahead_cm`.
+- Params: `steer_lookahead_per_speed_s: float = 0.0` (`_NON_NEGATIVE`) and `steer_lookahead_max_cm: float = 25.0` (`_POSITIVE`).
+
+- [ ] **Step 1: Write the failing tests.**
+  - `test_lookahead_is_the_base_when_off_or_stopped`: `pursuit_cm()` is the base when the switch is off, and also when stopped with it on.
+  - `test_lookahead_grows_with_speed_and_is_capped`: with `k=0.2` at speed 70, `pursuit_cm()` is `9 + 0.2 * 0.7 * MAX_SPEED_CM_S` under the cap, and exactly the cap at `k=1`.
+  - `test_reverse_does_not_grow_it`: a reverse command gives the base.
+  - `test_finder_target_uses_the_given_distance`: on a straight traced road, `pursuit_cm=30` puts `hypot(target_cm)` at about 30. `None` puts it at about `steer_lookahead_cm`.
+  - `test_driver_hands_it_over`: after a frame with `controller.last` at speed 70 and k > 0, `driver.lane_finder.pursuit_cm == driver.controller.pursuit_cm()` as used for that frame.
+  - The params checks.
+- [ ] **Step 2: Run** the tests. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** the tests, then the full suite. Expected: all pass.
+- [ ] **Step 5: Measure.** Use `k` 0.1, 0.2 and 0.3 with the max 20 and 30, headless on light/beige (12 workers allowed on 2026-12-13), then the best two in marshal mode. Ledger a `Measure part 0:` line. Parts 1-3 are measured again on top of the best part 0 in Task 6.
+- [ ] **Step 6: Commit** `feat: the steering point moves farther ahead as the car goes faster (#40)`.
+
 ### Task 6: Defaults from the measurements, the 80 % straight and the README
 
 **Files:**
