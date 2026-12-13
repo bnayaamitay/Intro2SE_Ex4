@@ -70,7 +70,7 @@ class Track:
     widths: np.ndarray          # (M,) road width in cm at each point
     style: str                  # "white_paper", "pink_paper" or "dark_mat"
     sheet_cm: Tuple[float, float]   # paper / mat size; the track lies inside [0, w] x [0, h]
-    floor: str                  # what is around the sheet: "dark_mat", "tiles" or "wood"
+    floor: str                  # what is around the sheet: a key of sim.draw.FLOORS
     line_cm: float = 1.0        # edge line width
     control_points: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
     control_widths: Optional[np.ndarray] = field(default=None, repr=False, compare=False)

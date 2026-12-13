@@ -10,7 +10,8 @@ A track may have no dashed center line (track.center_line).
                 turns, sand and grass around it, a checkered start line, chevrons
                 and crossing stripes (markings the driver must not follow).
 
-Around the sheet there is a floor (dark mat, tiles or wood). Everything is in
+Around the sheet there is a floor (FLOORS: dark mat, tiles, light tiles, wood, light
+or grey wood, dark carpet). Everything is in
 cm; the picture has `ppc` pixels per cm.
 """
 
@@ -37,7 +38,9 @@ WHITE = (235, 235, 235)
 CURB_RED = (50, 50, 205)
 INKS = [(30, 30, 30), (150, 60, 20), (40, 40, 170), (40, 120, 40)]   # black, blue, red, green
 PINK_RANGE = ((193, 230), (182, 220), (245, 255))   # BGR from the darker to the lighter pink
-FLOORS = {"tiles": (182, 184, 186), "wood": (70, 110, 160), "dark_mat": (60, 50, 45)}
+FLOORS = {"tiles": (182, 184, 186), "wood": (70, 110, 160), "dark_mat": (60, 50, 45),
+          "light_wood": (112, 116, 112),     # the real floor as the car's camera sees it (2026-12-13)
+          "grey_wood": (95, 98, 100), "dark_carpet": (45, 42, 40), "light_tiles": (215, 218, 220)}
 
 
 @dataclass
@@ -125,6 +128,34 @@ def _floor(pen: _Pen, track: Track, rng) -> None:
     elif track.floor == "wood":
         for y in np.arange(y0, y0 + h_cm, 12.0):
             pen.line((x0, y), (x0 + w_cm, y + rng.uniform(-2, 2)), (55, 90, 135), 0.3)
+    elif track.floor in ("light_wood", "grey_wood", "dark_carpet", "light_tiles"):
+        _new_floor(pen, track.floor, np.random.default_rng(int(rng.integers(1 << 31))))
+
+
+def _new_floor(pen: _Pen, floor: str, rng) -> None:
+    """The floors added for #40; they use a generator of their own so that the older
+    floors draw exactly as before."""
+    img, ppc = pen.tex.image, pen.tex.ppc
+    h_cm, w_cm = img.shape[0] / ppc, img.shape[1] / ppc
+    x0, y0 = pen.tex.origin_cm
+    base = np.array(FLOORS[floor], float)
+    if floor in ("light_wood", "grey_wood"):
+        y = y0
+        while y < y0 + h_cm:                                   # planks of uneven width
+            pen.line((x0, y), (x0 + w_cm, y + rng.uniform(-1, 1)), tuple(int(v) for v in base - 30), 0.25)
+            y += rng.uniform(10.0, 14.0)
+        grain = cv2.resize(rng.normal(0, 1, (img.shape[0] // 8 + 1, img.shape[1] + 1)),
+                           (img.shape[1], img.shape[0]))      # streaks along the planks
+        noise = 9 * grain + rng.normal(0, 6, img.shape[:2])
+    elif floor == "dark_carpet":
+        noise = rng.normal(0, 8, img.shape[:2])
+    else:                                                      # light tiles
+        for x in np.arange(x0, x0 + w_cm, 30.0):
+            pen.line((x, y0), (x, y0 + h_cm), (175, 178, 180), 0.4)
+        for y in np.arange(y0, y0 + h_cm, 30.0):
+            pen.line((x0, y), (x0 + w_cm, y), (175, 178, 180), 0.4)
+        noise = rng.normal(0, 3, img.shape[:2])
+    img[:] = np.clip(img.astype(float) + noise[:, :, None], 0, 255).astype(np.uint8)
 
 
 def _paper(pen: _Pen, track: Track, rng) -> None:
