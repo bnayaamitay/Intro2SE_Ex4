@@ -181,8 +181,26 @@ class LaneFinder:
             blob = labels[y:y + h, x:x + w] == i
             if (blob & side[y:y + h, x:x + w]).any():
                 continue
+            if p.dash_gap_check and self._has_close_piece(labels, stats, i, x, y, w, h):
+                continue
             out[y:y + h, x:x + w] |= blob
         return out
+
+    def _has_close_piece(self, labels, stats, i: int, x: int, y: int, w: int, h: int) -> bool:
+        """True if another blob at least dash_gap_piece_cm long lies within dash_gap_cm of blob i:
+        then blob i is a piece of a solid line the camera sees broken, not a dash."""
+        p = self.p
+        g = max(1, round(p.dash_gap_cm * self.ppc))
+        H, W = labels.shape
+        y0, y1, x0, x1 = max(0, y - g), min(H, y + h + g), max(0, x - g), min(W, x + w + g)
+        window = labels[y0:y1, x0:x1]
+        blob = (window == i).astype(np.uint8)
+        near = cv2.dilate(blob, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * g + 1, 2 * g + 1)))
+        piece = p.dash_gap_piece_cm * self.ppc
+        for j in np.unique(window[near.astype(bool)]):
+            if j not in (0, i) and max(stats[j][2], stats[j][3]) >= piece:
+                return True
+        return False
 
     # --- step 3: edges -------------------------------------------------------
 

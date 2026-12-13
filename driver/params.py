@@ -88,6 +88,9 @@ class Params:
     dash_max_thick_frac: float = 0.15
     dash_min_aspect: float = 2.0
     dash_max_angle_deg: float = 35.0
+    dash_gap_check: bool = False      # dashes have gaps: a blob with another blob of at least
+    dash_gap_cm: float = 1.5          # dash_gap_piece_cm within dash_gap_cm of it is a piece of a
+    dash_gap_piece_cm: float = 0.75   # solid line the camera sees broken (a curve, a far edge)
 
     # --- checks and smoothing ---
     sanity_max_frac: float = 0.2
@@ -224,6 +227,7 @@ _POSITIVE = {
     "steady_shift_frac", "steady_heading_deg", "steady_min_frames", "cap_dashes_rise", "cap_dashes_top",
     "wide_min_curvature", "wide_full_curvature", "wide_step_cm", "wide_return_cm",
     "loop_match_turns", "loop_tolerance", "loop_prepare_cm", "steer_lookahead_max_cm",
+    "dash_gap_cm", "dash_gap_piece_cm",
 }
 EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0
