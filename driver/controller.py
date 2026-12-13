@@ -27,6 +27,10 @@ When the dashed line stays steady (the steering point does not jump sideways and
 heading does not swing) for a few frames, the cap rises step by step; any other frame
 drops it back at once.
 
+The wide line (a switch): when a tight turn shows up ahead, the steering point is moved
+toward the outside of the road (the more so the tighter the turn), which widens the car's
+arc; the shift grows and shrinks a little each frame, so the steering point never jumps.
+
 Turn memory: in a hairpin the road after the turn is out of the camera's view,
 so the lane estimate suddenly jumps toward "straight" (or is lost). If that
 happens while we are already in a tight turn, keep turning the same way, a
@@ -108,6 +112,7 @@ class Controller:
         self._trusted = 0           # frames in a row at DASHES or better
         self._jolt: Deque[Tuple[float, Optional[float], float]] = deque()   # (t, heading, own yaw deg)
         self.steady_frames = 0      # steady frames in a row (DASHES or better, see _steady)
+        self.wide_offset_cm = 0.0   # the wide line's shift of the steering point (cm, + = right)
         self._steady_prev: Optional[Tuple[float, float]] = None   # (lateral cm, heading) of the last accepted frame
 
     @property
@@ -141,7 +146,7 @@ class Controller:
         self.turn_since, self.tight_frames, self.turn_blocked = None, 0, False
         self._doubting, self._trusted = False, 0
         self._jolt.clear()
-        self._unsteady()
+        self._interrupted()
         self.last = Command(wheel=running.wheel, speed=max(0.0, running.speed))
 
     # --- a push ----------------------------------------------------------------------
@@ -289,6 +294,12 @@ class Controller:
     def _unsteady(self) -> None:
         self.steady_frames, self._steady_prev = 0, None
 
+    def _interrupted(self) -> None:
+        """Not normal driving this frame (lost, the turn memory, the ladder, someone else
+        drove): the steady count and the wide line start over."""
+        self._unsteady()
+        self.wide_offset_cm = 0.0
+
     def _steady(self, lane: LaneEstimate) -> None:
         """Count steady frames: DASHES or better, a known width, and since the previous
         accepted frame the steering point moved sideways and the heading turned only a little."""
@@ -306,6 +317,38 @@ class Controller:
             self.steady_frames += 1
         else:
             self.steady_frames = 0
+
+    # --- the wide line ------------------------------------------------------------------
+
+    def _wide_wanted(self, lane: LaneEstimate) -> float:
+        """The shift (cm, + = right) this lane asks for: toward the outside of a tight bend."""
+        p = self.p
+        if lane.road_width_cm is None or lane.bend == 0:
+            return 0.0
+        sigma = lane.curvature_sigma
+        if p.wide_sure_sigmas > 0 and not math.isfinite(sigma):
+            return 0.0
+        kappa = lane.curvature_raw - (p.wide_sure_sigmas * sigma if p.wide_sure_sigmas > 0 else 0.0)
+        if kappa < p.wide_min_curvature:
+            return 0.0
+        ramp = min(1.0, (kappa - p.wide_min_curvature) / (p.wide_full_curvature - p.wide_min_curvature))
+        room = max(0.0, (lane.road_width_cm - car_specs.CAR_WIDTH_CM) / 2 - p.wide_margin_cm)
+        return -lane.bend * ramp * room
+
+    def _wide_update(self, wanted: float) -> None:
+        """Move the shift toward `wanted`: out by at most wide_step_cm per frame, back by at
+        most wide_return_cm."""
+        cur = self.wide_offset_cm
+        growing = abs(wanted) > abs(cur) and wanted * cur >= 0
+        limit = self.p.wide_step_cm if growing else self.p.wide_return_cm
+        self.wide_offset_cm = cur + max(-limit, min(limit, wanted - cur))
+
+    def _wide_target(self, lane: LaneEstimate) -> Tuple[float, float]:
+        """The steering point moved sideways by the shift, across the road's direction."""
+        x, f = lane.target_cm
+        h = math.radians(lane.heading_deg or 0.0)
+        off = self.wide_offset_cm
+        return x + off * math.cos(h), f - off * math.sin(h)
 
     def _cap(self, confidence: Confidence) -> float:
         if confidence == Confidence.DASHES:
@@ -387,7 +430,7 @@ class Controller:
             self._dts.append(t - self._last_t)
         self._last_t = t
         if self._step is not None:
-            self._unsteady()
+            self._interrupted()
             self.last = self._ladder_frame(lane, t)
             return self.last
         cmd = self._drive(lane, t)
@@ -404,28 +447,33 @@ class Controller:
         if self.turn_since is not None:
             held = self._turn_memory(lane, t)
             if held is not None:
-                self._unsteady()
+                self._interrupted()
                 self.last = held
                 return held
 
         if lane.confidence == Confidence.LOST:
             self.good_frames = 0
-            self._unsteady()
+            self._interrupted()
             self.last = self._memory(t)
             return self.last
 
         self.good_frames += 1
         if self.lost_since is not None and self.good_frames < self.p.recover_frames:
-            self._unsteady()
+            self._interrupted()
             self.last = self._memory(t)                  # not back yet
             return self.last
         self.lost_since = None
         self._steady(lane)
-
-        wheel = steer_to_wheel(lane.target_cm, self.p)
+        if self.p.wide_line:
+            self._wide_update(self._wide_wanted(lane))
+            wheel = steer_to_wheel(self._wide_target(lane), self.p)
+        else:
+            wheel = steer_to_wheel(lane.target_cm, self.p)
         target = min(speed_for_curvature(lane.curvature, self.p), self._cap(lane.confidence))
         speed = min(target, self.last.speed + self.p.speed_rise_per_frame)
         tight = abs(wheel - WHEEL_CENTER) >= self.p.turn_commit_wheel
+        if self.p.wide_line and lane.bend * (wheel - WHEEL_CENTER) < 0:
+            tight = False                               # steering out before the turn: not the turn
         same_side = (wheel - WHEEL_CENTER) * (self.last.wheel - WHEEL_CENTER) > 0
         self.tight_frames = self.tight_frames + 1 if tight and same_side else int(tight)
         self.last = Command(wheel=wheel, speed=speed)

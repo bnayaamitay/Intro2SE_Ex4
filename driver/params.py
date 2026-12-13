@@ -161,6 +161,15 @@ class Params:
     search_s: float = 2.5             # ...for at most this long, then stop and wait
     # (memory_timeout_s + rewind_max_s + back_s + search_s <= 5: the race calls a car stuck after 5 s off the road)
 
+    # --- the wide line: before and through a tight turn, steer toward the outside of the road ---
+    wide_line: bool = False           # on/off
+    wide_sure_sigmas: float = 1.0     # the bend counts above this many standard errors of the fit
+    wide_min_curvature: float = 0.0286  # (1/cm, radius 35) the shift starts at this bend...
+    wide_full_curvature: float = 0.0667  # ...and is full at this one (radius 15)
+    wide_margin_cm: float = 1.0       # kept between the car's side and the edge line's inner side
+    wide_step_cm: float = 0.5         # the shift grows by at most this per frame...
+    wide_return_cm: float = 0.3       # ...and shrinks by at most this per frame
+
     # --- turn memory: a hairpin whose exit is out of view ---
     turn_commit_wheel: float = 15.0   # a turn is "tight" when |wheel - 50| is at least this (radius ~25 cm)
     turn_commit_drop: float = 12.0    # a sudden change of the wanted wheel by more than this starts it
@@ -204,11 +213,12 @@ _POSITIVE = {
     "min_road_width_cm", "rewind_s", "rewind_speed", "jolt_deg", "jolt_window_s", "search_speed",
     "rewind_max_s", "edge_max_ratio", "edge_far_side_cm", "curve_sample_cm",
     "steady_shift_frac", "steady_heading_deg", "steady_min_frames", "cap_dashes_rise", "cap_dashes_top",
+    "wide_min_curvature", "wide_full_curvature", "wide_step_cm", "wide_return_cm",
 }
 EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0
 _NON_NEGATIVE = {"turn_commit_wheel", "turn_commit_ramp", "march_min_tilt", "back_s", "search_s",
-                 "curve_sure_sigmas"}
+                 "curve_sure_sigmas", "wide_sure_sigmas", "wide_margin_cm"}
 
 
 def _check(name: str, value, default):
@@ -288,6 +298,9 @@ def load_params(path: Optional[Union[str, Path]]) -> Params:
             if key in _NON_NEGATIVE and value < 0:
                 raise ValueError(f"{key} must be 0 or more, got {value!r}")
         setattr(params, key, value)
+    if params.wide_full_curvature <= params.wide_min_curvature:
+        raise ValueError(f"wide_full_curvature ({params.wide_full_curvature}) must be greater than "
+                         f"wide_min_curvature ({params.wide_min_curvature})")
     if params.edge_check not in EDGE_CHECKS:
         raise ValueError(f"edge_check must be one of {', '.join(EDGE_CHECKS)}, got {params.edge_check!r}")
     if params.default_camera not in params.calibrations:
