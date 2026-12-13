@@ -1,3 +1,4 @@
+import pytest
 from sim import floors
 from sim.benchmark import benchmark_scenarios
 from sim.draw import FLOORS
@@ -55,3 +56,37 @@ def test_one_tiny_sweep_runs(capsys, tmp_path):
                         "--workers", "1", "--out", str(out)]) == 0
     assert "| light_wood | real_mat | 10 |" in capsys.readouterr().out
     assert out.read_text(encoding="utf-8").startswith("# ")
+
+
+def test_table_has_best_lap_column():
+    text = floors.table({"wood": {"board": [Summary(1.5, 1, 12.0, None, 0.0, None),
+                                            Summary(0.4, 0, None, 3.0, 0.0, None, 1, True)]},
+                         "tiles": {"board": [Summary(0.4, 0, None, 3.0, 0.0, None, 1, True)]}})
+    assert "| Best lap (s) |" in text.splitlines()[4]
+    assert "| wood | board | 2 | 0.95 | 0.50 | 50% | 12.0 |" in text
+    assert "| tiles | board | 1 | 0.40 | 1.00 | 100% | - |" in text
+
+
+def test_marshal_mode_reaches_the_race(capsys):
+    assert floors.main(["--groups", "real_mat", "--floors", "wood", "--seconds", "3",
+                        "--workers", "1", "--mode", "marshal"]) == 0
+    with pytest.raises(SystemExit) as e:
+        floors.main(["--mode", "bogus"])
+    assert e.value.code == 2
+
+
+def test_mode_is_passed_to_the_race(monkeypatch):
+    seen = []
+    import sim.scenarios as scenarios
+
+    class FakeRace:
+        def __init__(self, *a, mode="headless", **kw):
+            seen.append(mode)
+
+        def run(self):
+            raise RuntimeError("stop here")
+
+    monkeypatch.setattr(scenarios, "Race", FakeRace)
+    with pytest.raises(RuntimeError):
+        scenarios.run_scenario(None, Scenario("real_mat", 0), 1.0, mode="marshal")
+    assert seen == ["marshal"]

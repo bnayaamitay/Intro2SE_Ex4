@@ -37,17 +37,18 @@ def benchmark_scenarios() -> Dict[str, List[Scenario]]:
 
 
 def _race(task) -> Summary:
-    params, scenario, seconds = task
+    params, scenario, seconds, mode = task
     try:
-        return run_scenario(params, scenario, seconds)
+        return run_scenario(params, scenario, seconds, mode)
     except Exception:                                 # a broken race counts as no progress
         return Summary(0.0, 0, None, 0.0, 1.0, None, 0, True, 0.0)
 
 
 def run_benchmark(param_sets: Dict[str, Params], groups: Dict[str, List[Scenario]], workers: int,
-                  race_seconds: Optional[float] = None) -> Dict[str, Dict[str, List[Summary]]]:
+                  race_seconds: Optional[float] = None,
+                  mode: str = "headless") -> Dict[str, Dict[str, List[Summary]]]:
     """results[set name][group] = the race summaries, in scenario order."""
-    tasks = [(name, g, (p, s, race_seconds)) for name, p in param_sets.items()
+    tasks = [(name, g, (p, s, race_seconds, mode)) for name, p in param_sets.items()
              for g, scen in groups.items() for s in scen]
     if workers > 1:
         with ProcessPoolExecutor(workers) as pool:
