@@ -106,3 +106,6 @@ sheet edge, so the car meets the seam right there (stage 3).
   shape), with 20 cm cells stretched to fill the sheet, rather than the corner generator:
   the corner generator gave round loops in the middle of the sheet with no hairpins. The
   dents of the shape give turns of 9.5-11.6 cm near the sheet edge.
+- A fifth new floor, `beige_wood` (BGR about 88, 102, 107), asked for by the user: in the
+  recording `car_20261213_143821` the same wood floor came out beige rather than grey,
+  because the camera's white balance follows the light.

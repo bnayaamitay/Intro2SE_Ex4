@@ -7,7 +7,7 @@ from sim import library
 from sim.draw import BORDER_CM, FLOORS, render_texture
 from sim.track import load_track
 
-NEW_FLOORS = ("light_wood", "grey_wood", "dark_carpet", "light_tiles")
+NEW_FLOORS = ("light_wood", "beige_wood", "grey_wood", "dark_carpet", "light_tiles")
 
 
 def _on_floor(name: str, floor: str):
@@ -30,6 +30,14 @@ def test_new_floors_exist():
 def test_light_wood_matches_the_real_floor():
     band = _floor_band(render_texture(_on_floor("board:2000", "light_wood")))
     assert np.all(np.abs(np.median(band, axis=0) - (112, 116, 112)) <= 8)
+    std = band.std(axis=0)
+    assert np.all((std >= 6) & (std <= 22))
+
+
+def test_beige_wood_matches_the_real_floor_in_warm_light():
+    # the same floor in car_20261213_143821: the camera's white balance made it beige
+    band = _floor_band(render_texture(_on_floor("board:2000", "beige_wood")))
+    assert np.all(np.abs(np.median(band, axis=0) - (88, 102, 107)) <= 8)
     std = band.std(axis=0)
     assert np.all((std >= 6) & (std <= 22))
 

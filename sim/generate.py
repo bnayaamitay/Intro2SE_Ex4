@@ -41,7 +41,8 @@ CENTER_LINE_SHARE = 0.75     # boards: share with a dashed center line
 # corner radii (center line, cm): tight, medium, wide
 RADIUS_BANDS = ((13.5, 16.0), (18.0, 30.0), (35.0, 60.0))
 # the keys of sim.draw.FLOORS (listed here: sim.draw imports this module)
-ALL_FLOORS = ("tiles", "wood", "dark_mat", "light_wood", "grey_wood", "dark_carpet", "light_tiles")
+ALL_FLOORS = ("tiles", "wood", "dark_mat", "light_wood", "beige_wood", "grey_wood", "dark_carpet",
+              "light_tiles")
 
 
 @dataclass(frozen=True)
