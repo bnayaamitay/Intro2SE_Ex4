@@ -3,8 +3,9 @@ The benchmark: parameter sets compared on scenarios the tuner never sees, in the
 simulator and (optionally) on the reference videos.
 
 Simulator groups: random A0 tracks random:2000..2019 (seed 0), the traced dark mat
-and white board with seeds 0..9, and hand-drawn boards board:2000..2019 (seed 0);
-realism effects on, camera as calibrated.
+and white board with seeds 0..9, hand-drawn boards board:2000..2019 and narrow boards
+narrow:2000..2019 (seed 0), and the real pink mat (real_mat) with seeds 0..9; realism
+effects on, camera as calibrated. Every group on every floor: python -m sim.floors.
 """
 
 from __future__ import annotations
@@ -30,6 +31,8 @@ def benchmark_scenarios() -> Dict[str, List[Scenario]]:
         "dark_mat": [Scenario("dark_mat", s, {}) for s in range(10)],
         "white_board": [Scenario("white_board", s, {}) for s in range(10)],
         "board": [Scenario(f"board:{FIRST_BENCHMARK_TRACK + i}", 0, {}) for i in range(20)],
+        "narrow": [Scenario(f"narrow:{FIRST_BENCHMARK_TRACK + i}", 0, {}) for i in range(20)],
+        "real_mat": [Scenario("real_mat", s, {}) for s in range(10)],
     }
 
 
