@@ -53,7 +53,10 @@
 - [ ] **Step 5: README**: the floor in the calibration notes (what it is, how to measure: Manual, short taps on `W`, the percent where the car starts on the mat → `0x80 + p * 0x20 / 100`, rounded up), and an open-question line `SPEED_FLOOR_BYTE` (estimated from the recording, to be measured).
 - [ ] **Step 6: Commit** `feat: a speed floor: every positive speed moves the real car (#39)`.
 
-### Task 2: Out-of-view margin near the car
+### Task 2: Out-of-view margin near the car — DROPPED (spec Revision 1)
+
+Measured on the recording: no margin lifts BOTH_EDGES clearly; the user dropped this task. Steps kept for the record.
+
 
 **Files:**
 - Create: `tests/data/car_mat_35s.jpg` (frame 700 of `output/car_20261213_115842_original.mp4`, resized to 640x360, rows above the horizon (row 199) painted grey so no people/room are kept)
@@ -73,7 +76,7 @@
 - [ ] **Step 6: Set the default** to the winner; Step 1's test PASSES; run `python -m pytest tests/test_lane.py tests/test_lane_turns.py tests/test_lane_hairpins.py tests/test_lane_temporal.py tests/test_real_frames.py -q` → PASS.
 - [ ] **Step 7: Commit** `feat: edges at the border of the view near the car do not lower the confidence (#39)`.
 
-### Task 3: Startup width, measurements, README
+### Task 3: Startup width, measurements, README — after the next drive (spec Revision 1)
 
 **Files:**
 - Maybe modify: `driver/lane.py` (only if the fix is small)

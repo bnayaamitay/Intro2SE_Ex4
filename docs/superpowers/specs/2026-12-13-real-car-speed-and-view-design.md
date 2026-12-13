@@ -91,3 +91,21 @@ line) and took ~30 s to settle on 12.4 cm.
 ## Left to the builder
 
 The exact test images, where the parameter sits in `Params`, and the grid of margin values.
+
+## Revision 1 (2026-12-13): the view part is dropped
+
+Measured on the recording, the premise explains only a small part:
+
+- Replay by `blind_margin_frac` (BOTH_EDGES / DASHES / ONE_EDGE, LOST 0 % for all): 0.1 1/49/49 %;
+  0.15 1/57/41 %; 0.2 2/54/44 %; 0.25 3/37/60 %; 0.3 8/33/59 %. No value lifts BOTH_EDGES
+  clearly, and ONE_EDGE grows.
+- Only 26 % of the frames have any row with both edges within `near_window_cm` (18 cm); the
+  nearest such row is 8-11.6 cm ahead. On this mat (12.4 cm road, tight turns, camera 3 cm
+  high, the car on the dashes) most frames do not show both edges: DASHES / ONE_EDGE is the
+  honest state, not a lane-finder error.
+- From a fresh start (width unknown) a short piece of an edge seen only 9.6-12 cm ahead is
+  taken as a dash, which is why the learned width settles slowly.
+
+The user chose to drop the view change (no `blind_margin_frac`) and keep the speed floor.
+Next: a drive with the floor and a measured `SPEED_FLOOR_BYTE`; the speed caps for the car
+are decided from that drive, not before.
