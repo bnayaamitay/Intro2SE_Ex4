@@ -1,0 +1,9 @@
+{
+  "steer_lookahead_per_speed_s": 0.1,
+  "steer_lookahead_max_cm": 20.0,
+  "cap_dashes": 30.0,
+  "cap_one_edge": 25.0,
+  "search_speed": 25.0,
+  "lost_speed": 22.0,
+  "turn_commit_speed": 22.0
+}
