@@ -134,6 +134,14 @@ class Params:
         default_factory=lambda: [[0.0, 70.0], [0.04, 45.0], [0.12, 20.0]]
     )
     cap_dashes: float = 25.0
+    # steady dashes: while the dashed line stays steady the dashes cap rises step by step
+    steady_dashes: bool = False       # on/off
+    steady_shift_frac: float = 0.1    # a steady frame: the steering point moved sideways at most this part
+                                      # of the road width since the previous frame...
+    steady_heading_deg: float = 5.0   # ...and the lane's heading changed at most this much
+    steady_min_frames: int = 5        # steady frames in a row before the cap starts to rise
+    cap_dashes_rise: float = 2.0      # speed % added to the cap per steady frame after that...
+    cap_dashes_top: float = 70.0      # ...up to this
     cap_one_edge: float = 15.0
     lost_speed: float = 20.0
     speed_rise_per_frame: float = 3.0
@@ -195,6 +203,7 @@ _POSITIVE = {
     "turn_commit_speed", "edge_min_span_frac", "center_max_step_frac", "march_max_cm", "pair_max_slope_diff",
     "min_road_width_cm", "rewind_s", "rewind_speed", "jolt_deg", "jolt_window_s", "search_speed",
     "rewind_max_s", "edge_max_ratio", "edge_far_side_cm", "curve_sample_cm",
+    "steady_shift_frac", "steady_heading_deg", "steady_min_frames", "cap_dashes_rise", "cap_dashes_top",
 }
 EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0

@@ -22,6 +22,11 @@ The road's side is decided once, when the ladder starts. Without reverse, rewind
 back are skipped. The ladder runs once per loss. This uses only the camera and our
 own commands.
 
+Steady dashes (a switch): while only the dashed center line is seen, the speed cap is low.
+When the dashed line stays steady (the steering point does not jump sideways and the lane's
+heading does not swing) for a few frames, the cap rises step by step; any other frame
+drops it back at once.
+
 Turn memory: in a hairpin the road after the turn is out of the camera's view,
 so the lane estimate suddenly jumps toward "straight" (or is lost). If that
 happens while we are already in a tight turn, keep turning the same way, a
@@ -102,6 +107,8 @@ class Controller:
         self._doubting = False      # after a push: one edge line counts as lost
         self._trusted = 0           # frames in a row at DASHES or better
         self._jolt: Deque[Tuple[float, Optional[float], float]] = deque()   # (t, heading, own yaw deg)
+        self.steady_frames = 0      # steady frames in a row (DASHES or better, see _steady)
+        self._steady_prev: Optional[Tuple[float, float]] = None   # (lateral cm, heading) of the last accepted frame
 
     @property
     def in_turn_memory(self) -> bool:
@@ -134,6 +141,7 @@ class Controller:
         self.turn_since, self.tight_frames, self.turn_blocked = None, 0, False
         self._doubting, self._trusted = False, 0
         self._jolt.clear()
+        self._unsteady()
         self.last = Command(wheel=running.wheel, speed=max(0.0, running.speed))
 
     # --- a push ----------------------------------------------------------------------
@@ -276,9 +284,36 @@ class Controller:
             return Command.stop()
         return self._ladder_command(t)
 
+    # --- steady dashes ----------------------------------------------------------------
+
+    def _unsteady(self) -> None:
+        self.steady_frames, self._steady_prev = 0, None
+
+    def _steady(self, lane: LaneEstimate) -> None:
+        """Count steady frames: DASHES or better, a known width, and since the previous
+        accepted frame the steering point moved sideways and the heading turned only a little."""
+        p = self.p
+        if (lane.confidence < Confidence.DASHES or lane.road_width_cm is None
+                or lane.heading_deg is None or lane.target_cm is None):
+            self._unsteady()
+            return
+        now = (lane.target_cm[0], lane.heading_deg)
+        prev, self._steady_prev = self._steady_prev, now
+        if prev is None:
+            self.steady_frames = 0
+        elif (abs(now[0] - prev[0]) <= p.steady_shift_frac * lane.road_width_cm
+              and abs(now[1] - prev[1]) <= p.steady_heading_deg):
+            self.steady_frames += 1
+        else:
+            self.steady_frames = 0
+
     def _cap(self, confidence: Confidence) -> float:
         if confidence == Confidence.DASHES:
-            return self.p.cap_dashes
+            p = self.p
+            if p.steady_dashes and self.steady_frames >= p.steady_min_frames:
+                rise = p.cap_dashes_rise * (self.steady_frames - p.steady_min_frames + 1)
+                return max(p.cap_dashes, min(p.cap_dashes_top, p.cap_dashes + rise))
+            return p.cap_dashes
         if confidence == Confidence.ONE_EDGE:
             return self.p.cap_one_edge
         return 100.0
@@ -352,6 +387,7 @@ class Controller:
             self._dts.append(t - self._last_t)
         self._last_t = t
         if self._step is not None:
+            self._unsteady()
             self.last = self._ladder_frame(lane, t)
             return self.last
         cmd = self._drive(lane, t)
@@ -368,19 +404,23 @@ class Controller:
         if self.turn_since is not None:
             held = self._turn_memory(lane, t)
             if held is not None:
+                self._unsteady()
                 self.last = held
                 return held
 
         if lane.confidence == Confidence.LOST:
             self.good_frames = 0
+            self._unsteady()
             self.last = self._memory(t)
             return self.last
 
         self.good_frames += 1
         if self.lost_since is not None and self.good_frames < self.p.recover_frames:
+            self._unsteady()
             self.last = self._memory(t)                  # not back yet
             return self.last
         self.lost_since = None
+        self._steady(lane)
 
         wheel = steer_to_wheel(lane.target_cm, self.p)
         target = min(speed_for_curvature(lane.curvature, self.p), self._cap(lane.confidence))
