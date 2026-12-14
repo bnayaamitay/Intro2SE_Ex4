@@ -155,7 +155,7 @@ class Controller:
 
     def forget_motion(self, running: Command) -> None:
         """Someone else drove the car (manual, a pause, a put-back): the history is not
-        its path any more. Drop it, end a rewind or a memory mode, and go on from the
+        its path any more. Drop it, end a rewind, a memory mode or a corner turn, and go on from the
         command the car was running (never from a reverse)."""
         self._history.clear()
         self._step, self._found = None, 0
@@ -163,6 +163,8 @@ class Controller:
         self._entry, self._carry = None, 0.0
         self.lost_since, self.good_frames = None, 0
         self.turn_since, self.tight_frames, self.turn_blocked = None, 0, False
+        self.corner_since, self.corner_side, self._corner_done = None, 0, 0
+        self._seen_side, self._seen_side_t, self._corner_near_t = 0, 0.0, None
         self._doubting, self._trusted = False, 0
         self._jolt.clear()
         self._interrupted()
@@ -507,6 +509,7 @@ class Controller:
             if self._corner_end_t is not None and t - self._corner_end_t < p.corner_rest_s:
                 return None
             self.corner_since, self.corner_side, self._seen_side, self._corner_done = t, side, 0, 0
+            self._doubting, self._trusted = False, 0   # our own turn: no push check, so no doubt either
         else:
             held = t - self.corner_since
             straight = (lane.confidence != Confidence.LOST and lane.corner_cm is None

@@ -339,3 +339,24 @@ def test_no_end_to_the_outer_side_early_in_the_turn():
     assert c.in_corner
     _, t = drive(c, [lane(Confidence.ONE_EDGE, x_cm=7.0, heading=-15.0)] * 40, t)    # 3.5 s
     assert not c.in_corner
+
+
+def test_someone_else_driving_ends_the_turn():
+    # a hand-back (manual, pause, put-back) mid-turn: the car is somewhere else now
+    c, t = warm()
+    _, t = drive(c, [lane(corner_cm=13.0, side=-1)], t)
+    assert c.in_corner
+    c.forget_motion(c.last)
+    cmds, _ = drive(c, [lane(x_cm=6.0)] * 5, t)
+    assert not c.in_corner and cmds[-1].wheel > 50
+
+
+def test_a_doubt_from_before_the_turn_does_not_hold_it():
+    # a push noticed just before the corner: during our own turn one edge line ends it as usual
+    c, t = warm()
+    _, t = drive(c, [lane(heading=60.0)] * 2, t)
+    assert c.doubting
+    _, t = drive(c, [lane(heading=60.0, corner_cm=13.0, side=-1)], t)
+    assert c.in_corner
+    drive(c, [lane(Confidence.ONE_EDGE)] * (int(CP.corner_min_s / DT) + 5), t)
+    assert not c.in_corner
