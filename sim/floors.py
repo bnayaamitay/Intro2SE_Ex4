@@ -67,7 +67,7 @@ def table(results: Dict[str, Dict[str, List[Summary]]]) -> str:
 
 
 def main(argv=None) -> int:
-    groups_all = benchmark_scenarios()
+    groups_all = benchmark_scenarios("all")
     ap = argparse.ArgumentParser(description="The same tracks on every floor.")
     ap.add_argument("--params", help="driver parameters (JSON); default: the built-in ones")
     ap.add_argument("--workers", type=int, default=MAX_WORKERS, help=f"parallel races (1-{MAX_WORKERS})")

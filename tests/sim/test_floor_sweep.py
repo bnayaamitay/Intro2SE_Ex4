@@ -6,14 +6,14 @@ from sim.scenarios import Scenario, Summary
 
 
 def test_benchmark_has_new_groups():
-    groups = benchmark_scenarios()
+    groups = benchmark_scenarios("all")
     assert [s.track for s in groups["narrow"]] == [f"narrow:{2000 + i}" for i in range(20)]
     assert [s.track for s in groups["real_mat"]] == ["real_mat"] * 10
     assert [s.seed for s in groups["real_mat"]] == list(range(10))
 
 
 def test_sweep_puts_each_group_on_each_floor():
-    groups = {g: benchmark_scenarios()[g] for g in ("narrow", "real_mat", "board")}
+    groups = {g: benchmark_scenarios("all")[g] for g in ("narrow", "real_mat", "board")}
     sweep = floors.sweep_scenarios(groups, list(FLOORS))
     assert list(sweep) == list(FLOORS)
     for floor, by_group in sweep.items():
