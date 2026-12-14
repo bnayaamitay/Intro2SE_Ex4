@@ -105,6 +105,7 @@ class Controller:
         self.corner_side = 0        # -1 left, +1 right: the side of the corner turn
         self._corner_done = 0       # frames in a row with the road straight ahead during a corner turn
         self._corner_end_t: Optional[float] = None   # when the last corner turn ended
+        self._corner_near_t: Optional[float] = None   # when a line across was last seen within corner_slow_cm
         self._seen_side = 0         # the side of the last corner seen with one, and when
         self._seen_side_t = 0.0
         self.agree_frames = 0
@@ -555,6 +556,10 @@ class Controller:
         else:
             wheel = steer_to_wheel(lane.target_cm, self.p)
         target = min(speed_for_curvature(lane.curvature, self.p), self._cap(lane.confidence), self.p.speed_max)
+        if self.p.corner and lane.corner_cm is not None and lane.corner_cm <= self.p.corner_slow_cm:
+            self._corner_near_t = t
+        if self._corner_near_t is not None and t - self._corner_near_t <= self.p.corner_side_keep_s:
+            target = min(target, self.p.corner_speed)    # a corner ahead (seen lately): slow before turning
         speed = min(target, self.last.speed + self.p.speed_rise_per_frame)
         tight = abs(wheel - WHEEL_CENTER) >= self.p.turn_commit_wheel
         if self.p.wide_line and lane.bend * (wheel - WHEEL_CENTER) < 0:

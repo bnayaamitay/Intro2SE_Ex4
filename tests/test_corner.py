@@ -274,3 +274,32 @@ def test_no_new_turn_right_after_one():
     _, t = drive(c, [lane()] * int(CP.corner_rest_s / DT), t)
     cmds, _ = drive(c, [lane(corner_cm=13.0, side=-1)], t)
     assert c.in_corner and cmds[-1].wheel == 0.0
+
+
+def test_slows_down_when_a_line_across_is_seen():
+    # a line across in sight, its side not known yet: slow to the corner speed already
+    p = traced_params(corner=True, speed_max=60.0, corner_speed=30.0)
+    c, t = warm(p)
+    cmds, t = drive(c, [lane()] * 60, t)
+    assert cmds[-1].speed > 40
+    cmds, _ = drive(c, [lane(corner_cm=p.corner_slow_cm - 2.0, side=0)] * 5, t)
+    assert not c.in_corner and cmds[-1].speed <= p.corner_speed
+
+
+def test_a_line_across_far_away_does_not_slow():
+    p = traced_params(corner=True, speed_max=60.0, corner_speed=30.0)
+    c, t = warm(p)
+    _, t = drive(c, [lane()] * 60, t)
+    cmds, _ = drive(c, [lane(corner_cm=p.corner_slow_cm + 10.0, side=0)] * 5, t)
+    assert cmds[-1].speed > 40
+
+
+def test_stays_slow_through_a_frame_without_the_line():
+    p = traced_params(corner=True, speed_max=60.0, corner_speed=30.0)
+    c, t = warm(p)
+    _, t = drive(c, [lane()] * 60, t)
+    _, t = drive(c, [lane(corner_cm=p.corner_slow_cm - 2.0, side=0)] * 3, t)
+    cmds, t = drive(c, [lane()] * 2, t)
+    assert cmds[-1].speed <= p.corner_speed
+    cmds, _ = drive(c, [lane()] * int(p.corner_side_keep_s / DT + 30), t)
+    assert cmds[-1].speed > 40

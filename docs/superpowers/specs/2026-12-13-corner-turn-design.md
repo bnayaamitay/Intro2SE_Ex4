@@ -136,3 +136,19 @@ that the outer line was the outer edge of the bend before the corner, curving do
 car, not a line across. The car was already on that outer line in the bend. Joining the
 far line's broken dots (a closing before the long-line test) found it 6 frames sooner
 (0.5 cm), so it was not kept. Processing is not slow (23 ms a frame, 15 frames a second).
+
+## After the fifth real drives (2026-12-14, `output/car_20261214_190834`, `..._190939`)
+
+- **Slow before the corner** (`corner_slow_cm`, 30 cm): a line across that near, its side
+  known or not, caps the speed at `corner_speed`, and keeps it so for `corner_side_keep_s`
+  after it was last seen. On the white sheet (190834) the line was seen from 32 cm at 35 %,
+  its side only from 16.9 cm (there the outer line runs along the whole sheet edge, so it
+  goes on both ways); the replay now slows from frame 645.
+- **Sharp bends: not fixed.** In a sharp bend that ends at the mat edge (190939, frames
+  590-645) the far part of the outer line, where the road turns, is thin and faint and
+  breaks into dots in the line mask; the edge lines keep only its near, still straight part.
+  So the lane goes on straight and no line across is found, and the car drifts out. Tried
+  and not kept: joining the dots (corner found 0.5 cm sooner), counting the dots as hits
+  (more false corners, lost a good one), line_diff_threshold 45 (better on the mat: lost
+  frames 99 -> 32 and that corner found 2 s sooner; worse on the white sheet: false corners,
+  fewer both-edge frames).
