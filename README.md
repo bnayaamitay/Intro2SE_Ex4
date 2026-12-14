@@ -536,7 +536,7 @@ If no video arrives within 5 s, it exits with a hint to check the WiFi.
 ```bash
 python tune.py --workers 4                           # writes params/tuned.json + params/tuned_report.md
 python tune.py --workers 4 --resume                  # go on after an interruption
-python benchmark.py --params params/tuned.json --videos <folder> --workers 4 --out params/tuned_benchmark.md
+python benchmark.py --params params/tuned.json --videos <folder> --workers 4 --groups all --mode headless --seconds 60 --out params/tuned_benchmark.md
 ```
 
 The tuner searches the ranges in `params/search_space.json` (random search, then a local
@@ -547,8 +547,10 @@ not back on the road within 5 s. So a driver that gets back on the road by itsel
 above one that does not. Progress is saved after
 every batch, so `--resume` goes on from the last saved candidate.
 
-The benchmark compares parameter sets on scenarios the tuner never sees: other random tracks,
-the dark mat, the white board and the reference videos.
+The benchmark compares parameter sets on scenarios the tuner never sees. By default these are
+the tracks like the real ones (below); `--groups all --mode headless --seconds 60` gives the
+older tables: other random tracks, the dark mat, the white board and the boards, plus the
+reference videos with `--videos`.
 
 ### The benchmark that counts (2026-12-15)
 
@@ -566,12 +568,12 @@ reports **exits per lap**: how often the car would have to be lifted back.
 
 | Parameters | Real mat (10): laps / exits per lap / lapped | Narrow boards (20) |
 |---|---|---|
-| defaults | 0.00 / - / 0% | 0.10 / - / 0% |
+| defaults | 0.00 / - / 0% | 0.10 / 0.0 / 0% |
 | `params/real_speeds.json` | 0.96 / 9.6 / 40% | 2.09 / 1.0 / 100% |
 
 The default speeds were chosen for the old, faster speed model; on the measured car they
-fall in the dead zone (the car does not move), so the defaults need re-tuning for the real
-car. The real-car settings drive, but leave the real mat about ten times a lap, as the
+fall at or near the dead zone (on the real mat the car does not move at all, on the narrow
+boards it crawls), so the defaults need re-tuning for the real car. The real-car settings drive, but leave the real mat about ten times a lap, as the
 real car does. Most of those exits are in corner turns that start before the inner corner of the bend
 and cut it.
 
