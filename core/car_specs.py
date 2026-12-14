@@ -11,6 +11,8 @@ is TRACK_MARGIN times the car's tightest turn (TIGHTEST_TURN_CM).
 
 import math
 
+import numpy as np
+
 CAMERA_HEIGHT_CM = 3.0          # floor to the center of the lens (ruler)
 WHEELBASE_CM = 3.8              # front axle to rear axle (ruler)
 CAMERA_TO_REAR_AXLE_CM = 3.9    # lens to rear axle, along the car (photos: the lens is just
@@ -27,7 +29,24 @@ MAX_STEER_DEG = 19.0            # front-wheel angle at full lock: steering byte 
 FOCAL_PX = 305.0                # ~93 deg across
 HORIZON_ROW = 199.0             # the camera looks a little down
 VIDEO_FPS = 20.0                # live stream, 1280x720 (manual)
-MAX_SPEED_CM_S = 83.0           # at speed 100 % (3 km/h, a review; not measured yet)
+
+# Speed command % -> cm/s, measured on the real mat (output/car_20261213_212856: dashes
+# followed in the bird's-eye view over straight runs at fixed commands). The car does not
+# move below about 18 %. 22 - 30 % are slow and noisy, 50 - 60 % short runs; the 100 % point
+# is a guess (a straight line from the measured points), as is reverse (same table by size).
+SPEED_TABLE = ((0.0, 0.0), (18.0, 0.0), (22.0, 1.8), (30.0, 3.0), (40.0, 12.0),
+               (50.0, 20.0), (60.0, 25.0), (100.0, 50.0))
+
+
+def speed_cm_s(pct: float) -> float:
+    """The car's speed for a speed command (straight lines between the table's points;
+    a negative command is reverse, read by its size; above 100 % is 100 %)."""
+    size = min(abs(float(pct)), 100.0)
+    v = float(np.interp(size, [p for p, _ in SPEED_TABLE], [s for _, s in SPEED_TABLE]))
+    return -v if pct < 0 else v
+
+
+MAX_SPEED_CM_S = speed_cm_s(100.0)   # at speed 100 %
 
 MIN_TURN_RADIUS_CM = WHEELBASE_CM / math.tan(math.radians(MAX_STEER_DEG))   # rear axle, ~11 cm
 TRACK_MARGIN = 1.25
