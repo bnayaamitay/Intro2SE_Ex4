@@ -27,13 +27,15 @@ class SimParams:
     camera_to_rear_axle_cm: float = car_specs.CAMERA_TO_REAR_AXLE_CM
     steer_rate_deg_s: float = 300.0     # how fast the front wheels can turn
     steer_offset_max_deg: float = 1.5   # each race: wheels a little off straight at wheel 50
-    max_speed_cm_s: float = car_specs.MAX_SPEED_CM_S   # speed at "speed 100 %"
-    speed_tau_up_s: float = 0.3         # time constant when speeding up
-    speed_tau_down_s: float = 0.15      # ... and when slowing down
+    max_speed_cm_s: float = car_specs.MAX_SPEED_CM_S   # speed at "speed 100 %": scales the measured
+                                        # speed table (car_specs.speed_cm_s) and the camera's motion blur
+    speed_delay_s: float = 0.5          # the speed part of a command reaches the motor this late (the steering does not wait)
+    speed_tau_up_s: float = 0.8         # time constant when speeding up
+    speed_tau_down_s: float = 0.4       # ... and when slowing down
     speed_noise: float = 0.03           # random part of the speed (fraction)
     car_length_cm: float = car_specs.CAR_LENGTH_CM
     car_width_cm: float = car_specs.CAR_WIDTH_CM
-    reverse_max_pct: float = 30.0       # fastest reverse (manual, or the driver backing up), % of max_speed_cm_s
+    reverse_max_pct: float = 30.0       # fastest reverse command (manual, or the driver backing up), %
 
     # --- timing ---
     fps: float = car_specs.VIDEO_FPS
@@ -75,6 +77,7 @@ BACKDROPS = ("stadium", "hall")
 _MAY_BE_ZERO = {
     "steer_offset_max_deg", "speed_noise", "bounce_pitch_deg", "bounce_roll_deg", "motion_blur",
     "brightness_jitter", "vignette", "noise_std", "video_delay_frames", "command_delay_frames",
+    "speed_delay_s",
 }
 
 

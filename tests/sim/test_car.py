@@ -1,4 +1,5 @@
 import math, numpy as np, pytest
+from core.car_specs import speed_cm_s
 from core.controls import Command
 from sim.car import Car, CarState, ManualCommand
 from sim.params import SimParams
@@ -11,7 +12,7 @@ def test_constant_wheel_drives_a_circle_of_the_expected_radius():
     c = car()
     pts = []
     for _ in range(25 * 20):
-        c.step(Command(wheel=75, speed=30), 1 / 25)
+        c.step(Command(wheel=75, speed=60), 1 / 25)          # 25 cm/s: whole circles
         pts.append((c.state.x, c.state.y))
     pts = np.array(pts[25 * 5:])                         # after steering and speed settled
     centre = pts.mean(axis=0)
@@ -26,16 +27,20 @@ def test_steering_rate_is_limited():
     assert c.state.steer_deg == pytest.approx(300.0 / 25, abs=1e-6)
 
 def test_speed_approaches_target_with_time_constant():
-    c = car()
+    c = car(speed_delay_s=0.0)
     for _ in range(7):                                    # 0.28 s
         c.step(Command(wheel=50, speed=100), 1 / 25)
-    assert c.state.speed == pytest.approx(SimParams().max_speed_cm_s * (1 - math.exp(-0.28 / 0.3)), rel=0.03)
+    tau = SimParams().speed_tau_up_s
+    assert c.state.speed == pytest.approx(SimParams().max_speed_cm_s * (1 - math.exp(-0.28 / tau)), rel=0.03)
 
 def test_braking_is_faster_than_speeding_up_and_never_reverses():
-    c = car()
+    c = car(speed_delay_s=0.0)
     for _ in range(50): c.step(Command(wheel=50, speed=100), 1 / 25)
+    v0 = c.state.speed
     for _ in range(4): c.step(Command(wheel=50, speed=0), 1 / 25)
-    assert 0.0 <= c.state.speed < 150 * math.exp(-0.16 / 0.15) * 1.05
+    p = SimParams()
+    assert p.speed_tau_down_s < p.speed_tau_up_s
+    assert 0.0 <= c.state.speed < v0 * math.exp(-0.16 / p.speed_tau_down_s) * 1.05
 
 def test_seeded_steering_offset():
     s = SimParams()
@@ -46,25 +51,74 @@ def test_seeded_steering_offset():
 
 def test_manual_negative_speed_drives_backward():
     c = Car(SimParams(speed_noise=0.0), CarState(0.0, 0.0, 0.0), np.random.default_rng(0))
-    for _ in range(25):
-        c.step(ManualCommand(50, -20), 0.04)
+    for _ in range(75):                                  # 3 s at -3 cm/s (the command arrives 0.5 s late)
+        c.step(ManualCommand(50, -30), 0.04)
     assert c.state.x < -2.0 and c.state.speed < 0
 
 def test_reverse_is_limited_to_reverse_max_pct():
-    sim = SimParams(speed_noise=0.0, reverse_max_pct=30.0)
+    sim = SimParams(speed_noise=0.0, reverse_max_pct=30.0, speed_delay_s=0.0)
     c = Car(sim, CarState(0.0, 0.0, 0.0), np.random.default_rng(0))
     for _ in range(100):
         c.step(ManualCommand(50, -100), 0.04)
-    assert c.state.speed == pytest.approx(-0.30 * sim.max_speed_cm_s, rel=0.02)
+    assert c.state.speed == pytest.approx(speed_cm_s(-30.0), rel=0.02)
 
 def test_reversing_with_the_wheel_right_turns_the_heading_the_other_way():
     c = car()
     for _ in range(25):
-        c.step(ManualCommand(100, -20), 0.04)
+        c.step(ManualCommand(100, -30), 0.04)
     assert c.state.heading < 0
 
 def test_speeding_up_backward_takes_as_long_as_forward():
-    c = car()
+    c = car(speed_delay_s=0.0)
     for _ in range(7):                                    # 0.28 s
         c.step(ManualCommand(50, -30), 1 / 25)
-    assert c.state.speed == pytest.approx(-0.30 * SimParams().max_speed_cm_s * (1 - math.exp(-0.28 / 0.3)), rel=0.03)
+    tau = SimParams().speed_tau_up_s
+    assert c.state.speed == pytest.approx(speed_cm_s(-30.0) * (1 - math.exp(-0.28 / tau)), rel=0.03)
+
+
+# --- the measured speed model ---------------------------------------------------
+
+
+def run_car(c, cmd, seconds, dt=0.04):
+    for _ in range(int(round(seconds / dt))):
+        c.step(cmd, dt)
+    return c.state
+
+
+def test_speed_follows_the_table():
+    s = run_car(car(speed_delay_s=0.0), Command(wheel=50, speed=40), 10.0)
+    assert s.speed == pytest.approx(12.0, rel=0.02)
+
+
+def test_below_the_dead_zone_the_car_stands():
+    s = run_car(car(), Command(wheel=50, speed=15), 3.0)
+    assert s.x == 0.0
+
+
+def test_speed_command_arrives_late():
+    c = car(speed_delay_s=0.5)
+    run_car(c, Command(wheel=50, speed=60), 0.48)
+    assert c.state.speed == 0.0
+    run_car(c, Command(wheel=50, speed=60), 0.12)
+    assert c.state.speed > 0.0
+
+
+def test_steering_does_not_wait():
+    a, b = car(speed_delay_s=0.5), car(speed_delay_s=0.0)
+    a.step(Command(wheel=100, speed=0), 0.04)
+    b.step(Command(wheel=100, speed=0), 0.04)
+    assert a.state.steer_deg == b.state.steer_deg > 0
+
+
+def test_the_car_rolls_on_after_a_stop():
+    c = car()
+    run_car(c, Command(wheel=50, speed=60), 5.0)
+    run_car(c, Command(wheel=50, speed=0), 0.4)
+    x = c.state.x
+    c.step(Command(wheel=50, speed=0), 0.04)
+    assert c.state.x > x
+
+
+def test_max_speed_scales_the_table():
+    s = run_car(car(speed_delay_s=0.0, max_speed_cm_s=2 * speed_cm_s(100)), Command(wheel=50, speed=40), 10.0)
+    assert s.speed == pytest.approx(24.0, rel=0.02)
