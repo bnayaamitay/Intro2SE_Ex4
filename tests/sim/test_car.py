@@ -122,3 +122,13 @@ def test_the_car_rolls_on_after_a_stop():
 def test_max_speed_scales_the_table():
     s = run_car(car(speed_delay_s=0.0, max_speed_cm_s=2 * speed_cm_s(100)), Command(wheel=50, speed=40), 10.0)
     assert s.speed == pytest.approx(24.0, rel=0.02)
+
+
+def test_old_speed_model_is_the_straight_line():
+    # kept for the driver's closed-loop tests until the driver is tuned for the measured car
+    from sim.params import old_speed_params
+    p = old_speed_params(steer_offset_max_deg=0.0, speed_noise=0.0)
+    c = Car(p, CarState(0.0, 0.0, 0.0), np.random.default_rng(0))
+    run_car(c, Command(wheel=50, speed=15), 3.0)
+    assert c.state.speed == pytest.approx(0.15 * 83.0, rel=0.02)
+    assert (p.speed_delay_s, p.speed_tau_up_s, p.speed_tau_down_s) == (0.0, 0.3, 0.15)

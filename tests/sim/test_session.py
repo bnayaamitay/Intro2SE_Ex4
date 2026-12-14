@@ -184,7 +184,7 @@ def test_race_over_stops_ticking():
 def test_off_track_in_manual_counts_an_exit_and_puts_back_after_5_s():
     s = session(sim=SimParams(effects=False, race_seconds=20.0))
     s.handle(Action.TOGGLE_MODE)
-    s.manual.speed = 60.0
+    s.manual.speed = 100.0                                        # 50 cm/s on the measured car
     for _ in range(150):
         s.tick(Held(right=True))
         if s.last.off_track:

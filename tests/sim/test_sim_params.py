@@ -46,3 +46,9 @@ def test_speed_delay_must_not_be_negative(tmp_path):
     (tmp_path / "s.json").write_text('{"speed_delay_s": -0.1}')
     with pytest.raises(ValueError, match="speed_delay_s"):
         load_sim_params(tmp_path / "s.json")
+
+
+def test_speed_model_must_be_known(tmp_path):
+    (tmp_path / "s.json").write_text('{"speed_model": "fast"}')
+    with pytest.raises(ValueError, match="speed_model"):
+        load_sim_params(tmp_path / "s.json")

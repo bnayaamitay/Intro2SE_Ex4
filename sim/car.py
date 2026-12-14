@@ -73,7 +73,10 @@ class Car:
         target_steer = (cmd.wheel - WHEEL_CENTER) / half * p.max_steer_deg + self.steer_offset_deg
         noise = 1 + p.speed_noise * float(self.rng.standard_normal()) if p.speed_noise else 1.0
         pct = self._late_pct(max(-p.reverse_max_pct, min(100.0, cmd.speed)))
-        target_speed = car_specs.speed_cm_s(pct) * p.max_speed_cm_s / car_specs.MAX_SPEED_CM_S * noise
+        if p.speed_model == "linear":                        # the old model (sim.params.old_speed_params)
+            target_speed = pct / 100 * p.max_speed_cm_s * noise
+        else:
+            target_speed = car_specs.speed_cm_s(pct) * p.max_speed_cm_s / car_specs.MAX_SPEED_CM_S * noise
         h = dt / SUBSTEPS
         for _ in range(SUBSTEPS):
             max_move = p.steer_rate_deg_s * h
