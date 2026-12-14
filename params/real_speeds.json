@@ -11,5 +11,20 @@
   "one_edge_dash_side": true,
   "corner": true,
   "speed_max": 35.0,
-  "corner_turn_cm": 18.0
+  "corner_turn_cm": 18.0,
+  "corner_max_s": 11.0,
+  "speed_table": [
+    [
+      0.0,
+      70.0
+    ],
+    [
+      0.04,
+      45.0
+    ],
+    [
+      0.12,
+      25.0
+    ]
+  ]
 }

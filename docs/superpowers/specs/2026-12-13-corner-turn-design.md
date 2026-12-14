@@ -123,3 +123,16 @@ Changes:
 
 On the replay those two turns now hold on to the end of their time; the first still ends
 at 6.5 s, on the road.
+
+## After the fourth real drive (2026-12-14, `output/car_20261214_184704`)
+
+Two corners made on their own; at 30 % a quarter turn takes the car 7-8 s, so the 8 s
+limit cut one turn at 33° from the road, and the speed table's 20 % in tight curves is
+about a standstill on the real car. In `params/real_speeds.json`: `corner_max_s` 11 and
+the speed table's floor 25 %.
+
+The corner the car left the mat at (frame 1230) was found at 16 cm, no sooner: before
+that the outer line was the outer edge of the bend before the corner, curving down to the
+car, not a line across. The car was already on that outer line in the bend. Joining the
+far line's broken dots (a closing before the long-line test) found it 6 frames sooner
+(0.5 cm), so it was not kept. Processing is not slow (23 ms a frame, 15 frames a second).
