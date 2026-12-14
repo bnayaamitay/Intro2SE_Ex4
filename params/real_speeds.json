@@ -30,5 +30,8 @@
   "line_far_threshold": 45.0,
   "line_far_from_cm": 10.0,
   "line_far_cm": 18.0,
-  "poly_line_span_cm": 6.0
+  "poly_line_span_cm": 6.0,
+  "dash_first_rows": 3,
+  "corner_done_out_cm": 10.0,
+  "corner_done_out_s": 5.0
 }

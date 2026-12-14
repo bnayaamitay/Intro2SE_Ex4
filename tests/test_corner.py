@@ -303,3 +303,39 @@ def test_stays_slow_through_a_frame_without_the_line():
     assert cmds[-1].speed <= p.corner_speed
     cmds, _ = drive(c, [lane()] * int(p.corner_side_keep_s / DT + 30), t)
     assert cmds[-1].speed > 40
+
+
+def test_turn_ends_with_the_road_a_little_to_the_outer_side():
+    # turned enough, but on the inner side: the road is 7 cm out (right, in a left turn)
+    p = traced_params(corner=True, speed_max=40.0, corner_done_out_cm=10.0)
+    c, t = warm(p)
+    _, t = drive(c, [lane(corner_cm=13.0, side=-1)], t)
+    _, t = drive(c, [lane(Confidence.ONE_EDGE, x_cm=7.0, heading=-15.0)] * 30, t)
+    assert not c.in_corner
+
+
+def test_turn_holds_with_the_road_a_little_further_in():
+    p = traced_params(corner=True, speed_max=40.0, corner_done_out_cm=10.0)
+    c, t = warm(p)
+    _, t = drive(c, [lane(corner_cm=13.0, side=-1)], t)
+    _, t = drive(c, [lane(Confidence.ONE_EDGE, x_cm=-7.0, heading=-15.0)] * 30, t)
+    assert c.in_corner
+
+
+def test_turn_holds_with_a_lane_far_to_the_outer_side():
+    p = traced_params(corner=True, speed_max=40.0, corner_done_out_cm=10.0)
+    c, t = warm(p)
+    _, t = drive(c, [lane(corner_cm=13.0, side=1)], t)
+    _, t = drive(c, [lane(Confidence.ONE_EDGE, x_cm=-14.0, heading=0.0)] * 40, t)
+    assert c.in_corner
+
+
+def test_no_end_to_the_outer_side_early_in_the_turn():
+    # early in a turn the car cannot have turned enough: a lane read out there is a misreading
+    p = traced_params(corner=True, speed_max=40.0, corner_done_out_cm=10.0, corner_done_out_s=3.0)
+    c, t = warm(p)
+    _, t = drive(c, [lane(corner_cm=13.0, side=-1)], t)
+    _, t = drive(c, [lane(Confidence.ONE_EDGE, x_cm=7.0, heading=-15.0)] * 30, t)    # 1.5 s
+    assert c.in_corner
+    _, t = drive(c, [lane(Confidence.ONE_EDGE, x_cm=7.0, heading=-15.0)] * 40, t)    # 3.5 s
+    assert not c.in_corner

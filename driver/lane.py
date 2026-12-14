@@ -380,10 +380,12 @@ class LaneFinder:
         return keep[labels]
 
     @staticmethod
-    def _normal_centers(rows: List[_Row], W: float) -> None:
-        """For rows whose center comes from one edge: move half the road width along
-        the edge's normal (into the road) instead of sideways in the row. In a tight
-        turn the edge is strongly tilted and "sideways" misses the real center."""
+    def _normal_centers(rows: List[_Row], W: float, halves: Optional[dict] = None) -> None:
+        """For rows whose center comes from one edge: move half the road width (or the
+        dashes' distance from that edge, from halves) along the edge's normal (into the
+        road) instead of sideways in the row. In a tight turn the edge is strongly tilted
+        and "sideways" misses the real center."""
+        halves = halves or {}
         for side, sign in (("left", 1.0), ("right", -1.0)):
             edge = [(q.y, getattr(q, side)) for q in rows if getattr(q, side) is not None]
             if len(edge) < 3:
@@ -402,7 +404,8 @@ class LaneFinder:
                 forward = np.array([-slope, -1.0]) / math.hypot(slope, 1.0)   # rows go up = forward
                 right = np.array([-forward[1], forward[0]])           # image x right, y down
                 into = -sign if q.flipped else sign               # the road is beyond a crossed line
-                cx, cy = np.array([x_edge, q.y]) + into * (W / 2) * right
+                half = W / 2 if q.flipped else halves.get(side, W / 2)
+                cx, cy = np.array([x_edge, q.y]) + into * half * right
                 q.center, q.cy = float(cx), float(cy)
 
     def _march(self, pts: np.ndarray, edge_px: np.ndarray, dash_px: np.ndarray, valid: np.ndarray,
@@ -782,7 +785,9 @@ class LaneFinder:
         self._flip_one_edge(rows, dash_px, frame_width if frame_width is not None else width)
         narrow_widths = self._drop_false_pairs(rows, self.width_px) if known_width else []
         self._bridge_dash_gaps(rows, (frame_width or width) * p.dash_max_len_frac)
-        self._normal_centers(rows, frame_width if frame_width is not None else width)
+        halves = self._dash_halves(rows, frame_width if frame_width is not None else width)
+        self._use_halves(rows, halves)
+        self._normal_centers(rows, frame_width if frame_width is not None else width, halves)
         if known_width:
             self._cut_at_jump(rows, self.width_px)
 
@@ -870,6 +875,33 @@ class LaneFinder:
             order = np.array([(x, y) for y, x in pts], float)
             extra = self._march(order, edge_px, dash_px, valid, self.width_px)
         return self._estimate(coeffs, ys, confidence, width_cm, h, w, extra, heading, cov)
+
+    def _dash_halves(self, rows: List[_Row], W: float) -> dict:
+        """Where the dashes and one edge are seen in the same row (at least dash_first_rows
+        rows for that edge): the dashes' median distance from that edge, used for the rows
+        that have only the edge instead of half the road width. {} when off or too few."""
+        n = self.p.dash_first_rows
+        if n <= 0:
+            return {}
+        halves = {}
+        for side in ("left", "right"):
+            other = "right" if side == "left" else "left"
+            d = [abs(q.dash - getattr(q, side)) for q in rows
+                 if q.rule == Confidence.DASHES and not q.flipped and q.dash is not None
+                 and getattr(q, side) is not None and getattr(q, other) is None]
+            if len(d) >= n:
+                halves[side] = float(np.median(d))
+        return halves
+
+    def _use_halves(self, rows: List[_Row], halves: dict) -> None:
+        """One-edge rows (not moved across a crossed line): edge + the dashes' distance."""
+        for q in rows:
+            if q.rule != Confidence.ONE_EDGE or q.flipped:
+                continue
+            if q.left is not None and "left" in halves:
+                q.center = q.left + halves["left"]
+            elif q.right is not None and "right" in halves:
+                q.center = q.right - halves["right"]
 
     def _to_cm(self, pts: np.ndarray, h: int, w: int) -> np.ndarray:
         """BEV px (x, y) -> (lateral cm, forward cm from the camera)."""

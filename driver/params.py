@@ -110,6 +110,8 @@ class Params:
     corner_slow_cm: float = 30.0      # a line across this near (any side, or none yet; up to corner_side_keep_s ago): no faster than corner_speed
     corner_done_deg: float = 25.0     # the turn ends on a lane within this of straight ahead, no line across,
     corner_done_cm: float = 4.0       # its steering point at most this far to the side,
+    corner_done_out_cm: float = 0.0   # ...or up to this far to the turn's outer side (the car ended on the inner side; 0 = corner_done_cm)
+    corner_done_out_s: float = 0.0    # ...but to the outer side only after this long in the turn (earlier the car cannot have turned enough)
     corner_done_frames: int = 3       # that many frames in a row,
     corner_min_s: float = 1.0         # held at least this long...
     corner_max_s: float = 8.0         # ...and at most this long (the real car is slow)
@@ -139,6 +141,7 @@ class Params:
                                       # for that error (the points of one dash move together)
     poly_degree: int = 2
     poly_line_span_cm: float = 0.0    # center points spanning less than this: a straight line (0 = off)
+    dash_first_rows: int = 0          # this many rows with the dashes and one edge: rows with only that edge use the dashes' distance from it, not half the road (0 = off)
     min_center_points: int = 5
     # a road edge is a thin line drawn on the sheet: drop edge points that are not
     # ("none" = no check; "learned" = the line is at most edge_max_ratio times the usual
@@ -260,7 +263,7 @@ EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0
 _NON_NEGATIVE = {"turn_commit_cm", "turn_commit_wheel", "turn_commit_ramp", "march_min_tilt", "back_s", "search_s",
                  "curve_sure_sigmas", "wide_sure_sigmas", "wide_margin_cm", "steer_lookahead_per_speed_s",
-                 "line_far_threshold", "line_far_from_cm", "line_far_cm", "poly_line_span_cm"}
+                 "line_far_threshold", "line_far_from_cm", "line_far_cm", "poly_line_span_cm", "dash_first_rows", "corner_done_out_cm", "corner_done_out_s"}
 
 
 def _check(name: str, value, default):

@@ -171,3 +171,38 @@ far line's broken dots (a closing before the long-line test) found it 6 frames s
   frames and the turns stay as they were, apart from frames where the car was already lost.
 - **Not changed:** the steering point's side jumps (a few per drive) come when the car is
   already in trouble (turn memory, full lock); they are a symptom, not a cause.
+
+## After the seventh real drives (2026-12-14, `output/car_20261214_202444`, `..._202613`)
+
+The car is meant to drive on the dashed center line (the road's middle), but at the nearest
+row it was 0.5-2 cm from the middle with both edges in view, 2-4 cm right of the dashes
+with the dashes in view, and anywhere from 5 cm left to 7 cm right with one edge in view
+(about half the frames): there the middle is guessed as the edge plus half the road width.
+
+- **Dashes first** (`dash_first_rows`, off by default; real car 3): where the dashes and one
+  edge are seen in the same rows (at least this many), the dashes' median distance from that
+  edge replaces half the road width in the rows that have only the edge, so the center line
+  goes through the dashes and on along the edge. Leaving the one-edge rows out instead was
+  tried and dropped: often a single short dash is in view, and too few points were left
+  (lost frames 34 -> 69 in 182611). On the replays the rule moves the line in 25-40 % of the
+  frames, by about 1 cm (up to 2-3 cm); lost frames and turns stay as they were.
+- **Why the dashes are often missed:** in one-edge frames a dash piece is often in the near
+  window, but in about half of them it is more than 1.8 cm from the guessed middle, outside
+  the dash search band (`center_band_frac` 0.15 of a 12 cm road).
+  Widening the band (0.25, 0.3) finds more dashes but moves turns both ways (some sooner,
+  some lost), so it is not changed.
+- **No steering bias:** with both edges in view the car is within 0.5 cm of the middle and
+  the wheel is ~50 on a straight. The offsets seen with the dashes only are both ways
+  (+2.8 cm, -4.2 cm on straights) and come when the car is already off its line and steering
+  back: a symptom, not a cause.
+- **The turn is slow:** from the room's shift in the video, the car turns 7-12°/s at full
+  lock and 30 % (left 6-8°/s, right 9-13°/s), so a quarter turn takes 8-12 s. Two right
+  turns overshot to 110-128°, and a left one (202444, frame 876) kept turning for 11 s with
+  the road 6-8 cm to its outer side and its heading under 25° (the car ended on the inner
+  side, and "straight ahead within 4 cm" never came).
+- **Ending with the road to the outer side** (`corner_done_out_cm`, `corner_done_out_s`;
+  off by default; real car 10 cm after 5 s): the turn may end with the steering point up to
+  this far to the turn's outer side, but only after that long in the turn. Early in a turn
+  the car cannot have turned enough, and a lane read 9-10 cm out there was a misreading
+  (202444, frame 556); the misread lane of the third drive was 15-17 cm out. On the replays
+  only the turn at 876 changes: 218 -> 134 frames.

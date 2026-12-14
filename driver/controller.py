@@ -493,7 +493,9 @@ class Controller:
         """A sharp corner: at corner_turn_cm (not within corner_rest_s of the last turn), full
         lock to its side (the side seen last, up to corner_side_keep_s ago) until, for
         corner_done_frames in a row, a lane is seen near and straight ahead with no line
-        across it (between corner_min_s and corner_max_s).
+        across it (between corner_min_s and corner_max_s); "near" is at most corner_done_cm
+        into the turn and corner_done_out_cm to its outer side (the car ended on the inner side;
+        only after corner_done_out_s).
         The command while turning, or None (no corner turn now)."""
         p = self.p
         if self.corner_since is None:
@@ -509,7 +511,8 @@ class Controller:
             held = t - self.corner_since
             straight = (lane.confidence != Confidence.LOST and lane.corner_cm is None
                         and lane.heading_deg is not None and abs(lane.heading_deg) <= p.corner_done_deg
-                        and lane.target_cm is not None and abs(lane.target_cm[0]) <= p.corner_done_cm)
+                        and lane.target_cm is not None
+                        and -self._done_out(held) <= self.corner_side * lane.target_cm[0] <= p.corner_done_cm)
             self._corner_done = self._corner_done + 1 if straight else 0
             if held > p.corner_max_s or (held >= p.corner_min_s and self._corner_done >= p.corner_done_frames):
                 self.corner_since, self.corner_side, self._corner_end_t = None, 0, t
@@ -517,6 +520,13 @@ class Controller:
                 return None
         wheel = float(WHEEL_CENTER + self.corner_side * (WHEEL_MAX - WHEEL_CENTER))
         return Command(wheel=wheel, speed=min(p.corner_speed, p.speed_max))
+
+    def _done_out(self, held: float) -> float:
+        """How far to the turn's outer side the road may be for the turn to end."""
+        p = self.p
+        if p.corner_done_out_cm <= 0 or held < p.corner_done_out_s:
+            return p.corner_done_cm
+        return p.corner_done_out_cm
 
     def _drive(self, lane: LaneEstimate, t: float) -> Command:
         if self.p.corner:
