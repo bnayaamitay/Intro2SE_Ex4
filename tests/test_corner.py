@@ -14,10 +14,11 @@ SURFACE, LINE, OUTSIDE = STYLES["white"]
 W_CM, LINE_CM = 30.0, 1.5
 
 
-def corner_view(p, side=-1, across_cm=50.0, both_ways=False, floor=OUTSIDE):
+def corner_view(p, side=-1, across_cm=50.0, both_ways=False, floor=OUTSIDE, round_cm=0.0):
     """A road going straight ahead into a sharp corner to `side` (-1 left, +1 right): the
     line across the road `across_cm` ahead is the far edge of the road after the turn.
-    floor: the color beyond the road (SURFACE: a mat, the road color past the lines)."""
+    floor: the color beyond the road (SURFACE: a mat, the road color past the lines).
+    round_cm: the outer corner is an arc of this radius (the line across curves into the outer edge)."""
     ppc, near = p.bev_px_per_cm, p.bev_near_cm
     w, h = round(p.bev_width_cm * ppc), round(p.bev_length_cm * ppc)
     img = np.zeros((h, w, 3), np.uint8)
@@ -35,10 +36,16 @@ def corner_view(p, side=-1, across_cm=50.0, both_ways=False, floor=OUTSIDE):
         lo, hi = -far, far
     cv2.rectangle(img, px(lo, near_edge), px(hi, across_cm), SURFACE, -1)            # after the turn
     t = max(1, round(LINE_CM * ppc))
-    cv2.line(img, px(lo, across_cm), px(hi, across_cm), LINE, t)                       # line across
     outer, inner = -s * half, s * half                # outer edge goes on to the line across
+    r = round_cm
+    a, b = (lo, hi - r) if s < 0 else (lo + r, hi)
+    cv2.line(img, px(a, across_cm), px(b, across_cm), LINE, t)                         # line across
     if not both_ways:
-        cv2.line(img, px(outer, near - 2), px(outer, across_cm), LINE, t)
+        cv2.line(img, px(outer, near - 2), px(outer, across_cm - r), LINE, t)
+        if r > 0:                                     # the rounded outer corner
+            cx, cy = px(outer + s * r, across_cm - r)
+            rp = round(r * ppc)
+            cv2.ellipse(img, (cx, cy), (rp, rp), 0, -90 if s < 0 else 180, 0 if s < 0 else 270, LINE, t)
     ends = [inner] if not both_ways else [-half, half]
     for e in ends:
         cv2.line(img, px(e, near - 2), px(e, near_edge), LINE, t)                     # stops at the inner corner
@@ -103,6 +110,14 @@ def test_no_side_where_the_line_comes_toward_the_car():
         assert est.corner_cm is not None and est.corner_side == 0, deg
         est = find(ON, mat_corner(ON, +1, -deg))
         assert est.corner_cm is not None and est.corner_side == 0, deg
+
+
+def test_side_of_a_rounded_corner():
+    # the line across curves into the outer edge: it is not straight, but it goes on to one side
+    for side in (-1, 1):
+        img = corner_view(ON, side=side, across_cm=40.0, floor=SURFACE, round_cm=20.0)
+        est = find(ON, img)
+        assert est.corner_cm is not None and est.corner_side == side, side
 
 
 def test_switch_off_finds_nothing():

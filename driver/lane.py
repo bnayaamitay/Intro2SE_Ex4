@@ -576,9 +576,8 @@ class LaneFinder:
     def _corner(self, edge_px: np.ndarray, valid: np.ndarray, c0: float, W: float) -> Tuple[Optional[float], int]:
         """A line across the road ahead: rays straight ahead across the lane hit the edge
         lines at one straight line, near "across"; the road goes on to the side where
-        that line goes on past the lane (and not to the other; a side where the line comes toward
-        the car more than corner_side_toward_deg is the road's own edge, not a road going on). Returns (forward cm from
-        the lens, side), (cm, 0) for a line across with no clear side, (None, 0) for none."""
+        that line goes on past the lane (and not to the other; see goes_on). Returns (forward cm
+        from the lens, side), (cm, 0) for a line across with no clear side, (None, 0) for none."""
         p = self.p
         h, w = valid.shape
         y0, top = h - 1, max(0, int(self._row_of(p.corner_max_cm, h)))
@@ -613,19 +612,29 @@ class LaneFinder:
             return None, 0
         cm = self._forward_of(k * c0 + c, h)
 
+        step = 0.1 * W
+
         def goes_on(sign: float) -> float:
-            xs = c0 + sign * np.linspace(0.6, 1.2, 7) * W
-            xs = [x for x in xs if 0 <= round(x) < w]
+            """The share of the rays past the lane on that side that carry the line across on:
+            each hit near the last one (a rounded corner's line bends, so not one straight
+            line), out from the line's end. 0 where the line comes toward the car more than
+            corner_side_toward_deg: there it is the edge of the road the car is on."""
+            xs = [x for x in c0 + sign * np.linspace(0.6, 1.2, 7) * W if 0 <= round(x) < w]
             if not xs:
                 return 0.0
-            on = [y is not None and abs(y - (k * x + c)) <= tol for x, y in ((x, hit(x)) for x in xs)]
-            return sum(on) / len(xs)
+            ex, ey = pts[int(np.argmax(sign * pts[:, 0]))]      # the line's end on that side
+            lx, ly, on = ex, ey, 0
+            for x in xs:
+                y = hit(x)
+                if y is None or abs(y - ly) > tol * abs(x - lx) / step:
+                    break
+                lx, ly, on = x, y, on + 1
+            # rows grow toward the car: ly > ey = the line comes nearer out on this side
+            if on and math.degrees(math.atan2(ly - ey, abs(lx - ex))) > p.corner_side_toward_deg:
+                return 0.0
+            return on / len(xs)
 
-        # rows grow toward the car: k < 0 = the line comes nearer on the left. Where it comes
-        # toward the car it is the edge of the road the car is on, not a road going on there.
-        toward = math.degrees(math.atan(abs(k))) > p.corner_side_toward_deg
-        left = 0.0 if toward and k < 0 else goes_on(-1.0)
-        right = 0.0 if toward and k > 0 else goes_on(1.0)
+        left, right = goes_on(-1.0), goes_on(1.0)
         side = -1 if left >= 0.6 and right <= 0.3 else 1 if right >= 0.6 and left <= 0.3 else 0
         return cm, side
 

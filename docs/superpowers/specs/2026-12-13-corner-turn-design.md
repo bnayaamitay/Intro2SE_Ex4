@@ -88,3 +88,21 @@ on the outer line. Changes:
 On a replay of that drive the left corner now starts at frame 1701 (16.0 cm) instead of
 1761, and the false left turn in the right bend (frame 1122) is gone. A replay cannot show
 whether the turn makes the corner; that takes a drive on the mat.
+
+## After the second real drive (2026-12-14, `output/car_20261214_175953`)
+
+Most corners were made, but late, and the car left the road for a moment on the way
+out. Two causes: the side of a rounded corner was found late (its line across curves
+into the outer edge, so the straight line fit through the middle did not reach the hits
+past the lane: side found at 16.4 cm though the line was seen from 23 cm), and the turn
+started late. Changes:
+
+- **The side follows the line out hit by hit**: on each side, the rays past the lane
+  count while each hit is near the last one (from the line's end), not near one straight
+  line. "Comes toward the car" (`corner_side_toward_deg`) is now measured on that side's
+  own run. On the replay the side is now found at 23.6 cm and 18.9 cm.
+- **The real car turns at 18 cm** (`corner_turn_cm` in `params/real_speeds.json`): on the
+  replay the turns start 0.9-1.4 s earlier.
+
+Still open: on the straight at the end of that drive the car, steering back to the middle
+at speed 35, went past it and over the right edge line, then came back (frames 2385-2505).
