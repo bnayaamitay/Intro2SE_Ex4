@@ -106,3 +106,20 @@ started late. Changes:
 
 Still open: on the straight at the end of that drive the car, steering back to the middle
 at speed 35, went past it and over the right edge line, then came back (frames 2385-2505).
+
+## After the third real drive (2026-12-14, `output/car_20261214_182611`, white sheet)
+
+The turns now start in time (17-18 cm, the right side), and the first one was made. Two
+others ended after 2-3 s, with the car turned only 30-40° (at 30 % it moves ~3 cm/s, a
+quarter turn takes ~6 s): one frame with no line across and a lane heading straight was
+enough, though that lane was a single line read 15-17 cm off to the side. The car then
+steered toward it and off the sheet; once a new turn the other way started at once.
+Changes:
+
+- **The turn ends on the road straight ahead and near**: the steering point at most
+  `corner_done_cm` (4 cm) to the side, for `corner_done_frames` (3) frames in a row.
+- **A rest after a turn**: no new corner turn within `corner_rest_s` (2 s) of the last one
+  (the car still sees its own corner's lines).
+
+On the replay those two turns now hold on to the end of their time; the first still ends
+at 6.5 s, on the road.

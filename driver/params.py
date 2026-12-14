@@ -105,8 +105,11 @@ class Params:
     corner_side_keep_s: float = 2.0   # a side seen this recently still counts (up close a slanted line seems to go both ways)
     corner_speed: float = 30.0        # speed % meanwhile
     corner_done_deg: float = 25.0     # the turn ends on a lane within this of straight ahead, no line across,
+    corner_done_cm: float = 4.0       # its steering point at most this far to the side,
+    corner_done_frames: int = 3       # that many frames in a row,
     corner_min_s: float = 1.0         # held at least this long...
     corner_max_s: float = 8.0         # ...and at most this long (the real car is slow)
+    corner_rest_s: float = 2.0        # no new corner turn this soon after one (it sees its own corner's lines)
     speed_max: float = 100.0          # top speed %, in any case
 
     # --- checks and smoothing ---
@@ -246,7 +249,7 @@ _POSITIVE = {
     "wide_min_curvature", "wide_full_curvature", "wide_step_cm", "wide_return_cm",
     "loop_match_turns", "loop_tolerance", "loop_prepare_cm", "steer_lookahead_max_cm",
     "dash_gap_cm", "dash_gap_piece_cm", "dash_chain_cm", "dash_chain_angle_deg", "one_edge_flip_rows", "corner_max_cm", "corner_max_angle_deg", "corner_side_toward_deg", "corner_turn_cm", "corner_side_keep_s",
-    "corner_speed", "corner_done_deg", "corner_min_s", "corner_max_s", "speed_max",
+    "corner_speed", "corner_done_deg", "corner_done_cm", "corner_done_frames", "corner_min_s", "corner_max_s", "corner_rest_s", "speed_max",
 }
 EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0

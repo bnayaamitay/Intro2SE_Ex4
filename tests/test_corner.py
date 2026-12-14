@@ -244,3 +244,33 @@ def test_a_line_across_with_no_side_ever_does_not_turn():
     c, t = warm()
     cmds, _ = drive(c, [lane(corner_cm=13.0, side=0)] * 5, t)
     assert not c.in_corner
+
+
+def test_turn_does_not_end_on_a_lane_off_to_the_side():
+    # a single line read as a lane far to the side is not the road straight ahead
+    c, t = warm()
+    _, t = drive(c, [lane(corner_cm=13.0, side=1)], t)
+    _, t = drive(c, [lane(Confidence.ONE_EDGE, x_cm=-14.0, heading=0.0)] * 40, t)
+    assert c.in_corner
+
+
+def test_turn_does_not_end_on_one_frame():
+    c, t = warm()
+    _, t = drive(c, [lane(corner_cm=13.0, side=1)], t)
+    _, t = drive(c, [lane(Confidence.LOST)] * 30, t)
+    _, t = drive(c, [lane(heading=0.0)] + [lane(Confidence.LOST)] * 5, t)
+    assert c.in_corner
+    drive(c, [lane(heading=0.0)] * CP.corner_done_frames, t)
+    assert not c.in_corner
+
+
+def test_no_new_turn_right_after_one():
+    c, t = warm()
+    _, t = drive(c, [lane(corner_cm=13.0, side=1)], t)
+    _, t = drive(c, [lane(heading=0.0)] * int(CP.corner_min_s / DT + 5), t)
+    assert not c.in_corner
+    _, t = drive(c, [lane(corner_cm=13.0, side=-1)] * 3, t)
+    assert not c.in_corner                               # too soon: the last turn's own lines
+    _, t = drive(c, [lane()] * int(CP.corner_rest_s / DT), t)
+    cmds, _ = drive(c, [lane(corner_cm=13.0, side=-1)], t)
+    assert c.in_corner and cmds[-1].wheel == 0.0
