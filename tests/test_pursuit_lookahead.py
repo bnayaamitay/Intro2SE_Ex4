@@ -4,7 +4,7 @@ import math
 import numpy as np
 import pytest
 
-from core.car_specs import MAX_SPEED_CM_S
+from core.car_specs import speed_cm_s
 from core.controls import Command
 from driver.birdseye import BirdsEye
 from driver.controller import Controller
@@ -29,8 +29,13 @@ def test_lookahead_is_the_base_when_off_or_stopped():
 
 
 def test_lookahead_grows_with_speed_and_is_capped():
-    assert controller(0.2, 70.0, cap=40.0).pursuit_cm() == pytest.approx(BASE + 0.2 * 0.7 * MAX_SPEED_CM_S)
+    assert controller(0.2, 70.0, cap=40.0).pursuit_cm() == pytest.approx(BASE + 0.2 * speed_cm_s(70.0))
     assert controller(1.0, 70.0, cap=40.0).pursuit_cm() == 40.0
+
+
+def test_look_ahead_uses_the_measured_speed():
+    # at 30 % the real car does 3 cm/s, not 30 % of its top speed
+    assert controller(0.2, 30.0, cap=40.0).pursuit_cm() == pytest.approx(BASE + 0.2 * 3.0)
 
 
 def test_cap_below_the_base_keeps_the_base():

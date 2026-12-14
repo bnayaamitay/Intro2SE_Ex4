@@ -173,7 +173,7 @@ class Controller:
 
     def _own_yaw(self, dt: float) -> float:
         """Degrees the car turned (+ right) over dt under the command in force (self.last)."""
-        v = self.last.speed / 100 * car_specs.MAX_SPEED_CM_S
+        v = car_specs.speed_cm_s(self.last.speed)
         steer = math.radians((self.last.wheel - WHEEL_CENTER) / (WHEEL_MAX - WHEEL_CENTER)
                              * car_specs.MAX_STEER_DEG)
         return math.degrees(v / car_specs.WHEELBASE_CM * math.tan(steer) * dt)
@@ -390,7 +390,7 @@ class Controller:
         """How far ahead to put the steering point: farther the faster we go (the speed in
         force, forward only), so that the steering does not over-correct at speed."""
         p = self.p
-        v = max(0.0, self.last.speed) / 100 * car_specs.MAX_SPEED_CM_S
+        v = car_specs.speed_cm_s(max(0.0, self.last.speed))
         return max(p.steer_lookahead_cm, min(p.steer_lookahead_max_cm,
                                              p.steer_lookahead_cm + p.steer_lookahead_per_speed_s * v))
 
@@ -460,7 +460,7 @@ class Controller:
             return None
         self.turn_wheel = min(WHEEL_MAX, max(0.0, self.turn_wheel + side * p.turn_commit_ramp))
         cmd = Command(wheel=self.turn_wheel, speed=min(self.last.speed, p.turn_commit_speed))
-        self.turn_cm += cmd.speed / 100 * car_specs.MAX_SPEED_CM_S * self._frame_dt()
+        self.turn_cm += car_specs.speed_cm_s(cmd.speed) * self._frame_dt()
         return cmd
 
     def step(self, lane: LaneEstimate, t: float) -> Command:
@@ -484,7 +484,7 @@ class Controller:
         if self._step is None:                   # only driving goes into the history, never the ladder
             self._remember(cmd)
             if self.p.loop_memory and cmd.speed > 0:
-                self.loop.observe(cmd.wheel, cmd.speed / 100 * car_specs.MAX_SPEED_CM_S * self._frame_dt())
+                self.loop.observe(cmd.wheel, car_specs.speed_cm_s(cmd.speed) * self._frame_dt())
             if cmd.speed > 0:
                 self._last_forward_wheel = cmd.wheel
         return cmd
