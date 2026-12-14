@@ -100,7 +100,9 @@ class Params:
     corner: bool = False              # sharp 90 degree corners: find the line across the road ahead and
     corner_max_cm: float = 40.0       # the side the road goes on (rays up to this far ahead)...
     corner_max_angle_deg: float = 35.0  # ...a line at most this far from across the road...
+    corner_side_toward_deg: float = 10.0  # (no road goes on where the line comes toward the car more than this)
     corner_turn_cm: float = 14.0      # ...and at this distance (from the lens) turn at full lock to that side
+    corner_side_keep_s: float = 2.0   # a side seen this recently still counts (up close a slanted line seems to go both ways)
     corner_speed: float = 30.0        # speed % meanwhile
     corner_done_deg: float = 25.0     # the turn ends on a lane within this of straight ahead, no line across,
     corner_min_s: float = 1.0         # held at least this long...
@@ -243,7 +245,7 @@ _POSITIVE = {
     "steady_shift_frac", "steady_heading_deg", "steady_min_frames", "cap_dashes_rise", "cap_dashes_top",
     "wide_min_curvature", "wide_full_curvature", "wide_step_cm", "wide_return_cm",
     "loop_match_turns", "loop_tolerance", "loop_prepare_cm", "steer_lookahead_max_cm",
-    "dash_gap_cm", "dash_gap_piece_cm", "dash_chain_cm", "dash_chain_angle_deg", "one_edge_flip_rows", "corner_max_cm", "corner_max_angle_deg", "corner_turn_cm",
+    "dash_gap_cm", "dash_gap_piece_cm", "dash_chain_cm", "dash_chain_angle_deg", "one_edge_flip_rows", "corner_max_cm", "corner_max_angle_deg", "corner_side_toward_deg", "corner_turn_cm", "corner_side_keep_s",
     "corner_speed", "corner_done_deg", "corner_min_s", "corner_max_s", "speed_max",
 }
 EDGE_CHECKS = ("none", "learned", "learned_far")

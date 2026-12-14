@@ -14,13 +14,14 @@ SURFACE, LINE, OUTSIDE = STYLES["white"]
 W_CM, LINE_CM = 30.0, 1.5
 
 
-def corner_view(p, side=-1, across_cm=50.0, both_ways=False):
+def corner_view(p, side=-1, across_cm=50.0, both_ways=False, floor=OUTSIDE):
     """A road going straight ahead into a sharp corner to `side` (-1 left, +1 right): the
-    line across the road `across_cm` ahead is the far edge of the road after the turn."""
+    line across the road `across_cm` ahead is the far edge of the road after the turn.
+    floor: the color beyond the road (SURFACE: a mat, the road color past the lines)."""
     ppc, near = p.bev_px_per_cm, p.bev_near_cm
     w, h = round(p.bev_width_cm * ppc), round(p.bev_length_cm * ppc)
     img = np.zeros((h, w, 3), np.uint8)
-    img[:] = OUTSIDE
+    img[:] = floor
 
     def px(lat, fwd):
         return int(round(w / 2 + lat * ppc)), int(round(h - (fwd - near) * ppc))
@@ -75,6 +76,33 @@ def test_straight_road_has_no_corner():
 def test_line_across_with_road_both_ways_has_no_side():
     est = find(ON, corner_view(ON, side=-1, both_ways=True))
     assert est.corner_side == 0
+
+
+def mat_corner(p, side, deg):
+    """A corner on a mat (road color past the lines), seen from a car turned `deg` degrees
+    at the lens: + turns the view counterclockwise, so the line across comes nearer on the left.
+    The line is near (as when the turn starts): the road after the turn begins below the view."""
+    img = corner_view(p, side=side, across_cm=40.0, floor=SURFACE)
+    h, w = img.shape[:2]
+    lens = (w / 2, h + p.bev_near_cm * p.bev_px_per_cm)
+    m = cv2.getRotationMatrix2D(lens, deg, 1.0)
+    return cv2.warpAffine(img, m, (w, h), flags=cv2.INTER_NEAREST, borderValue=tuple(int(v) for v in SURFACE))
+
+
+def test_side_holds_when_the_line_goes_away_on_that_side():
+    # a car already turning into the corner: the line across slants away on the corner's side
+    for deg in (0.0, -10.0, -20.0):
+        assert find(ON, mat_corner(ON, -1, deg)).corner_side == -1, deg
+        assert find(ON, mat_corner(ON, +1, -deg)).corner_side == 1, deg
+
+
+def test_no_side_where_the_line_comes_toward_the_car():
+    # the outer edge of a bend the other way comes in from that side: not a road going there
+    for deg in (15.0, 25.0):
+        est = find(ON, mat_corner(ON, -1, deg))
+        assert est.corner_cm is not None and est.corner_side == 0, deg
+        est = find(ON, mat_corner(ON, +1, -deg))
+        assert est.corner_cm is not None and est.corner_side == 0, deg
 
 
 def test_switch_off_finds_nothing():
@@ -170,3 +198,34 @@ def test_switch_off_ignores_corners():
     c, t = warm(p)
     cmds, _ = drive(c, [lane(corner_cm=13.0, side=-1)] * 3, t)
     assert not c.in_corner and abs(cmds[-1].wheel - 50) < 5
+
+
+def test_side_seen_before_counts_when_the_line_loses_it():
+    # a slanted line: the side is clear far away, then it seems to go on both ways up close
+    c, t = warm()
+    _, t = drive(c, [lane(corner_cm=17.0, side=-1)] * 5, t)
+    assert not c.in_corner
+    cmds, _ = drive(c, [lane(corner_cm=13.0, side=0)], t)
+    assert c.in_corner and cmds[-1].wheel == 0.0
+
+
+def test_an_old_side_is_forgotten():
+    c, t = warm()
+    _, t = drive(c, [lane(corner_cm=17.0, side=-1)] * 5, t)
+    _, t = drive(c, [lane()] * (int(CP.corner_side_keep_s / DT) + 5), t)
+    cmds, _ = drive(c, [lane(corner_cm=13.0, side=0)], t)
+    assert not c.in_corner and abs(cmds[-1].wheel - 50) < 5
+
+
+def test_the_newest_side_counts():
+    c, t = warm()
+    _, t = drive(c, [lane(corner_cm=18.0, side=-1)] * 3, t)
+    _, t = drive(c, [lane(corner_cm=17.0, side=1)] * 3, t)
+    cmds, _ = drive(c, [lane(corner_cm=13.0, side=0)], t)
+    assert c.in_corner and cmds[-1].wheel == 100.0
+
+
+def test_a_line_across_with_no_side_ever_does_not_turn():
+    c, t = warm()
+    cmds, _ = drive(c, [lane(corner_cm=13.0, side=0)] * 5, t)
+    assert not c.in_corner

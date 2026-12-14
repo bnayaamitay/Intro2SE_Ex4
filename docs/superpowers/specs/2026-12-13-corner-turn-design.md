@@ -66,3 +66,25 @@ starts 6.5 cm ahead), so the corner can be seen when the turn must start.
 A line across the road that is not a corner (the end of a sheet, a crossing) with the road
 seeming to go on to one side would start a full-lock turn; the turn ends when a straight lane
 is found again, at most 8 s later.
+
+## After the first real drive (2026-12-14)
+
+The first drive with the corner turn (`output/car_20261214_171943`) showed the turn
+starting too late: the car came into a left corner at about 27°, the side was clear from
+17 cm, but from 14 cm the slanted line also seemed to go on to the right, almost to the
+car, so the side fell to "none" and the turn started only at 12.5 cm, with the car already
+on the outer line. Changes:
+
+- **The side is remembered** (`corner_side_keep_s`, 2 s): the last side seen counts when
+  the line is at the turn distance but its side is unclear now. The newest side wins; the
+  turn clears it.
+- **No side where the line comes toward the car** (`corner_side_toward_deg`, 10°): there
+  the line is the edge of the road the car is on (seen in a right bend, where a full-lock
+  left turn would have started), not a road going on.
+- **The line through the hits** is the line through two hits that most hits agree with,
+  so hits on a side edge line (a car at an angle) do not pull it.
+- **The real car turns earlier**: `corner_turn_cm` 16 in `params/real_speeds.json`.
+
+On a replay of that drive the left corner now starts at frame 1701 (16.0 cm) instead of
+1761, and the false left turn in the right bend (frame 1122) is gone. A replay cannot show
+whether the turn makes the corner; that takes a drive on the mat.

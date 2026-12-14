@@ -103,6 +103,8 @@ class Controller:
         self.turn_cm = 0.0          # distance driven since the turn memory started
         self.corner_since: Optional[float] = None   # time the corner turn started, None = off
         self.corner_side = 0        # -1 left, +1 right: the side of the corner turn
+        self._seen_side = 0         # the side of the last corner seen with one, and when
+        self._seen_side_t = 0.0
         self.agree_frames = 0
         self.turn_blocked = False   # after a turn memory, no new one before a normal command
         self.tight_frames = 0       # commands in a row turning tightly the same way
@@ -485,14 +487,18 @@ class Controller:
         return cmd
 
     def _corner(self, lane: LaneEstimate, t: float) -> Optional[Command]:
-        """A sharp corner: at corner_turn_cm, full lock to its side until a lane is seen
+        """A sharp corner: at corner_turn_cm, full lock to its side (the side seen last, up to
+        corner_side_keep_s ago) until a lane is seen
         straight ahead with no line across it (between corner_min_s and corner_max_s).
         The command while turning, or None (no corner turn now)."""
         p = self.p
         if self.corner_since is None:
-            if lane.corner_cm is None or lane.corner_side == 0 or lane.corner_cm > p.corner_turn_cm:
+            if lane.corner_cm is not None and lane.corner_side != 0:
+                self._seen_side, self._seen_side_t = lane.corner_side, t
+            side = self._seen_side if t - self._seen_side_t <= p.corner_side_keep_s else 0
+            if lane.corner_cm is None or side == 0 or lane.corner_cm > p.corner_turn_cm:
                 return None
-            self.corner_since, self.corner_side = t, lane.corner_side
+            self.corner_since, self.corner_side, self._seen_side = t, side, 0
         else:
             held = t - self.corner_since
             straight = (lane.confidence != Confidence.LOST and lane.corner_cm is None

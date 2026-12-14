@@ -576,7 +576,8 @@ class LaneFinder:
     def _corner(self, edge_px: np.ndarray, valid: np.ndarray, c0: float, W: float) -> Tuple[Optional[float], int]:
         """A line across the road ahead: rays straight ahead across the lane hit the edge
         lines at one straight line, near "across"; the road goes on to the side where
-        that line goes on past the lane (and not to the other). Returns (forward cm from
+        that line goes on past the lane (and not to the other; a side where the line comes toward
+        the car more than corner_side_toward_deg is the road's own edge, not a road going on). Returns (forward cm from
         the lens, side), (cm, 0) for a line across with no clear side, (None, 0) for none."""
         p = self.p
         h, w = valid.shape
@@ -595,7 +596,15 @@ class LaneFinder:
         if len(pts) < 6:
             return None, 0
         tol = 1.5 * self.ppc
-        k, c = np.polyfit(pts[:, 0], pts[:, 1], 1)
+        best = None                             # the line through two hits that most hits agree with
+        for i in range(len(pts)):               # (hits on a side edge line do not pull it)
+            for j in range(i + 1, len(pts)):
+                (xa, ya), (xb, yb) = pts[i], pts[j]
+                kk = (yb - ya) / (xb - xa)
+                n = int(np.sum(np.abs(pts[:, 1] - (ya + kk * (pts[:, 0] - xa))) <= tol))
+                if best is None or n > best[0]:
+                    best = (n, kk, ya - kk * xa)
+        _, k, c = best
         pts = pts[np.abs(pts[:, 1] - (k * pts[:, 0] + c)) <= tol]
         if len(pts) < 6:
             return None, 0
@@ -612,7 +621,11 @@ class LaneFinder:
             on = [y is not None and abs(y - (k * x + c)) <= tol for x, y in ((x, hit(x)) for x in xs)]
             return sum(on) / len(xs)
 
-        left, right = goes_on(-1.0), goes_on(1.0)
+        # rows grow toward the car: k < 0 = the line comes nearer on the left. Where it comes
+        # toward the car it is the edge of the road the car is on, not a road going on there.
+        toward = math.degrees(math.atan(abs(k))) > p.corner_side_toward_deg
+        left = 0.0 if toward and k < 0 else goes_on(-1.0)
+        right = 0.0 if toward and k > 0 else goes_on(1.0)
         side = -1 if left >= 0.6 and right <= 0.3 else 1 if right >= 0.6 and left <= 0.3 else 0
         return cm, side
 
