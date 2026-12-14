@@ -550,6 +550,31 @@ every batch, so `--resume` goes on from the last saved candidate.
 The benchmark compares parameter sets on scenarios the tuner never sees: other random tracks,
 the dark mat, the white board and the reference videos.
 
+### The benchmark that counts (2026-12-15)
+
+```bash
+python benchmark.py --params params/real_speeds.json --workers 3        # real_mat + narrow, marshal, 120 s
+python benchmark.py --params params/tuned.json --groups all --mode headless
+```
+
+On the wide loops (random A0 tracks, the hand-drawn boards) the driver laps with no exits,
+while the real car does not make a full lap of the pink mat without being lifted. So by
+default the benchmark runs only the tracks like the real ones: the real pink mat and the
+narrow boards (12-15 cm roads, very tight turns). It runs them in marshal mode (the car is put back on the road
+when it leaves it, as with the real car), with the measured speed table and command delay, 120 s a race, and
+reports **exits per lap**: how often the car would have to be lifted back.
+
+| Parameters | Real mat (10): laps / exits per lap / lapped | Narrow boards (20) |
+|---|---|---|
+| defaults | 0.00 / - / 0% | 0.10 / - / 0% |
+| `params/real_speeds.json` | 0.96 / 9.6 / 40% | 2.09 / 1.0 / 100% |
+
+The default speeds were chosen for the old, faster speed model; on the measured car they
+fall in the dead zone (the car does not move), so the defaults need re-tuning for the real
+car. The real-car settings drive, but leave the real mat about ten times a lap, as the
+real car does. Most of those exits are in corner turns that start before the inner corner of the bend
+and cut it.
+
 `--workers` is the number of races run in parallel. Each one is a full process, so keep it
 well below the number of CPU cores: on a laptop, 4 is safe. A full tuner run (200
 candidates) takes about 3 hours with 4 workers.
