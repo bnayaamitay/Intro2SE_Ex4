@@ -26,5 +26,9 @@
       0.12,
       25.0
     ]
-  ]
+  ],
+  "line_far_threshold": 45.0,
+  "line_far_from_cm": 10.0,
+  "line_far_cm": 18.0,
+  "poly_line_span_cm": 6.0
 }

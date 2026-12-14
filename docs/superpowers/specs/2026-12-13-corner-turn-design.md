@@ -152,3 +152,22 @@ far line's broken dots (a closing before the long-line test) found it 6 frames s
   (more false corners, lost a good one), line_diff_threshold 45 (better on the mat: lost
   frames 99 -> 32 and that corner found 2 s sooner; worse on the white sheet: false corners,
   fewer both-edge frames).
+
+## After the sixth real drive (2026-12-14, `output/car_20261214_193844`)
+
+- **A line threshold only for the far rows** (`line_far_threshold`, `line_far_from_cm`,
+  `line_far_cm`; off by default). The pixel threshold goes down linearly from
+  `line_diff_threshold` at `line_far_from_cm` to `line_far_threshold` at `line_far_cm` and
+  beyond, so a thin, faint far line stays whole while the near rows (where the floor and the
+  sheet edge are) keep the strict threshold. Real car: 45, from 10 cm to 18 cm. Over six
+  replayed drives the lost frames go down or stay (175953: 381 -> 304, 184704: 99 -> 43,
+  190834: 29 -> 20), and the sharp-bend corner in 190939 is found at frame 641 (14.5 cm)
+  instead of 673.
+- **No hooks in the center line** (`poly_line_span_cm`, off by default): a center fit
+  through points that span less than this, along the road, is a straight line, not a
+  parabola; a quadratic through a 2-3 cm piece bent the drawn line and the steering point
+  sideways. Real car: 6 cm. Hooks (|curvature| > 0.25 with a span under 6 cm) in normal
+  driving: 25 -> 2, 19 -> 1, 8 -> 1, 18 -> 0 (184704, 190939, 193844, 182611). The lost
+  frames and the turns stay as they were, apart from frames where the car was already lost.
+- **Not changed:** the steering point's side jumps (a few per drive) come when the car is
+  already in trouble (turn memory, full lock); they are a symptom, not a cause.

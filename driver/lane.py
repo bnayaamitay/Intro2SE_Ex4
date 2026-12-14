@@ -92,6 +92,16 @@ class _Row:
     flipped: int = 0             # 1: the road is beyond the one edge line, 2: and this row is on a dash
 
 
+def fit_degree(ys: np.ndarray, ppc: float, p: Params) -> int:
+    """The center curve's degree: poly_degree, but a straight line when the points span
+    less than poly_line_span_cm of road (a curve through a short piece bends at its ends),
+    and never more than the distinct rows allow."""
+    deg = min(p.poly_degree, len(np.unique(ys)) - 1)
+    if p.poly_line_span_cm > 0 and (ys.max() - ys.min()) / ppc < p.poly_line_span_cm:
+        deg = min(deg, 1)
+    return deg
+
+
 class LaneFinder:
     def __init__(self, params: Params, px_per_cm: float, bev_near_cm: float):
         self.p = params
@@ -805,7 +815,7 @@ class LaneFinder:
 
         ys = np.array([y for y, _ in pts], float)
         xs = np.array([x for _, x in pts], float)
-        deg = min(p.poly_degree, len(np.unique(ys)) - 1)
+        deg = fit_degree(ys, self.ppc, p)
         cov = None
         if len(ys) > deg + 2:                     # enough points for the fit's uncertainty
             try:

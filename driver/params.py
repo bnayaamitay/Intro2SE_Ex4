@@ -70,6 +70,9 @@ class Params:
 
     # --- line detection ---
     line_diff_threshold: float = 60.0  # how different from the road a pixel must be
+    line_far_threshold: float = 0.0    # far rows: down to this (thin, faint far lines); 0 = off...
+    line_far_from_cm: float = 12.0     # ...from line_diff_threshold at this distance from the lens...
+    line_far_cm: float = 22.0          # ...to line_far_threshold at this distance and beyond
     surface_patch_frac: float = 0.25   # bottom part of the view used to measure the road color (large enough that
                                        # stripes under the car, like the start line, are not taken for the road)
 
@@ -135,6 +138,7 @@ class Params:
     curve_sample_cm: float = 4.0      # center points closer than this along the road are one sample
                                       # for that error (the points of one dash move together)
     poly_degree: int = 2
+    poly_line_span_cm: float = 0.0    # center points spanning less than this: a straight line (0 = off)
     min_center_points: int = 5
     # a road edge is a thin line drawn on the sheet: drop edge points that are not
     # ("none" = no check; "learned" = the line is at most edge_max_ratio times the usual
@@ -255,7 +259,8 @@ _POSITIVE = {
 EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0
 _NON_NEGATIVE = {"turn_commit_cm", "turn_commit_wheel", "turn_commit_ramp", "march_min_tilt", "back_s", "search_s",
-                 "curve_sure_sigmas", "wide_sure_sigmas", "wide_margin_cm", "steer_lookahead_per_speed_s"}
+                 "curve_sure_sigmas", "wide_sure_sigmas", "wide_margin_cm", "steer_lookahead_per_speed_s",
+                 "line_far_threshold", "line_far_from_cm", "line_far_cm", "poly_line_span_cm"}
 
 
 def _check(name: str, value, default):

@@ -37,4 +37,18 @@ def line_mask(bev: np.ndarray, valid: np.ndarray, params: Params) -> np.ndarray:
     surface = surface_color(bev, valid, params)
     diff = np.abs(bev.astype(np.float32) - surface.astype(np.float32)).mean(axis=2)
     inner = cv2.erode(valid.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=2).astype(bool)
-    return inner & (diff > params.line_diff_threshold)
+    return inner & (diff > row_thresholds(valid.shape[0], params)[:, None])
+
+
+def row_thresholds(h: int, params: Params) -> np.ndarray:
+    """The line threshold of each BEV row (top = far). Far lines are thin and faint, so
+    with line_far_threshold > 0 it falls from line_diff_threshold at line_far_from_cm
+    (from the lens) to line_far_threshold at line_far_cm, and stays there beyond."""
+    base = float(params.line_diff_threshold)
+    thr = np.full(h, base)
+    if params.line_far_threshold <= 0:
+        return thr
+    fwd = params.bev_near_cm + (h - 1 - np.arange(h)) / params.bev_px_per_cm   # cm from the lens
+    a, b = params.line_far_from_cm, max(params.line_far_cm, params.line_far_from_cm + 1e-6)
+    k = np.clip((fwd - a) / (b - a), 0.0, 1.0)
+    return base + k * (params.line_far_threshold - base)
