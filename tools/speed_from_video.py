@@ -7,6 +7,9 @@ commands) updates it.
 
     python -m tools.speed_from_video --video output/car_..._original.mp4 --csv output/car_....csv
 
+The camera (lens and mount after C) is read from the recording's car_X_camera.json when it is
+there (or --camera-file), so the distances are seen as the car saw them.
+
 Frames less than SETTLE_S after the command changed (the car answers late) and frames
 with fewer than two dashes matched (the car lifted, no dashes in view) give no
 reading and are left out, along with their time.
@@ -24,6 +27,8 @@ import numpy as np
 
 from core.controls import FRAME_HEIGHT, FRAME_WIDTH
 from driver.birdseye import BirdsEye
+from driver.camera import car_calibration, load_camera
+from driver.params import Calibration
 from driver.lines import line_mask
 from driver.params import Params, load_params
 
@@ -82,13 +87,24 @@ def speed_per_command(times: Sequence[float], commands: Sequence[float],
     return {c: dist[c] / time[c] for c in dist if time[c] > 0}
 
 
+def calibration_for(video: str, camera_file: Optional[str], params: Params, camera: str):
+    """(the calibration to see the recording through, a line saying where it came from)."""
+    from tools.replay_stats import camera_file_for
+    path = camera_file or camera_file_for(video)
+    if path:
+        mount, lens = load_camera(path)
+        return car_calibration(mount, lens), (f"camera from {path}: horizon row {mount.horizon_row:.1f}, "
+                                              f"yaw {mount.yaw_deg:+.2f} deg, lens {'yes' if lens else 'no'}")
+    return params.calibration(camera), f"no camera file next to the video: the default {camera} calibration"
+
+
 def measure(video: str, csv_path: str, params: Params, camera: str = "car",
-            settle_s: float = SETTLE_S) -> Dict[int, float]:
+            settle_s: float = SETTLE_S, calibration: Optional[Calibration] = None) -> Dict[int, float]:
     with open(csv_path, newline="") as f:
         rows = list(csv.DictReader(f))
     times = [float(r["time"]) for r in rows]
     commands = [float(r["speed"]) for r in rows]
-    birdseye = BirdsEye(params, params.calibration(camera))
+    birdseye = BirdsEye(params, calibration if calibration is not None else params.calibration(camera))
     cap = cv2.VideoCapture(video)
     prev, shifts = None, []
     for _ in range(len(rows)):
@@ -111,9 +127,13 @@ def main(argv=None) -> int:
     ap.add_argument("--params", help="driver params JSON (default: the defaults)")
     ap.add_argument("--camera", default="car")
     ap.add_argument("--settle", type=float, default=SETTLE_S, help="seconds left out after a command change")
+    ap.add_argument("--camera-file", default=None,
+                    help="the camera to see through (default: car_X_camera.json next to the video)")
     a = ap.parse_args(argv)
     params = load_params(a.params) if a.params else Params()
-    for c, v in sorted(measure(a.video, a.csv, params, a.camera, a.settle).items()):
+    calibration, note = calibration_for(a.video, a.camera_file, params, a.camera)
+    print(note)
+    for c, v in sorted(measure(a.video, a.csv, params, a.camera, a.settle, calibration).items()):
         print(f"{c:4d} %  {v:6.1f} cm/s")
     return 0
 

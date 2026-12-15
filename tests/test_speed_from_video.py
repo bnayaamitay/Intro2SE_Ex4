@@ -32,3 +32,22 @@ def test_frames_right_after_a_change_are_left_out():
     commands = [30] * 10 + [50] * 10
     shifts = [None] + [0.3] * 9 + [0.3] * 5 + [2.0] * 5
     assert speed_per_command(times, commands, shifts, settle_s=0.45)[50] == pytest.approx(20.0)
+
+
+def test_the_recordings_camera_file_is_used(tmp_path):
+    from driver.camera import Mount, car_calibration, save_camera
+    from driver.params import Params
+    from tools.speed_from_video import calibration_for
+    video = tmp_path / "car_20261216_100000_original.mp4"
+    save_camera(tmp_path / "car_20261216_100000_camera.json", Mount(196.0, -3.0), None)
+    cal, note = calibration_for(str(video), None, Params(), "car")
+    np.testing.assert_allclose(cal.image_points, car_calibration(Mount(196.0, -3.0)).image_points)
+    assert "camera_json" in note.replace(".", "_") or "camera.json" in note
+
+
+def test_without_a_camera_file_the_default_calibration_is_used(tmp_path):
+    from driver.params import Params
+    from tools.speed_from_video import calibration_for
+    cal, note = calibration_for(str(tmp_path / "car_x_original.mp4"), None, Params(), "car")
+    np.testing.assert_allclose(cal.image_points, Params().calibration("car").image_points)
+    assert "no camera file" in note
