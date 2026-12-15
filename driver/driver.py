@@ -18,6 +18,7 @@ from driver.birdseye import BirdsEye
 from driver.controller import Controller
 from driver.lane import Confidence, LaneEstimate, LaneFinder
 from driver.params import Params
+from driver.road_view import RoadView
 
 
 @dataclass
@@ -29,6 +30,8 @@ class DriveResult:
     bev: np.ndarray                 # bird's-eye view (for the debug view)
     lane: LaneEstimate
     target_image: Optional[Tuple[float, float]] = None   # steering point in the frame's pixels
+    road: Optional[RoadView] = None        # the road the driver believes in, the frame's pixels
+    road_bev: Optional[RoadView] = None    # ... and in the bird's-eye view (the simple driver only)
 
 
 class Driver:
