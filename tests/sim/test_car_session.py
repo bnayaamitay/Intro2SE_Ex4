@@ -66,12 +66,12 @@ def test_auto_sends_the_drivers_command():
     assert link.sent[-1] == expected
 
 
-def test_manual_never_reverses():
+def test_manual_reverses_below_zero():
     s, cam, link, now = setup()
     feed(cam, now, 0)
-    for _ in range(30):
+    for _ in range(60):
         s.tick(Held(slower=True))
-    assert link.sent[-1].speed == 0
+    assert -30.0 <= link.sent[-1].speed < 0
 
 
 def test_old_frame_stops_and_shows_no_video_then_driving_goes_on():
@@ -221,24 +221,8 @@ def drive_then_lose(link, seconds_lost=6.0):
     return s
 
 
-class NoReverseLink(FakeLink):
-    allow_reverse = False
-
-
-class ReverseLink(FakeLink):
-    allow_reverse = True
-
-
-def test_car_session_without_reverse_never_reverses():
-    link = NoReverseLink()
+def test_car_session_driver_backs_up_when_lost():
+    link = FakeLink()
     s = drive_then_lose(link)
     assert any(c.speed > 0 for c in link.sent[:25])                      # it drove on the road
-    assert all(c.speed >= 0 for c in link.sent)
-    assert any(c == Command(wheel=c.wheel, speed=s.params.search_speed) and c.wheel in (0, 100)
-               for c in link.sent)
-
-
-def test_car_session_with_reverse_lets_the_driver_reverse():
-    s = CarSession(FakeCamera(), ReverseLink())
-    assert s.driver.controller.can_reverse is True
-    assert CarSession(FakeCamera(), FakeLink()).driver.controller.can_reverse is False
+    assert any(c.speed == -s.params.rewind_speed for c in link.sent)      # then backed up

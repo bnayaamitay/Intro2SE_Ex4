@@ -397,14 +397,6 @@ def test_ladder_order_with_reverse():
     assert len(by["search"]) * JDT == pytest.approx(P.search_s, abs=JDT + 1e-9)
 
 
-def test_ladder_without_reverse():
-    c = Controller(P, can_reverse=False)
-    t = drive_at(c, 62)
-    rows = ladder(c, t=t)
-    assert [ph for ph, _ in runs_of(rows)] == ["memory", "search", "stop"]
-    assert all(cmd.speed >= 0 for _, cmd, _ in rows)
-
-
 def into_search(c, t):
     """LOST frames until the search starts; returns the time of the next frame."""
     for _ in range(400):
@@ -507,12 +499,6 @@ def test_no_rewind_after_a_push():
     assert [ph for ph, _ in runs_of(rows)] == ["memory", "back", "search", "stop"]
 
 
-def test_no_rewind_after_a_push_without_reverse():
-    c = Controller(P, can_reverse=False)
-    rows = ladder(c, t=make_doubt(c))
-    assert [ph for ph, _ in runs_of(rows)] == ["memory", "search", "stop"]
-
-
 def test_ladder_fits_the_race_limit():
     p = Params()
     assert p.memory_timeout_s + p.rewind_max_s + p.back_s + p.search_s <= 5.0
@@ -520,11 +506,10 @@ def test_ladder_fits_the_race_limit():
 
 # --- final review: one ladder per loss, even when the lane flickers -----------------------
 
-@pytest.mark.parametrize("can_reverse", [False, True])
-def test_a_flicker_after_the_ladder_does_not_start_another(can_reverse):
+def test_a_flicker_after_the_ladder_does_not_start_another():
     """After a ladder ends in wait, one lane frame now and then (a false line seen from off
     the road) must not start the search again: a new ladder needs real driving first."""
-    c = Controller(P, can_reverse=can_reverse)
+    c = Controller(P)
     t = make_doubt(c)
     rows = ladder(c, n=200, t=t)                               # memory, (back,) search, wait
     assert rows[-1][0] == "stop"

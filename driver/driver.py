@@ -32,11 +32,11 @@ class DriveResult:
 
 
 class Driver:
-    def __init__(self, params: Params, camera: Optional[str] = None, can_reverse: bool = True):
+    def __init__(self, params: Params, camera: Optional[str] = None):
         self.params = params
         self.birdseye = BirdsEye(params, params.calibration(camera))
         self.lane_finder = LaneFinder(params, self.birdseye.px_per_cm, self.birdseye.near_cm)
-        self.controller = Controller(params, can_reverse)
+        self.controller = Controller(params)
 
     def forget_motion(self, running: Command) -> None:
         """The car was driven by someone else: see Controller.forget_motion."""

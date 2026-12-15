@@ -18,9 +18,8 @@ the road again (a few good frames in a row: one stop, then normal driving):
   swings toward it);
 - search: drive slowly forward with the wheel at full lock toward the road's side;
 - wait: stop until any lane is seen again.
-The road's side is decided once, when the ladder starts. Without reverse, rewind and
-back are skipped. The ladder runs once per loss. This uses only the camera and our
-own commands.
+The road's side is decided once, when the ladder starts. The ladder runs once per loss.
+This uses only the camera and our own commands.
 
 Steady dashes (a switch): while only the dashed center line is seen, the speed cap is low.
 When the dashed line stays steady (the steering point does not jump sideways and the lane's
@@ -101,9 +100,8 @@ _REVERSE_STEPS = ("rewind", "back")
 
 
 class Controller:
-    def __init__(self, params: Params, can_reverse: bool = True):
+    def __init__(self, params: Params):
         self.p = params
-        self.can_reverse = can_reverse
         self.last = Command.stop()
         self.lost_since: Optional[float] = None   # time the lane was lost, None = not lost
         self.good_frames = 0
@@ -285,7 +283,7 @@ class Controller:
         self._found, self._entry, self._carry = 0, None, 0.0
         # after a push the history was driven before the car was turned: replaying it does
         # not lead back to the road, so back up turned at once
-        first = "search" if not self.can_reverse else "back" if self._doubting else "rewind"
+        first = "back" if self._doubting else "rewind"
         self._enter(first, t)
         return self._ladder_command(t)
 

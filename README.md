@@ -276,8 +276,7 @@ few good frames in a row: one stop, then normal driving):
 4. **wait:** stop until any lane is seen again.
 
 The road's side comes from the last lane seen (its direction, or else the last turn). The whole
-ladder fits in the race's 5 s. Without reverse (the real car's default) the first two steps
-are skipped.
+ladder fits in the race's 5 s.
 
 **Noticing a push.** If the lane turns more within 0.3 s than the car's own commands can
 explain (`jolt_deg`, 35°), someone turned the car: the driver stops trusting a single edge line
@@ -288,7 +287,7 @@ and skips the rewind (the commands before the push do not lead back to the road)
 the dark mat and the white board (72 pushes), and counts how often it is back on the road:
 
 ```bash
-python -m sim.pushes --workers 4 [--params my_params.json] [--no-reverse] [--out pushes.md]
+python -m sim.pushes --workers 4 [--params my_params.json] [--out pushes.md]
 ```
 
 Results (2026-12-11, `SimParams()` defaults, seed 0, 8 s after each push):
@@ -297,7 +296,7 @@ Results (2026-12-11, `SimParams()` defaults, seed 0, 8 s after each push):
 |---|---|---|
 | before the ladder and the push check | 45/72 (62 %) | 0.94 |
 | now | 47/72 (65 %) | 0.97 |
-| now, without reverse (`--no-reverse`) | 36/72 (50 %) | 0.93 |
+| now, without reverse (a switch removed since) | 36/72 (50 %) | 0.93 |
 
 The race benchmark is unchanged by them (the same scores and exits). The main limit is the
 camera: after a 60-90° push it often sees only the sheet's border and the floor, and the lane
@@ -482,7 +481,6 @@ loads, with a warning on the card.
 ```bash
 python simulate.py --car                    # on the car's WiFi
 python simulate.py --car --record           # also save videos + CSV from the start
-python simulate.py --car --allow-reverse    # let the driver back up to find the road
 ```
 
 The same window, on the live camera of the car: the driver gets the car's frames and its
@@ -498,14 +496,12 @@ simulator, with these differences:
 | Key | On the car |
 |---|---|
 | `SPACE` | stop now: Manual, speed 0, wheel straight, stop sent at once. If `W` is still held, it counts only after it is released |
-| `S` | slows down to 0, never reverses |
-
-Without `--allow-reverse`, no reverse command reaches the car, and the driver knows it: when
-it loses the road it skips backing up and searches forward, turned toward the road. Reverse on this car has not been checked yet, so the
-window prints a warning; check it with the wheels in the air first (step 5 below).
 | `P`, `ESC` | the car stops while paused or in the menu, and goes on in Manual at speed 0 |
 | `R` | stops the car, forgets the lane and starts the clock from 0 |
 | `T` | does nothing (one real track) |
+
+Reverse always reaches the car: below 0 `S` backs up (up to 30 %), and the driver backs up
+when it loses the road (the ladder above).
 
 The car also stops by itself when:
 
@@ -531,7 +527,7 @@ If no video arrives within 5 s, it exits with a hint to check the WiFi.
 3. `W`: the wheels spin; `SPACE` stops them at once.
 4. `M` with a road in front of the camera (a sheet with two lines): the wheels turn toward
    the lane's center.
-5. `python simulate.py --car --allow-reverse`, `M`, then cover the camera: after
+5. `M`, then cover the camera: after
    `memory_timeout_s` the wheels spin backward slowly for up to 2 s (straight, then turned),
    then forward slowly at full lock for 2.5 s, then stop.
 6. Close the window while the wheels spin: they stop.
@@ -539,7 +535,7 @@ If no video arrives within 5 s, it exits with a hint to check the WiFi.
    range: when it reconnects, the wheels must stay stopped. This shows what the car does
    when its packets stop.
 8. On the mat, after the steps above: drive in Auto and turn the car by hand, about 60-90°.
-   Watch it find the road again, once without and once with `--allow-reverse`.
+   Watch it find the road again.
 
 ## Tuning and benchmark
 
@@ -658,8 +654,7 @@ It is copied unchanged into [starter/beginner_car_control.py](starter/beginner_c
 
 Our autonomous controller will reuse this same packet format; only the source of the
 `steering` / `throttle` values changes from the keyboard to the lane-following code.
-It sends reverse (below `0x80`) only with `--allow-reverse`; otherwise a negative `speed`
-becomes `0x80`, stopped.
+A negative `speed` is sent as reverse, below `0x80`.
 
 ## Open questions for the real car
 

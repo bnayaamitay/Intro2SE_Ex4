@@ -62,9 +62,8 @@ class CarSession:
         self._reset()
 
     def _reset(self) -> None:
-        # the driver backs up only if the link lets a reverse through (a link without the flag: no)
-        self.driver = Driver(self.params, "car", can_reverse=getattr(self.link, "allow_reverse", False))
-        self.manual = ManualControl(SimParams(reverse_max_pct=0.0))     # no reverse on the car
+        self.driver = Driver(self.params, "car")
+        self.manual = ManualControl(SimParams())
         self.last: Optional[CarStep] = None
         self.wanted = Command.stop()
         self._w_blocked = False         # after SPACE, W counts only once it was released

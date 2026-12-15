@@ -74,6 +74,6 @@ def test_no_target_image_when_the_steering_point_is_outside_the_frame(monkeypatc
     draw(frame(), r)
 
 
-def test_driver_passes_can_reverse():
-    assert Driver(P, can_reverse=False).controller.can_reverse is False
-    assert Driver(P).controller.can_reverse is True
+def test_reverse_cannot_be_switched_off():
+    with pytest.raises(TypeError):
+        Driver(P, can_reverse=False)

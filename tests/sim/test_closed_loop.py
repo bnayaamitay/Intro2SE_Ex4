@@ -44,11 +44,11 @@ def test_driver_gets_back_on_the_road_by_itself():
     assert r.off_since is None and (r.index - left_at) / r.sim.fps < 5.0 + 1.0
 
 
-def _push_and_recover(angle_deg, can_reverse=True, effects=False, at_s=2.0):
+def _push_and_recover(angle_deg, effects=False, at_s=2.0):
     """Race the oval for at_s seconds, turn the car by angle_deg, and return (result,
     seconds from the exit until back on the road or None)."""
     import math
-    r = Race(load_track("oval"), old_speed_params(effects=effects), old_car_driver(), seed=0, can_reverse=can_reverse)
+    r = Race(load_track("oval"), old_speed_params(effects=effects), old_car_driver(), seed=0)
     for _ in range(round(at_s * r.sim.fps)):
         r.step()
     r.push(angle_deg)
@@ -67,16 +67,6 @@ def _push_and_recover(angle_deg, can_reverse=True, effects=False, at_s=2.0):
 def test_driver_recovers_from_a_120_degree_push():
     """Turned almost around: it backs up turned away from the road, then finds it."""
     res, back = _push_and_recover(-120.0)
-    assert res.exits == 1 and not res.stuck, res
-    assert back is not None and back < 5.0 + 1.0
-
-
-@pytest.mark.slow
-def test_driver_recovers_without_reverse():
-    """Without reverse (the real car's default) it searches forward instead of stopping.
-    (A push the driver gets back from with or without the dashes across a slanted road;
-    the 2 s / -40 degree push is on the edge: either one ends stuck now and then.)"""
-    res, back = _push_and_recover(60.0, can_reverse=False, at_s=4.0)
     assert res.exits == 1 and not res.stuck, res
     assert back is not None and back < 5.0 + 1.0
 
