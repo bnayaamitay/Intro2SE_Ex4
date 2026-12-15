@@ -94,3 +94,58 @@ def test_nothing_in_view_gives_no_points():
     assert pts.xy.shape == (0, 2) and len(pts.kind) == 0
     xy, weight = center_estimates(pts, SP)
     assert xy.shape == (0, 2) and len(weight) == 0
+
+
+# The real mat through the car's camera (car_20261215_202257, lens and C): the solid edges come
+# out of the line mask in pieces, each shorter than a dash may be, and the dashes are short.
+LEFT_PIECES = ((6.6, 9.8), (11.9, 20.0), (22.6, 23.0), (30.6, 31.4), (31.8, 32.6), (33.0, 33.8),
+               (34.6, 35.2), (36.0, 36.8), (39.6, 40.4))
+RIGHT_PIECES = ((6.6, 11.4), (11.6, 12.1), (12.5, 13.2))
+
+
+def _in_pieces(bev, lateral_cm, pieces):
+    """The road's surface painted over the line at lateral_cm, except on the pieces (forward
+    cm from, to)."""
+    out = bev.copy()
+    surface = bev[int(BE.forward_cm_to_row(15.0)), int(BE.width_px / 2 + (lateral_cm / 2) * BE.px_per_cm)]
+    x0 = int(BE.width_px / 2 + (lateral_cm - 1.0) * BE.px_per_cm)
+    x1 = int(BE.width_px / 2 + (lateral_cm + 1.0) * BE.px_per_cm) + 1
+    for row in range(out.shape[0]):
+        f = BE.row_to_forward_cm(row)
+        if not any(a <= f <= b for a, b in pieces):
+            out[row, x0:x1] = surface
+    return out
+
+
+def _real_mat_road(**kw):
+    return _road(line_cm=0.4, dash_len_cm=2.5, dash_gap_cm=3.0, **kw)
+
+
+def test_edges_seen_in_pieces_are_still_edges():
+    bev = _in_pieces(_in_pieces(_real_mat_road(), -6.0, LEFT_PIECES), 6.0, RIGHT_PIECES)
+    pts = _points(bev)
+    for kind, lateral in ((LEFT, -6.0), (RIGHT, 6.0), (DASH, 0.0)):
+        xs = pts.xy[pts.kind == kind, 0]
+        assert len(xs) > 5, kind
+        assert np.median(xs) == pytest.approx(lateral, abs=0.5), kind
+    assert np.all(np.abs(pts.xy[pts.kind == DASH, 0]) < 2.0)
+
+
+def test_an_edge_in_pieces_beside_the_dashes_is_an_edge():
+    bev = _in_pieces(_real_mat_road(edges=("left",)), -6.0, LEFT_PIECES)
+    pts = _points(bev)
+    left = pts.xy[pts.kind == LEFT, 0]
+    assert len(left) > 5 and np.median(left) == pytest.approx(-6.0, abs=0.5)
+    assert np.all(np.abs(pts.xy[pts.kind == DASH, 0]) < 2.0)
+    assert not np.any(pts.kind == RIGHT)
+
+
+def test_an_edge_in_pieces_beyond_half_a_road_from_the_guide_is_kept():
+    # the real mat's dashes lie ~1 cm right of the road's middle: the left edge is ~7 cm from
+    # a guide on the dashes, more than half a road
+    bev = _in_pieces(_in_pieces(_real_mat_road(center_cm=lambda f: -1.0, dash_offset_cm=1.0),
+                                -7.0, LEFT_PIECES), 5.0, RIGHT_PIECES)
+    pts = _points(bev, guide=_guide(lambda f: 0.5))
+    left = pts.xy[pts.kind == LEFT, 0]
+    assert len(left) > 5 and np.median(left) == pytest.approx(-7.0, abs=0.5)
+    assert np.all(np.abs(pts.xy[pts.kind == DASH, 0]) < 2.0)

@@ -24,7 +24,7 @@ from driver.birdseye import BirdsEye
 from driver.camera import Mount, car_calibration, pinhole, pitch_deg
 from driver.params import Params
 from driver.simple.path import bev_to_cm, cm_to_bev
-from driver.simple.points import Points
+from driver.simple.points import Points, place_groups
 
 MIN_LINE_ROWS = 40.0        # a line counts when its points span this many rows
 STILL_PX = 3.0              # the vanishing point stays this close to its median...
@@ -34,23 +34,16 @@ MAX_YAW_DEG = 6.0           # the real camera looks ~3.3 deg to the left on its 
 WIDTH_CM = (9.0, 15.0)      # the road's width after calibration, at WIDTH_AT_CM ahead
 WIDTH_AT_CM = 15.0
 PARALLEL_DEG = 3.0          # the two edges after calibration
-GAP_CM = 2.0                # points this far apart across the road belong to different lines
-MIN_LINE_POINTS = 5
 HALF_WIDTH_CM = (4.5, 7.5)  # two lines this far apart: an edge and the dashes (half a road)
 
 
 def group_lines(xy: np.ndarray, slope: float = 0.0) -> List[np.ndarray]:
     """The points (N, 2 cm) split into lines, left to right. The lines run together with
     d lateral / d forward = slope (a turned camera slants them all); with that slant taken
-    out, sorted across the road, a gap of GAP_CM starts a new line. Groups of fewer than
-    MIN_LINE_POINTS are dropped."""
+    out, the points are grouped across the road as the driver groups them (place_groups)."""
     if len(xy) == 0:
         return []
-    across = xy[:, 0] - slope * xy[:, 1]
-    order = np.argsort(across)
-    xy, across = xy[order], across[order]
-    cuts = np.flatnonzero(np.diff(across) > GAP_CM) + 1
-    return [g for g in np.split(xy, cuts) if len(g) >= MIN_LINE_POINTS]
+    return [xy[g] for g in place_groups(xy[:, 0] - slope * xy[:, 1])]
 
 
 def common_slope(points: Points) -> float:
