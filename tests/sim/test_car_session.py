@@ -226,3 +226,14 @@ def test_car_session_driver_backs_up_when_lost():
     s = drive_then_lose(link)
     assert any(c.speed > 0 for c in link.sent[:25])                      # it drove on the road
     assert any(c.speed == -s.params.rewind_speed for c in link.sent)      # then backed up
+
+
+def test_the_driver_is_told_the_command_that_really_ran():
+    """In manual (or at rest) the car does not move as the driver wanted: its path memory
+    must move by the command that was sent, or a standing car's road slides away."""
+    s, cam, link, now = setup()
+    told = []
+    s.driver.ran = told.append
+    feed(cam, now, 0)
+    s.tick(Held())
+    assert s.mode == "manual" and told[-1] == link.sent[-1] == Command.stop()

@@ -122,6 +122,9 @@ class CarSession:
         else:
             self.wanted = self.last.result.command if self.last is not None else Command.stop()
         self.link.send(self.wanted)
+        ran = getattr(self.driver, "ran", None)      # the simple driver moves its memory by what really ran
+        if ran is not None:
+            ran(self.wanted)
         if step is not None and self.recording:
             self._record(step)
         return step

@@ -228,6 +228,9 @@ class Race:
         if result.center_offset is not None:
             self._offsets.append(abs(result.center_offset))
         wanted = self.control(result) if self.control is not None else result.command
+        ran = getattr(self.driver, "ran", None)
+        if self.control is not None and ran is not None:      # the simple driver's memory moves by it
+            ran(Command(wanted.wheel, wanted.speed))
         self._commands.append(wanted)
         applied = self._commands.popleft()
 
