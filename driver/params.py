@@ -70,6 +70,9 @@ class Params:
 
     # --- line detection ---
     line_diff_threshold: float = 60.0  # how different from the road a pixel must be
+    line_far_threshold: float = 0.0    # far rows: down to this (thin, faint far lines); 0 = off...
+    line_far_from_cm: float = 12.0     # ...from line_diff_threshold at this distance from the lens...
+    line_far_cm: float = 22.0          # ...to line_far_threshold at this distance and beyond
     surface_patch_frac: float = 0.25   # bottom part of the view used to measure the road color (large enough that
                                        # stripes under the car, like the start line, are not taken for the road)
 
@@ -88,6 +91,32 @@ class Params:
     dash_max_thick_frac: float = 0.15
     dash_min_aspect: float = 2.0
     dash_max_angle_deg: float = 35.0
+    dash_gap_check: bool = False      # dashes have gaps: a blob with another blob of at least
+    dash_gap_cm: float = 1.5          # dash_gap_piece_cm within dash_gap_cm of it is a piece of a
+    dash_gap_piece_cm: float = 0.75   # solid line the camera sees broken (a curve, a far edge)
+    dash_chain: bool = False          # a blob too far from the road's direction is still a dash when it
+    dash_chain_cm: float = 12.0       # continues a dash: centers at most dash_chain_cm apart, end to end,
+    dash_chain_angle_deg: float = 45.0  # and turned at most dash_chain_angle_deg from it (sharp turns)
+    one_edge_dash_side: bool = False  # one edge line in view and dashes half a road beyond it (in at least
+    one_edge_flip_rows: int = 3       # one_edge_flip_rows rows, more than on the near side): the road is
+                                      # beyond the line (the car crossed it, deep in a tight turn)
+    corner: bool = False              # sharp 90 degree corners: find the line across the road ahead and
+    corner_max_cm: float = 40.0       # the side the road goes on (rays up to this far ahead)...
+    corner_max_angle_deg: float = 35.0  # ...a line at most this far from across the road...
+    corner_side_toward_deg: float = 10.0  # (no road goes on where the line comes toward the car more than this)
+    corner_turn_cm: float = 14.0      # ...and at this distance (from the lens) turn at full lock to that side
+    corner_side_keep_s: float = 2.0   # a side seen this recently still counts (up close a slanted line seems to go both ways)
+    corner_speed: float = 30.0        # speed % meanwhile
+    corner_slow_cm: float = 30.0      # a line across this near (any side, or none yet; up to corner_side_keep_s ago): no faster than corner_speed
+    corner_done_deg: float = 25.0     # the turn ends on a lane within this of straight ahead, no line across,
+    corner_done_cm: float = 4.0       # its steering point at most this far to the side,
+    corner_done_out_cm: float = 0.0   # ...or up to this far to the turn's outer side (the car ended on the inner side; 0 = corner_done_cm)
+    corner_done_out_s: float = 0.0    # ...but to the outer side only after this long in the turn (earlier the car cannot have turned enough)
+    corner_done_frames: int = 3       # that many frames in a row,
+    corner_min_s: float = 1.0         # held at least this long...
+    corner_max_s: float = 8.0         # ...and at most this long (the real car is slow)
+    corner_rest_s: float = 2.0        # no new corner turn this soon after one (it sees its own corner's lines)
+    speed_max: float = 100.0          # top speed %, in any case
 
     # --- checks and smoothing ---
     sanity_max_frac: float = 0.2
@@ -106,7 +135,13 @@ class Params:
     width_max_change_frac: float = 0.4  # a width this far off the running value is ignored...
     width_reset_frames: int = 10       # ...unless it keeps coming back this many frames in a row
     curve_smoothing: float = 0.5
+    curve_sure_sigmas: float = 0.0    # the curvature counts only the bend larger than this many standard
+                                      # errors of the fit (hand-drawn wobble is not a turn); 0 = off
+    curve_sample_cm: float = 4.0      # center points closer than this along the road are one sample
+                                      # for that error (the points of one dash move together)
     poly_degree: int = 2
+    poly_line_span_cm: float = 0.0    # center points spanning less than this: a straight line (0 = off)
+    dash_first_rows: int = 0          # this many rows with the dashes and one edge: rows with only that edge use the dashes' distance from it, not half the road (0 = off)
     min_center_points: int = 5
     # a road edge is a thin line drawn on the sheet: drop edge points that are not
     # ("none" = no check; "learned" = the line is at most edge_max_ratio times the usual
@@ -117,6 +152,9 @@ class Params:
 
     # --- steering (cm) ---
     steer_lookahead_cm: float = 9.0
+    steer_lookahead_per_speed_s: float = 0.0  # the steering point moves this many cm farther per cm/s of
+                                      # speed (a fixed point close ahead over-corrects at speed); 0 = off
+    steer_lookahead_max_cm: float = 25.0  # ...up to this far
     near_window_cm: float = 18.0      # the lane counts as found only with center points this near (both edges of a 32 cm road show from ~15 cm)
     speed_lookahead_cm: float = 30.0
     wheelbase_cm: float = car_specs.WHEELBASE_CM
@@ -130,6 +168,14 @@ class Params:
         default_factory=lambda: [[0.0, 70.0], [0.04, 45.0], [0.12, 20.0]]
     )
     cap_dashes: float = 25.0
+    # steady dashes: while the dashed line stays steady the dashes cap rises step by step
+    steady_dashes: bool = False       # on/off
+    steady_shift_frac: float = 0.1    # a steady frame: the steering point moved sideways at most this part
+                                      # of the road width since the previous frame...
+    steady_heading_deg: float = 5.0   # ...and the lane's heading changed at most this much
+    steady_min_frames: int = 5        # steady frames in a row before the cap starts to rise
+    cap_dashes_rise: float = 2.0      # speed % added to the cap per steady frame after that...
+    cap_dashes_top: float = 70.0      # ...up to this
     cap_one_edge: float = 15.0
     lost_speed: float = 20.0
     speed_rise_per_frame: float = 3.0
@@ -149,10 +195,26 @@ class Params:
     search_s: float = 2.5             # ...for at most this long, then stop and wait
     # (memory_timeout_s + rewind_max_s + back_s + search_s <= 5: the race calls a car stuck after 5 s off the road)
 
+    # --- the wide line: before and through a tight turn, steer toward the outside of the road ---
+    wide_line: bool = False           # on/off
+    wide_sure_sigmas: float = 1.0     # the bend counts above this many standard errors of the fit
+    wide_min_curvature: float = 0.0286  # (1/cm, radius 35) the shift starts at this bend...
+    wide_full_curvature: float = 0.0667  # ...and is full at this one (radius 15)
+    wide_margin_cm: float = 1.0       # kept between the car's side and the edge line's inner side
+    wide_step_cm: float = 0.5         # the shift grows by at most this per frame...
+    wide_return_cm: float = 0.3       # ...and shrinks by at most this per frame
+
+    # --- the loop memory: learn the loop's tight turns, move outside before they are in view ---
+    loop_memory: bool = False         # on/off (works with wide_line)
+    loop_match_turns: int = 3         # this many turns in a row must repeat a lap to know the loop
+    loop_tolerance: float = 0.25      # distances between turns agree within this part
+    loop_prepare_cm: float = 25.0     # start moving outside this far before the next known turn
+
     # --- turn memory: a hairpin whose exit is out of view ---
     turn_commit_wheel: float = 15.0   # a turn is "tight" when |wheel - 50| is at least this (radius ~25 cm)
     turn_commit_drop: float = 12.0    # a sudden change of the wanted wheel by more than this starts it
     turn_commit_s: float = 0.8        # longest time it lasts
+    turn_commit_cm: float = 0.0       # > 0: it lasts this far instead (cm driven; slow real cars need it)
     turn_commit_ramp: float = 1.5     # wheel units per frame added toward full lock meanwhile
     turn_commit_speed: float = 20.0   # speed % cap meanwhile
 
@@ -190,11 +252,18 @@ _POSITIVE = {
     "dash_max_thick_frac", "startup_width_frac_of_bev", "turn_commit_drop", "turn_commit_s",
     "turn_commit_speed", "edge_min_span_frac", "center_max_step_frac", "march_max_cm", "pair_max_slope_diff",
     "min_road_width_cm", "rewind_s", "rewind_speed", "jolt_deg", "jolt_window_s", "search_speed",
-    "rewind_max_s", "edge_max_ratio", "edge_far_side_cm",
+    "rewind_max_s", "edge_max_ratio", "edge_far_side_cm", "curve_sample_cm",
+    "steady_shift_frac", "steady_heading_deg", "steady_min_frames", "cap_dashes_rise", "cap_dashes_top",
+    "wide_min_curvature", "wide_full_curvature", "wide_step_cm", "wide_return_cm",
+    "loop_match_turns", "loop_tolerance", "loop_prepare_cm", "steer_lookahead_max_cm",
+    "dash_gap_cm", "dash_gap_piece_cm", "dash_chain_cm", "dash_chain_angle_deg", "one_edge_flip_rows", "corner_max_cm", "corner_max_angle_deg", "corner_side_toward_deg", "corner_turn_cm", "corner_side_keep_s",
+    "corner_speed", "corner_slow_cm", "corner_done_deg", "corner_done_cm", "corner_done_frames", "corner_min_s", "corner_max_s", "corner_rest_s", "speed_max",
 }
 EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0
-_NON_NEGATIVE = {"turn_commit_wheel", "turn_commit_ramp", "march_min_tilt", "back_s", "search_s"}
+_NON_NEGATIVE = {"turn_commit_cm", "turn_commit_wheel", "turn_commit_ramp", "march_min_tilt", "back_s", "search_s",
+                 "curve_sure_sigmas", "wide_sure_sigmas", "wide_margin_cm", "steer_lookahead_per_speed_s",
+                 "line_far_threshold", "line_far_from_cm", "line_far_cm", "poly_line_span_cm", "dash_first_rows", "corner_done_out_cm", "corner_done_out_s"}
 
 
 def _check(name: str, value, default):
@@ -274,6 +343,9 @@ def load_params(path: Optional[Union[str, Path]]) -> Params:
             if key in _NON_NEGATIVE and value < 0:
                 raise ValueError(f"{key} must be 0 or more, got {value!r}")
         setattr(params, key, value)
+    if params.wide_full_curvature <= params.wide_min_curvature:
+        raise ValueError(f"wide_full_curvature ({params.wide_full_curvature}) must be greater than "
+                         f"wide_min_curvature ({params.wide_min_curvature})")
     if params.edge_check not in EDGE_CHECKS:
         raise ValueError(f"edge_check must be one of {', '.join(EDGE_CHECKS)}, got {params.edge_check!r}")
     if params.default_camera not in params.calibrations:

@@ -22,6 +22,20 @@ The road's side is decided once, when the ladder starts. Without reverse, rewind
 back are skipped. The ladder runs once per loss. This uses only the camera and our
 own commands.
 
+Steady dashes (a switch): while only the dashed center line is seen, the speed cap is low.
+When the dashed line stays steady (the steering point does not jump sideways and the lane's
+heading does not swing) for a few frames, the cap rises step by step; any other frame
+drops it back at once.
+
+The wide line (a switch): when a tight turn shows up ahead, the steering point is moved
+toward the outside of the road (the more so the tighter the turn), which widens the car's
+arc; the shift grows and shrinks a little each frame, so the steering point never jumps.
+
+The loop memory (a switch, with the wide line): the tight turns of the loop are learned
+from our own commands (driver/loop_memory.py); once the loop is known, the shift toward the
+outside starts before the next turn comes into view. An exit, a push or manual driving
+forgets it.
+
 Turn memory: in a hairpin the road after the turn is out of the camera's view,
 so the lane estimate suddenly jumps toward "straight" (or is lost). If that
 happens while we are already in a tight turn, keep turning the same way, a
@@ -46,6 +60,7 @@ import numpy as np
 from core import car_specs
 from core.controls import WHEEL_CENTER, WHEEL_MAX, Command
 from driver.lane import Confidence, LaneEstimate
+from driver.loop_memory import LoopMemory
 from driver.params import Params
 
 
@@ -85,6 +100,14 @@ class Controller:
         self.turn_since: Optional[float] = None   # time the turn memory started, None = off
         self.turn_wheel = float(WHEEL_CENTER)
         self.turn_start_wheel = float(WHEEL_CENTER)
+        self.turn_cm = 0.0          # distance driven since the turn memory started
+        self.corner_since: Optional[float] = None   # time the corner turn started, None = off
+        self.corner_side = 0        # -1 left, +1 right: the side of the corner turn
+        self._corner_done = 0       # frames in a row with the road straight ahead during a corner turn
+        self._corner_end_t: Optional[float] = None   # when the last corner turn ended
+        self._corner_near_t: Optional[float] = None   # when a line across was last seen within corner_slow_cm
+        self._seen_side = 0         # the side of the last corner seen with one, and when
+        self._seen_side_t = 0.0
         self.agree_frames = 0
         self.turn_blocked = False   # after a turn memory, no new one before a normal command
         self.tight_frames = 0       # commands in a row turning tightly the same way
@@ -102,6 +125,14 @@ class Controller:
         self._doubting = False      # after a push: one edge line counts as lost
         self._trusted = 0           # frames in a row at DASHES or better
         self._jolt: Deque[Tuple[float, Optional[float], float]] = deque()   # (t, heading, own yaw deg)
+        self.steady_frames = 0      # steady frames in a row (DASHES or better, see _steady)
+        self.wide_offset_cm = 0.0   # the wide line's shift of the steering point (cm, + = right)
+        self.loop = LoopMemory(params)
+        self._steady_prev: Optional[Tuple[float, float]] = None   # (lateral cm, heading) of the last accepted frame
+
+    @property
+    def in_corner(self) -> bool:
+        return self.corner_since is not None
 
     @property
     def in_turn_memory(self) -> bool:
@@ -124,7 +155,7 @@ class Controller:
 
     def forget_motion(self, running: Command) -> None:
         """Someone else drove the car (manual, a pause, a put-back): the history is not
-        its path any more. Drop it, end a rewind or a memory mode, and go on from the
+        its path any more. Drop it, end a rewind, a memory mode or a corner turn, and go on from the
         command the car was running (never from a reverse)."""
         self._history.clear()
         self._step, self._found = None, 0
@@ -132,15 +163,19 @@ class Controller:
         self._entry, self._carry = None, 0.0
         self.lost_since, self.good_frames = None, 0
         self.turn_since, self.tight_frames, self.turn_blocked = None, 0, False
+        self.corner_since, self.corner_side, self._corner_done = None, 0, 0
+        self._seen_side, self._seen_side_t, self._corner_near_t = 0, 0.0, None
         self._doubting, self._trusted = False, 0
         self._jolt.clear()
+        self._interrupted()
+        self.loop.forget()
         self.last = Command(wheel=running.wheel, speed=max(0.0, running.speed))
 
     # --- a push ----------------------------------------------------------------------
 
     def _own_yaw(self, dt: float) -> float:
         """Degrees the car turned (+ right) over dt under the command in force (self.last)."""
-        v = self.last.speed / 100 * car_specs.MAX_SPEED_CM_S
+        v = car_specs.speed_cm_s(self.last.speed)
         steer = math.radians((self.last.wheel - WHEEL_CENTER) / (WHEEL_MAX - WHEEL_CENTER)
                              * car_specs.MAX_STEER_DEG)
         return math.degrees(v / car_specs.WHEELBASE_CM * math.tan(steer) * dt)
@@ -153,7 +188,7 @@ class Controller:
         change between 0 and -a is explained; only the part outside counts.
         Off in turn memory (the road after a hairpin comes in at a new angle) and during
         the ladder."""
-        if self.turn_since is not None or self._step is not None:
+        if self.turn_since is not None or self._step is not None or self.corner_since is not None:
             self._jolt.clear()
             return False
         dt = t - self._last_t if self._last_t is not None and t > self._last_t else 0.0
@@ -173,6 +208,7 @@ class Controller:
         if min(self._unexplained(entries, a, b) for a in olds for b in news) <= self.p.jolt_deg:
             return False
         self._doubting, self._trusted = True, 0
+        self.loop.forget()
         self._jolt.clear()
         return True
 
@@ -233,6 +269,7 @@ class Controller:
         return float(WHEEL_MAX) if side > 0 else 0.0
 
     def _start_ladder(self, t: float) -> Command:
+        self.loop.forget()                      # we left the road: the record no longer fits
         self.road_side = self._decide_road_side()
         self._found, self._entry, self._carry = 0, None, 0.0
         # after a push the history was driven before the car was turned: replaying it does
@@ -276,9 +313,96 @@ class Controller:
             return Command.stop()
         return self._ladder_command(t)
 
+    # --- steady dashes ----------------------------------------------------------------
+
+    def _unsteady(self) -> None:
+        self.steady_frames, self._steady_prev = 0, None
+
+    def _interrupted(self) -> None:
+        """Not normal driving this frame (lost, the turn memory, the ladder, someone else
+        drove): the steady count and the wide line start over."""
+        self._unsteady()
+        self.wide_offset_cm = 0.0
+
+    def _steady(self, lane: LaneEstimate) -> None:
+        """Count steady frames: DASHES or better, a known width, and since the previous
+        accepted frame the steering point moved sideways and the heading turned only a little."""
+        p = self.p
+        if (lane.confidence < Confidence.DASHES or lane.road_width_cm is None
+                or lane.heading_deg is None or lane.target_cm is None):
+            self._unsteady()
+            return
+        now = (lane.target_cm[0], lane.heading_deg)
+        prev, self._steady_prev = self._steady_prev, now
+        if prev is None:
+            self.steady_frames = 0
+        elif (abs(now[0] - prev[0]) <= p.steady_shift_frac * lane.road_width_cm
+              and abs(now[1] - prev[1]) <= p.steady_heading_deg):
+            self.steady_frames += 1
+        else:
+            self.steady_frames = 0
+
+    # --- the wide line ------------------------------------------------------------------
+
+    def _wide_wanted(self, lane: LaneEstimate) -> float:
+        """The shift (cm, + = right) this lane asks for: toward the outside of a tight bend."""
+        p = self.p
+        if lane.road_width_cm is None or lane.bend == 0:
+            return 0.0
+        sigma = lane.curvature_sigma
+        if p.wide_sure_sigmas > 0 and not math.isfinite(sigma):
+            return 0.0
+        kappa = lane.curvature_raw - (p.wide_sure_sigmas * sigma if p.wide_sure_sigmas > 0 else 0.0)
+        if kappa < p.wide_min_curvature:
+            return 0.0
+        ramp = min(1.0, (kappa - p.wide_min_curvature) / (p.wide_full_curvature - p.wide_min_curvature))
+        return -lane.bend * ramp * self._wide_room(lane)
+
+    def _wide_room(self, lane: LaneEstimate) -> float:
+        """How far (cm) the car's center may move from the road's center and keep the margin."""
+        if lane.road_width_cm is None:
+            return 0.0
+        return max(0.0, (lane.road_width_cm - car_specs.CAR_WIDTH_CM) / 2 - self.p.wide_margin_cm)
+
+    def _loop_wanted(self, lane: LaneEstimate) -> float:
+        """The shift the loop memory asks for: full, to the outside of a known turn close ahead."""
+        nxt = self.loop.next_turn() if self.p.loop_memory else None
+        if nxt is None or nxt[1] > self.p.loop_prepare_cm:
+            return 0.0
+        return -nxt[0] * self._wide_room(lane)
+
+    def _wide_update(self, wanted: float) -> None:
+        """Move the shift toward `wanted`: out by at most wide_step_cm per frame, back by at
+        most wide_return_cm."""
+        cur = self.wide_offset_cm
+        growing = abs(wanted) > abs(cur) and wanted * cur >= 0
+        limit = self.p.wide_step_cm if growing else self.p.wide_return_cm
+        self.wide_offset_cm = cur + max(-limit, min(limit, wanted - cur))
+
+    def _wide_target(self, lane: LaneEstimate) -> Tuple[float, float]:
+        """The steering point moved sideways by the shift, across the road's direction."""
+        x, f = lane.target_cm
+        h = math.radians(lane.heading_deg or 0.0)
+        off = self.wide_offset_cm
+        return x + off * math.cos(h), f - off * math.sin(h)
+
+    # --- the steering point's distance ---------------------------------------------------
+
+    def pursuit_cm(self) -> float:
+        """How far ahead to put the steering point: farther the faster we go (the speed in
+        force, forward only), so that the steering does not over-correct at speed."""
+        p = self.p
+        v = car_specs.speed_cm_s(max(0.0, self.last.speed))
+        return max(p.steer_lookahead_cm, min(p.steer_lookahead_max_cm,
+                                             p.steer_lookahead_cm + p.steer_lookahead_per_speed_s * v))
+
     def _cap(self, confidence: Confidence) -> float:
         if confidence == Confidence.DASHES:
-            return self.p.cap_dashes
+            p = self.p
+            if p.steady_dashes and self.steady_frames >= p.steady_min_frames:
+                rise = p.cap_dashes_rise * (self.steady_frames - p.steady_min_frames + 1)
+                return max(p.cap_dashes, min(p.cap_dashes_top, p.cap_dashes + rise))
+            return p.cap_dashes
         if confidence == Confidence.ONE_EDGE:
             return self.p.cap_one_edge
         return 100.0
@@ -330,13 +454,16 @@ class Controller:
             self.agree_frames += 1
         else:
             self.agree_frames = 0
-        if (lane.confidence >= Confidence.DASHES or t - self.turn_since > p.turn_commit_s
-                or self.agree_frames >= p.recover_frames):
+        over = (self.turn_cm >= p.turn_commit_cm if p.turn_commit_cm > 0
+                else t - self.turn_since > p.turn_commit_s)
+        if lane.confidence >= Confidence.DASHES or over or self.agree_frames >= p.recover_frames:
             self.turn_since = None
             self.turn_blocked = True
             return None
         self.turn_wheel = min(WHEEL_MAX, max(0.0, self.turn_wheel + side * p.turn_commit_ramp))
-        return Command(wheel=self.turn_wheel, speed=min(self.last.speed, p.turn_commit_speed))
+        cmd = Command(wheel=self.turn_wheel, speed=min(self.last.speed, p.turn_commit_speed))
+        self.turn_cm += car_specs.speed_cm_s(cmd.speed) * self._frame_dt()
+        return cmd
 
     def step(self, lane: LaneEstimate, t: float) -> Command:
         """The command for this frame (t = time in seconds)."""
@@ -352,40 +479,104 @@ class Controller:
             self._dts.append(t - self._last_t)
         self._last_t = t
         if self._step is not None:
+            self._interrupted()
             self.last = self._ladder_frame(lane, t)
             return self.last
         cmd = self._drive(lane, t)
         if self._step is None:                   # only driving goes into the history, never the ladder
             self._remember(cmd)
+            if self.p.loop_memory and cmd.speed > 0:
+                self.loop.observe(cmd.wheel, car_specs.speed_cm_s(cmd.speed) * self._frame_dt())
             if cmd.speed > 0:
                 self._last_forward_wheel = cmd.wheel
         return cmd
 
+    def _corner(self, lane: LaneEstimate, t: float) -> Optional[Command]:
+        """A sharp corner: at corner_turn_cm (not within corner_rest_s of the last turn), full
+        lock to its side (the side seen last, up to corner_side_keep_s ago) until, for
+        corner_done_frames in a row, a lane is seen near and straight ahead with no line
+        across it (between corner_min_s and corner_max_s); "near" is at most corner_done_cm
+        into the turn and corner_done_out_cm to its outer side (the car ended on the inner side;
+        only after corner_done_out_s).
+        The command while turning, or None (no corner turn now)."""
+        p = self.p
+        if self.corner_since is None:
+            if lane.corner_cm is not None and lane.corner_side != 0:
+                self._seen_side, self._seen_side_t = lane.corner_side, t
+            side = self._seen_side if t - self._seen_side_t <= p.corner_side_keep_s else 0
+            if lane.corner_cm is None or side == 0 or lane.corner_cm > p.corner_turn_cm:
+                return None
+            if self._corner_end_t is not None and t - self._corner_end_t < p.corner_rest_s:
+                return None
+            self.corner_since, self.corner_side, self._seen_side, self._corner_done = t, side, 0, 0
+            self._doubting, self._trusted = False, 0   # our own turn: no push check, so no doubt either
+        else:
+            held = t - self.corner_since
+            straight = (lane.confidence != Confidence.LOST and lane.corner_cm is None
+                        and lane.heading_deg is not None and abs(lane.heading_deg) <= p.corner_done_deg
+                        and lane.target_cm is not None
+                        and -self._done_out(held) <= self.corner_side * lane.target_cm[0] <= p.corner_done_cm)
+            self._corner_done = self._corner_done + 1 if straight else 0
+            if held > p.corner_max_s or (held >= p.corner_min_s and self._corner_done >= p.corner_done_frames):
+                self.corner_since, self.corner_side, self._corner_end_t = None, 0, t
+                self.lost_since, self.tight_frames, self.turn_blocked = None, 0, True
+                return None
+        wheel = float(WHEEL_CENTER + self.corner_side * (WHEEL_MAX - WHEEL_CENTER))
+        return Command(wheel=wheel, speed=min(p.corner_speed, p.speed_max))
+
+    def _done_out(self, held: float) -> float:
+        """How far to the turn's outer side the road may be for the turn to end."""
+        p = self.p
+        if p.corner_done_out_cm <= 0 or held < p.corner_done_out_s:
+            return p.corner_done_cm
+        return p.corner_done_out_cm
+
     def _drive(self, lane: LaneEstimate, t: float) -> Command:
+        if self.p.corner:
+            held = self._corner(lane, t)
+            if held is not None:
+                self.turn_since = None
+                self._interrupted()
+                self.last = held
+                return held
         if self.turn_since is None and self._starts_turn_memory(lane):
-            self.turn_since, self.agree_frames = t, 0
+            self.turn_since, self.agree_frames, self.turn_cm = t, 0, 0.0
             self.turn_wheel = self.turn_start_wheel = self.last.wheel
         if self.turn_since is not None:
             held = self._turn_memory(lane, t)
             if held is not None:
+                self._interrupted()
                 self.last = held
                 return held
 
         if lane.confidence == Confidence.LOST:
             self.good_frames = 0
+            self._interrupted()
             self.last = self._memory(t)
             return self.last
 
         self.good_frames += 1
         if self.lost_since is not None and self.good_frames < self.p.recover_frames:
+            self._interrupted()
             self.last = self._memory(t)                  # not back yet
             return self.last
         self.lost_since = None
-
-        wheel = steer_to_wheel(lane.target_cm, self.p)
-        target = min(speed_for_curvature(lane.curvature, self.p), self._cap(lane.confidence))
+        self._steady(lane)
+        if self.p.wide_line:
+            wanted = self._wide_wanted(lane)
+            self._wide_update(wanted if wanted != 0.0 else self._loop_wanted(lane))
+            wheel = steer_to_wheel(self._wide_target(lane), self.p)
+        else:
+            wheel = steer_to_wheel(lane.target_cm, self.p)
+        target = min(speed_for_curvature(lane.curvature, self.p), self._cap(lane.confidence), self.p.speed_max)
+        if self.p.corner and lane.corner_cm is not None and lane.corner_cm <= self.p.corner_slow_cm:
+            self._corner_near_t = t
+        if self._corner_near_t is not None and t - self._corner_near_t <= self.p.corner_side_keep_s:
+            target = min(target, self.p.corner_speed)    # a corner ahead (seen lately): slow before turning
         speed = min(target, self.last.speed + self.p.speed_rise_per_frame)
         tight = abs(wheel - WHEEL_CENTER) >= self.p.turn_commit_wheel
+        if self.p.wide_line and lane.bend * (wheel - WHEEL_CENTER) < 0:
+            tight = False                               # steering out before the turn: not the turn
         same_side = (wheel - WHEEL_CENTER) * (self.last.wheel - WHEEL_CENTER) > 0
         self.tight_frames = self.tight_frames + 1 if tight and same_side else int(tight)
         self.last = Command(wheel=wheel, speed=speed)

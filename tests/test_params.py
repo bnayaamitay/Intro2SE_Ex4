@@ -50,3 +50,22 @@ def test_unusable_values_are_errors(tmp_path, text, key):
     (tmp_path / "p.json").write_text(text)
     with pytest.raises(ValueError, match=key):
         load_params(tmp_path / "p.json")
+
+
+def test_curve_sure_sigmas_must_not_be_negative(tmp_path):
+    import json as _json
+    from driver.params import load_params as _load
+    path = tmp_path / "p.json"
+    path.write_text(_json.dumps({"curve_sure_sigmas": -1}), encoding="utf-8")
+    with pytest.raises(ValueError):
+        _load(path)
+
+
+@pytest.mark.parametrize("key,value", [("steady_min_frames", 0), ("steady_dashes", "yes"),
+                                       ("cap_dashes_top", 0), ("steady_shift_frac", -0.1)])
+def test_steady_dashes_params_are_checked(tmp_path, key, value):
+    from driver.params import load_params as _load
+    path = tmp_path / "p.json"
+    path.write_text(json.dumps({key: value}), encoding="utf-8")
+    with pytest.raises(ValueError):
+        _load(path)

@@ -3,7 +3,7 @@ import math
 import pytest
 
 from driver.params import Params
-from sim.params import SimParams
+from sim.params import SimParams, old_speed_params
 from sim.pushes import PushResult, PushScenario, markdown, push_scenarios, run_push
 from sim.race import Race
 from sim.track import load_track
@@ -30,14 +30,14 @@ def test_push_scenarios():
 
 @pytest.mark.slow
 def test_one_push_recovers():
-    res = run_push(Params(), PushScenario("oval", 2.0, -120.0))
+    res = run_push(Params(), PushScenario("oval", 2.0, -120.0), sim=old_speed_params())
     assert res.exits == 1 and not res.stuck and res.back_s is not None
 
 
 @pytest.mark.slow
 def test_one_push_reports_stuck():
     """The benchmark reports a push the driver does not recover from (a known limit)."""
-    res = run_push(Params(), PushScenario("oval", 2.0, -60.0))
+    res = run_push(Params(), PushScenario("oval", 2.0, -60.0), sim=old_speed_params())
     assert res.exits >= 1 and res.stuck
 
 

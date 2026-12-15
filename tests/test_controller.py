@@ -226,19 +226,19 @@ def test_gradual_push_is_a_jolt():
 
 
 def own_yaw_deg(cmd, dt):
-    v = cmd.speed / 100 * car_specs.MAX_SPEED_CM_S
+    v = car_specs.speed_cm_s(cmd.speed)
     steer = math.radians((cmd.wheel - 50) / 50 * car_specs.MAX_STEER_DEG)
     return math.degrees(v / car_specs.WHEELBASE_CM * math.tan(steer) * dt)
 
 
 def test_turn_explained_by_the_commands_is_not_a_jolt():
-    c = Controller(replace(P, speed_table=[[0.0, 60.0], [1.0, 60.0]], steer_gain=3.0))
+    c = Controller(replace(P, speed_table=[[0.0, 100.0], [1.0, 100.0]], speed_max=100.0, steer_gain=3.0))
     heading, t = 0.0, 0.0
-    for _ in range(40):                                       # full right lock, speed up to 60
+    for _ in range(40):                                       # full right lock, speed up to 100 (50 cm/s)
         cmd = c.step(hlane(Confidence.BOTH_EDGES, heading, x_cm=30.0), t)
         heading -= own_yaw_deg(cmd, JDT)                      # the lane swings left as the car turns right
         t += JDT
-    assert cmd.wheel == 100 and cmd.speed == pytest.approx(60.0)
+    assert cmd.wheel == 100 and cmd.speed == pytest.approx(100.0)
     assert own_yaw_deg(cmd, 6 * JDT) > 2 * P.jolt_deg          # a big turn, all of it explained
     assert not c.doubting
 

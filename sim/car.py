@@ -4,9 +4,11 @@ pursuit steering assumes.
 
     wheel 0..100  -> front-wheel angle (50 = straight, + right), turning at a
                      limited speed (a real servo is not instant)
-    speed 0..100  -> target speed in cm/s; the car gets there gradually
-                     (faster when slowing down). The driver never reverses;
-                     manual driving may (ManualCommand, down to
+    speed 0..100  -> target speed in cm/s from the speed table measured on the
+                     real car (core.car_specs.speed_cm_s, scaled by
+                     max_speed_cm_s), applied speed_delay_s late; the car gets
+                     there gradually (faster when slowing down). The driver never
+                     reverses; manual driving may (ManualCommand, down to
                      -reverse_max_pct)
 
 The car's position is its rear axle; heading follows the world convention of
@@ -16,6 +18,7 @@ sim/track.py (y down, a right turn increases the heading).
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import dataclass
 from typing import Union
 
@@ -52,6 +55,16 @@ class Car:
         self.state = state
         self.rng = rng
         self.steer_offset_deg = float(rng.uniform(-sim.steer_offset_max_deg, sim.steer_offset_max_deg))
+        self.t = 0.0                        # the car's own clock
+        self._speeds: deque = deque()       # (time, speed command %), oldest first
+
+    def _late_pct(self, pct: float) -> float:
+        """The speed command from speed_delay_s ago (0 before the first one)."""
+        self._speeds.append((self.t, pct))
+        due = self.t - self.p.speed_delay_s + 1e-9
+        while len(self._speeds) > 1 and self._speeds[1][0] <= due:
+            self._speeds.popleft()
+        return self._speeds[0][1] if self._speeds[0][0] <= due else 0.0
 
     def step(self, cmd: Union[Command, ManualCommand], dt: float) -> CarState:
         """Move the car for dt seconds under command cmd."""
@@ -59,8 +72,11 @@ class Car:
         half = WHEEL_MAX - WHEEL_CENTER
         target_steer = (cmd.wheel - WHEEL_CENTER) / half * p.max_steer_deg + self.steer_offset_deg
         noise = 1 + p.speed_noise * float(self.rng.standard_normal()) if p.speed_noise else 1.0
-        pct = max(-p.reverse_max_pct, min(100.0, cmd.speed))
-        target_speed = pct / 100 * p.max_speed_cm_s * noise
+        pct = self._late_pct(max(-p.reverse_max_pct, min(100.0, cmd.speed)))
+        if p.speed_model == "linear":                        # the old model (sim.params.old_speed_params)
+            target_speed = pct / 100 * p.max_speed_cm_s * noise
+        else:
+            target_speed = car_specs.speed_cm_s(pct) * p.max_speed_cm_s / car_specs.MAX_SPEED_CM_S * noise
         h = dt / SUBSTEPS
         for _ in range(SUBSTEPS):
             max_move = p.steer_rate_deg_s * h
@@ -71,6 +87,7 @@ class Car:
             s.x += s.speed * math.cos(s.heading) * h
             s.y += s.speed * math.sin(s.heading) * h
             s.heading += s.speed * math.tan(math.radians(s.steer_deg)) / p.wheelbase_cm * h
+        self.t += dt
         return s
 
     def footprint(self) -> np.ndarray:
