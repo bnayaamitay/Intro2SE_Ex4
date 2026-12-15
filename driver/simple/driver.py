@@ -55,8 +55,10 @@ class SimpleDriver:
         self.last_points = Points.empty()
 
     def set_calibration(self, calibration: Calibration) -> None:
-        """A new camera calibration (the lens, the mount): the bird's-eye view is rebuilt."""
+        """A new camera calibration (the lens, the mount): the bird's-eye view is rebuilt, and
+        the widths measured through the old one are forgotten."""
         self.birdseye = BirdsEye(self.params, calibration)
+        self.width.reset()
 
     def forget_motion(self, running: Command) -> None:
         """Someone else drove the car: the memory and the history are not its path any more."""

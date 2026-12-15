@@ -217,3 +217,12 @@ def test_set_calibration_moves_where_the_road_is_seen():
     before = d.birdseye.row_to_forward_cm(row())
     d.set_calibration(car_calibration(Mount(horizon_row=209.0)))
     assert d.birdseye.row_to_forward_cm(row()) > before + 1.0     # a lower horizon: the same row is farther
+
+
+def test_a_new_calibration_forgets_the_measured_width():
+    d = SimpleDriver(Params(), "car")
+    for _ in range(d.sp.width_window):
+        d.width.update(9.0)
+    assert d.width.value == pytest.approx(9.0)
+    d.set_calibration(Params().calibration("car"))       # widths seen through the old view
+    assert d.width.value == pytest.approx(d.sp.road_width_cm)
