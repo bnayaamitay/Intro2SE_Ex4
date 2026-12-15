@@ -57,6 +57,26 @@ def test_damaged_file_names_it(tmp_path):
         load_lens(path)
 
 
+@pytest.mark.parametrize("size, fx, fy", [((0, 720), 600.0, 600.0), ((1280, 720), 0.0, 600.0),
+                                           ((1280, 720), 600.0, -600.0)])
+def test_a_lens_with_no_size_or_focal_length_is_not_loaded(tmp_path, size, fx, fy):
+    from core.lens import lens_to_dict
+    import json
+    d = lens_to_dict(lens())
+    d["size"], d["K"][0][0], d["K"][1][1] = list(size), fx, fy
+    path = tmp_path / "camera_lens.json"
+    path.write_text(json.dumps(d))
+    with pytest.raises(ValueError, match="camera_lens"):
+        load_lens(path)
+
+
+def test_an_unreadable_file_is_a_value_error_naming_it(tmp_path):
+    path = tmp_path / "camera_lens.json"
+    path.mkdir()                                       # there, but cannot be read as a file
+    with pytest.raises(ValueError, match="camera_lens"):
+        load_lens(path)
+
+
 def test_no_distortion_max_radius_is_the_corner():
     assert lens(np.zeros(5)).max_radius == pytest.approx(math.hypot(640, 360) / 600, rel=1e-3)
 

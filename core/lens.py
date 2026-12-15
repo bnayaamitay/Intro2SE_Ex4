@@ -133,6 +133,8 @@ def lens_from_dict(data, where: str) -> Lens:
         if len(size) != 2 or K.shape != (3, 3) or len(dist) != 5 or not np.isfinite(K).all() \
                 or not np.isfinite(dist).all() or not math.isfinite(rms):
             raise ValueError("wrong shapes")
+        if min(size) <= 0 or K[0, 0] <= 0 or K[1, 1] <= 0:
+            raise ValueError("no size or focal length")
     except (ValueError, KeyError, TypeError) as exc:
         raise ValueError(f"damaged lens in {where}: {exc}") from exc
     lens = Lens(size, K, dist, rms)
@@ -147,12 +149,13 @@ def save_lens(lens: Lens, path: Union[str, Path] = LENS_PATH) -> None:
 
 
 def load_lens(path: Union[str, Path] = LENS_PATH) -> Optional[Lens]:
-    """The saved lens; None when there is no file. A damaged file raises ValueError naming it."""
+    """The saved lens; None when there is no file. A damaged or unreadable file raises
+    ValueError naming it."""
     path = Path(path)
     if not path.exists():
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         raise ValueError(f"damaged lens file {path}: {exc}") from exc
     return lens_from_dict(data, str(path))
