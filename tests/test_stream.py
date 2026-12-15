@@ -17,7 +17,7 @@ def test_ffmpeg_args_ask_for_low_delay_and_raw_frames():
     joined = " ".join(args)
     for part in ("-fflags nobuffer", "-flags low_delay", "-probesize 32", "-analyzeduration 0",
                  "-rtsp_transport tcp", "-i rtsp://x/live", "-f rawvideo", "-pix_fmt bgr24",
-                 "scale=1280:720", "-an"):
+                 "scale=1280:720", "-an", "-fps_mode passthrough"):   # each frame once: no copies
         assert part in joined
     assert args[-1] == "-"
 

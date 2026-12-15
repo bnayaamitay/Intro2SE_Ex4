@@ -26,6 +26,7 @@ from core.car_link import RTSP_URL, CarCamera
 from core.stream import open_stream
 
 FLASH_S = 1.0
+MAX_CAMERA_FPS = 40.0       # the car sends about 20-25 frames per second
 MIN_CONTRAST = 40.0         # the camera must see at least this much between dark and white
 WINDOW = (1280, 720)
 
@@ -101,7 +102,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         cv2.destroyAllWindows()
 
     span = frames[-1][0] - frames[0][0] if len(frames) > 1 else 0.0
-    print(f"reader: {args.reader}; frames: {len(frames)}, {len(frames) / span if span else 0:.1f} per second")
+    fps = len(frames) / span if span else 0.0
+    print(f"reader: {args.reader}; frames: {len(frames)}, {fps:.1f} per second")
+    if fps > MAX_CAMERA_FPS:
+        print(f"  more than the camera sends ({MAX_CAMERA_FPS:.0f}): the reader repeats frames")
     lat = latencies(flashes[1:], frames)
     if not lat:
         print("no flash seen: is the camera looking at the left half of the window?")

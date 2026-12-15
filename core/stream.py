@@ -36,7 +36,9 @@ def ffmpeg_args(ffmpeg: str, url: str, size: Tuple[int, int] = STREAM_SIZE) -> L
             "-fflags", "nobuffer", "-flags", "low_delay", "-probesize", "32", "-analyzeduration", "0"]
     if url.startswith("rtsp://"):
         args += ["-rtsp_transport", "tcp"]       # no lost packets, no smeared frames
-    args += ["-i", url, "-an", "-vf", f"scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
+    args += ["-i", url, "-an", "-vf", f"scale={w}:{h}",
+             "-fps_mode", "passthrough",          # each frame once: a fixed output rate would add copies
+             "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
     return args
 
 
