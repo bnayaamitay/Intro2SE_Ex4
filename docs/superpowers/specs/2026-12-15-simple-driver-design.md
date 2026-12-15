@@ -77,6 +77,31 @@ it as they call the old one.
 **Recovery stays.** The existing ladder (rewind, back, search, wait) is moved out of
 `Controller` into its own module with no change in behavior, and both drivers use it.
 
+## What the driver shows
+
+The person watching must see the road the driver believes in, on top of the road the camera
+sees, so a wrong belief is visible at a glance. Today only the center line and the steering
+point are drawn. The new driver draws a visual road on the camera image, in every view that
+shows the camera: the window (simulator and `--car`), the recordings and the replays.
+
+- **The road.** A see-through band from the path's left border to its right border (the path
+  plus and minus half the road width), projected from the bird's-eye view back onto the camera
+  image, as far ahead as the path reaches. Its two borders are drawn as lines.
+- **Where it comes from.** The band is one color where the path is supported by points seen in
+  this frame, and another where it is carried from memory. When the path is lost there is no
+  band, and the recovery step is shown as text.
+- **The points.** The points of stage 1, colored by type: left edge, right edge, dash.
+- **The plan.** The center line and the steering point, as today.
+- **Text.** Wheel, speed, and the state: seen, memory, or the recovery step.
+
+The bird's-eye debug view shows the same layers. The drawing is one function that reads only
+`DriveResult`, so each layer has its own small test.
+
+How to read it: a band that sits on the real road means the driver sees right. Points in the
+wrong place point to stage 1, a band that misses the points points to stage 2, a memory band
+that drifts off the road points to stage 3, and a band that is right while the car does not
+follow it points to stage 4.
+
 ## Choosing and measuring
 
 - `--driver simple` on `simulate.py` (simulator and `--car`) and on the benchmark picks the new
