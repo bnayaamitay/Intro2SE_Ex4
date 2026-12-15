@@ -26,7 +26,7 @@ from driver.lane import Confidence, LaneEstimate
 from driver.params import Params
 from driver.recovery import RecoveryLadder
 from driver.road_view import RoadView
-from driver.simple.control import speed_pct, target_point
+from driver.simple.control import pursuit_curvature, speed_pct, target_point
 from driver.simple.memory import PathMemory, move_points
 from driver.simple.params import SimpleParams
 from driver.simple.path import Path, cm_to_bev, fit_path
@@ -121,7 +121,7 @@ class SimpleDriver:
                             self.params)
         target = target_point(ahead, self.sp.lookahead_cm)
         k = int(np.argmin(np.hypot(*(ahead - np.array(target)).T)))
-        cmd = Command(wheel=steer_to_wheel(target, self.params), speed=speed_pct(path, self.sp))
+        cmd = Command(wheel=steer_to_wheel(target, self.params), speed=speed_pct(path, self.sp, pursuit_curvature(target, self.params)))
         self.ladder.remember(cmd, self._frame_dt())
         if cmd.speed > 0:
             self._last_forward_wheel = cmd.wheel

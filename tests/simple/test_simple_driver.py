@@ -155,3 +155,14 @@ def test_a_turn_after_a_straight_steers_into_it(r):
     d.memory.store(Path(np.array([0.0, 0.0]), 6.5, 30.0, 6.5, 30.0))
     cmd = d.step(_arc_frame(r), 0.0).command
     assert cmd.wheel == pytest.approx(_wheel_for_radius(r), abs=15)
+
+
+@pytest.mark.parametrize("r", [12.0, 15.0, -15.5])
+def test_a_tight_turn_seen_fresh_is_not_fast(r):
+    """No faster than the turn's own radius allows (the speed from sqrt(a * R)), even when
+    the fit over a short view is straight."""
+    from driver.simple.control import pct_for_speed
+    sp = SimpleParams()
+    cmd = SimpleDriver(P, "car", sp).step(_arc_frame(r), 0.0).command
+    limit = max(sp.min_speed, pct_for_speed(math.sqrt(sp.lateral_accel_cm_s2 * abs(r))))
+    assert cmd.speed <= limit + 3

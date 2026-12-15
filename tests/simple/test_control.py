@@ -57,3 +57,22 @@ def test_short_path_is_slow():
 def test_pct_for_speed_inverts_the_table():
     assert pct_for_speed(car_specs.speed_cm_s(45)) == pytest.approx(45, abs=0.5)
     assert pct_for_speed(1000.0) == 100.0
+
+
+def test_the_steering_arc_limits_the_speed_on_a_straight_path():
+    """A short straight fit has no curvature, but the car still drives the pursuit arc to
+    the target: that arc's curvature limits the speed too."""
+    kappa = 1 / 12
+    assert speed_pct(_line(40), SP, arc_kappa=kappa) == pytest.approx(
+        max(SP.min_speed, pct_for_speed(math.sqrt(SP.lateral_accel_cm_s2 / kappa))))
+    assert speed_pct(_line(40), SP, arc_kappa=0.0) == SP.max_speed
+
+
+def test_pursuit_curvature_is_the_arc_through_the_rear_axle():
+    from driver.params import Params
+    from driver.simple.control import pursuit_curvature
+    p = Params()
+    y = 12.0 + p.camera_to_rear_axle_cm
+    assert pursuit_curvature((3.0, 12.0), p) == pytest.approx(2 * 3.0 / (9.0 + y * y))
+    assert pursuit_curvature((-3.0, 12.0), p) == pytest.approx(2 * 3.0 / (9.0 + y * y))
+    assert pursuit_curvature((0.0, 12.0), p) == 0.0

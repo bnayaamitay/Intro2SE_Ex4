@@ -5,7 +5,8 @@ Steering: pure pursuit toward the point of the path lookahead_cm from the camera
 (driver.controller.steer_to_wheel, with the measured full lock per side).
 Speed: the highest that keeps the sideways acceleration on the path ahead (up to
 preview_cm) below lateral_accel_cm_s2, and that takes at least reach_s to reach the end of
-the path; between min_speed and max_speed.
+the path; between min_speed and max_speed. The pursuit arc to the target counts as path
+ahead too: a short fit can be straight while the car still drives a tight arc.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from typing import Optional, Tuple
 import numpy as np
 
 from core import car_specs
+from driver.params import Params
 from driver.simple.params import SimpleParams
 from driver.simple.path import Path
 
@@ -43,8 +45,17 @@ def pct_for_speed(v_cm_s: float) -> float:
     return float(np.interp(v_cm_s, speeds, pcts))
 
 
-def speed_pct(path: Path, sp: SimpleParams) -> float:
-    kappa = path.max_abs_curvature(0.0, sp.preview_cm)
+def pursuit_curvature(target_cm: Tuple[float, float], params: Params) -> float:
+    """|1/R| of the arc from the rear axle, tangent to the car, through target_cm
+    (lateral, forward from the camera): the arc pure pursuit drives."""
+    x, forward = target_cm
+    y = forward + params.camera_to_rear_axle_cm
+    d2 = x * x + y * y
+    return 0.0 if d2 <= 0 else abs(2.0 * x) / d2
+
+
+def speed_pct(path: Path, sp: SimpleParams, arc_kappa: float = 0.0) -> float:
+    kappa = max(path.max_abs_curvature(0.0, sp.preview_cm), arc_kappa)
     v = path.y1 / sp.reach_s
     if kappa > FLAT:
         v = min(v, math.sqrt(sp.lateral_accel_cm_s2 / kappa))
