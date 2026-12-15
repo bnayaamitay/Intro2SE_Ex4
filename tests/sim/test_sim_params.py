@@ -52,3 +52,19 @@ def test_speed_model_must_be_known(tmp_path):
     (tmp_path / "s.json").write_text('{"speed_model": "fast"}')
     with pytest.raises(ValueError, match="speed_model"):
         load_sim_params(tmp_path / "s.json")
+
+
+def test_the_sim_delays_the_picture_like_the_real_camera():
+    # measured on the car (tools/camera_latency.py, 2026-12-15): 233 ms from the camera to the driver
+    from core.car_specs import CAMERA_DELAY_S
+    s = SimParams()
+    assert CAMERA_DELAY_S == pytest.approx(0.233)
+    picture_s = s.video_delay_frames / s.fps
+    assert CAMERA_DELAY_S - 1 / s.fps < picture_s <= CAMERA_DELAY_S   # whole frames, at most one short
+    assert (s.video_delay_frames + s.command_delay_frames) / s.fps == pytest.approx(0.25)
+
+
+def test_the_old_car_keeps_the_old_picture_delay():
+    # the closed-loop logic tests run on the old car (see old_speed_params) and its old timing
+    from sim.params import old_speed_params
+    assert old_speed_params().video_delay_frames == 3

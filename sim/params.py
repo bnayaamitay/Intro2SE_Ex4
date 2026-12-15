@@ -43,7 +43,8 @@ class SimParams:
 
     # --- timing ---
     fps: float = car_specs.VIDEO_FPS
-    video_delay_frames: int = 3         # camera -> driver
+    video_delay_frames: int = 4         # camera -> driver: 0.2 s, with the command frame 0.25 s
+                                        # (the car's camera: car_specs.CAMERA_DELAY_S, 233 ms)
     command_delay_frames: int = 1       # driver -> car
     race_seconds: float = 60.0
 
@@ -81,11 +82,11 @@ SPEED_MODELS = ("measured", "linear")
 
 def old_speed_params(**changes) -> SimParams:
     """The car as it was before the real car was measured: its speed a straight line to
-    83 cm/s at 100 %, no delay, quick speed changes, and the same full lock both ways with
+    83 cm/s at 100 %, no speed delay, the old 3-frame picture delay, quick speed changes, and the same full lock both ways with
     no slowing in turns. Kept for the tests of the driver's logic in closed loop (laps,
     pushes, getting back on the road) until the driver's default speeds are tuned for the
     measured car; then those tests move to SimParams()."""
-    old = dict(speed_model="linear", max_speed_cm_s=83.0, speed_delay_s=0.0,
+    old = dict(speed_model="linear", max_speed_cm_s=83.0, speed_delay_s=0.0, video_delay_frames=3,
                speed_tau_up_s=0.3, speed_tau_down_s=0.15,
                max_steer_left_deg=car_specs.MAX_STEER_DEG, turn_slowdown=False)
     old.update(changes)

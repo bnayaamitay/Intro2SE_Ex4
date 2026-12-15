@@ -35,6 +35,9 @@ FULL_LOCK_RATE_DEG_S = ((30.0, 10.0), (40.0, 21.0), (50.0, 45.0))
 FOCAL_PX = 305.0                # ~93 deg across
 HORIZON_ROW = 199.0             # the camera looks a little down
 VIDEO_FPS = 20.0                # live stream, 1280x720 (manual)
+# From the camera to the driver through the FFmpeg reader (tools/camera_latency.py on the
+# car's WiFi, 2026-12-15): median 233 ms, 194-240 ms (OpenCV's reader: 777 ms).
+CAMERA_DELAY_S = 0.233
 
 # NOTE: measured with SPEED_MAX_BYTE 0xA0 (100 % = 0xA0); since 0xFF every % sends more throttle.
 # Speed command % -> cm/s, measured on the real mat (output/car_20261213_212856: dashes

@@ -202,3 +202,9 @@ def test_forget_motion_keeps_the_width():
     w = d.width.value
     d.forget_motion(Command.stop())
     assert d.width.value == w
+
+
+def test_the_path_is_moved_ahead_by_the_measured_camera_delay():
+    from core.car_specs import CAMERA_DELAY_S
+    from driver.simple.params import SimpleParams
+    assert SimpleParams().delay_s == CAMERA_DELAY_S

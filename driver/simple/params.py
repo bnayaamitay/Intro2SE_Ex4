@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from core.car_specs import CAMERA_DELAY_S
+
 
 @dataclass
 class SimpleParams:
@@ -29,7 +31,7 @@ class SimpleParams:
     # --- stage 3: one memory ---
     memory_cm: float = 30.0            # a carried sample is forgotten after this much driving
     memory_weight: float = 0.5         # weight of a fresh carried sample (falls linearly to 0 at memory_cm)
-    delay_s: float = 0.15              # camera delay: the path is moved ahead by this much driving
+    delay_s: float = CAMERA_DELAY_S    # camera delay (measured): the path is moved ahead by this much driving
     # --- stage 4: control ---
     lookahead_cm: float = 12.0         # distance of the steering point from the camera
     lateral_accel_cm_s2: float = 20.0  # sideways acceleration limit on the path ahead
