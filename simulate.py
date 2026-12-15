@@ -18,6 +18,7 @@ import json
 import sys
 
 from core.car_link import RTSP_URL, CarCamera, CarLink
+from driver.choose import DRIVER_NAMES
 from driver.params import load_params
 from sim.params import load_sim_params
 from sim.run import _fail
@@ -37,6 +38,7 @@ def main(argv=None) -> int:
     ap.add_argument("--seed", type=int, default=None, help="seed for the randomness (default 0)")
     ap.add_argument("--record", action="store_true", help="save original video, overlay video and CSV")
     ap.add_argument("--out-dir", default="output", help="where recordings go (default: output)")
+    ap.add_argument("--driver", choices=DRIVER_NAMES, default="classic", help="classic (default) or simple (driver/simple/)")
     args = ap.parse_args(argv)
 
     if args.car and (args.track is not None or args.seed is not None or args.sim_params is not None):
@@ -58,7 +60,7 @@ def main(argv=None) -> int:
         from sim.picker import TrackPicker
 
         def make_session(name: str) -> Session:
-            return Session(name, sim, params, seed, args.out_dir, args.record)
+            return Session(name, sim, params, seed, args.out_dir, args.record, driver=args.driver)
 
         session = make_session(args.track) if args.track is not None else None
         broadcast.run_app(make_session, TrackPicker(), session=session)
@@ -70,7 +72,7 @@ def main(argv=None) -> int:
         if not camera.wait_first(FIRST_FRAME_WAIT_S):
             return _fail(f"no video from {RTSP_URL}. Is the computer on the car's WiFi?")
         link = CarLink().start()
-        broadcast.run_window(CarSession(camera, link, params, args.out_dir, args.record))
+        broadcast.run_window(CarSession(camera, link, params, args.out_dir, args.record, driver=args.driver))
     finally:
         camera.close()
     return 0

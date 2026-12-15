@@ -16,6 +16,7 @@ import os
 import sys
 from pathlib import Path
 
+from driver.choose import DRIVER_NAMES
 from driver.params import Params, load_params
 from sim.benchmark import benchmark_scenarios, markdown, run_benchmark, video_shares
 
@@ -33,28 +34,30 @@ def main(argv=None) -> int:
     ap.add_argument("--workers", type=int, default=os.cpu_count() or 1, help="parallel races")
     ap.add_argument("--seconds", type=float, default=None, help="race length (default 60)")
     ap.add_argument("--per-group", type=int, default=None, help="only the first N scenarios of each group")
+    ap.add_argument("--driver", choices=DRIVER_NAMES, default="classic", help="classic (default) or simple (driver/simple/)")
     args = ap.parse_args(argv)
     if args.workers < 1:
         return _fail("--workers must be at least 1")
 
-    sets = {"defaults": Params()}
+    label = "" if args.driver == "classic" else f" ({args.driver})"
+    sets = {"defaults" + label: Params()}
     try:
         for path in args.params:
-            sets[Path(path).name] = load_params(path)
+            sets[Path(path).name + label] = load_params(path)
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         return _fail(str(exc))
     folder = Path(args.videos) if args.videos else None
     videos = None
     try:
         if folder is not None:
-            videos = {name: video_shares(p, folder) for name, p in sets.items()}
+            videos = {name: video_shares(p, folder, args.driver) for name, p in sets.items()}
     except FileNotFoundError as exc:
         return _fail(str(exc))
 
     groups = benchmark_scenarios()
     if args.per_group is not None:
         groups = {g: s[:args.per_group] for g, s in groups.items()}
-    results = run_benchmark(sets, groups, args.workers, args.seconds)
+    results = run_benchmark(sets, groups, args.workers, args.seconds, driver=args.driver)
     text = markdown(results, videos)
     print(text)
     out = Path(args.out) if args.out else (Path(args.params[0]).with_name(Path(args.params[0]).stem + "_benchmark.md")

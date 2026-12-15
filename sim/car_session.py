@@ -22,7 +22,8 @@ import numpy as np
 
 from core import car_specs
 from core.controls import WHEEL_CENTER, Command
-from driver.driver import DriveResult, Driver
+from driver.choose import make_driver
+from driver.driver import DriveResult
 from driver.params import Params
 from driver.recording import Recorder
 from sim.params import SimParams
@@ -48,9 +49,10 @@ class CarSession:
     menu_items = CAR_MENU_ITEMS
 
     def __init__(self, camera, link, params: Optional[Params] = None, out_dir: str = "output",
-                 record: bool = False, clock: Callable[[], float] = time.monotonic):
+                 record: bool = False, clock: Callable[[], float] = time.monotonic, driver: str = "classic"):
         self.camera, self.link = camera, link
         self.params = params or Params()
+        self.driver_name = driver          # classic or simple (driver/choose.py)
         self.out_dir = out_dir
         self._clock = clock
         self.mode = "manual"
@@ -62,7 +64,7 @@ class CarSession:
         self._reset()
 
     def _reset(self) -> None:
-        self.driver = Driver(self.params, "car")
+        self.driver = make_driver(self.driver_name, self.params, "car")
         self.manual = ManualControl(SimParams())
         self.last: Optional[CarStep] = None
         self.wanted = Command.stop()

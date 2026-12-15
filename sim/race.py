@@ -26,7 +26,8 @@ from typing import Callable, Dict, List, Optional, Union
 import numpy as np
 
 from core.controls import Command
-from driver.driver import DriveResult, Driver
+from driver.choose import make_driver
+from driver.driver import DriveResult
 from driver.lane import Confidence
 from driver.params import Params
 from driver.recording import Recorder
@@ -75,7 +76,8 @@ class RaceResult:
 class Race:
     def __init__(self, track: Track, sim: Optional[SimParams] = None, params: Optional[Params] = None,
                  seed: int = 0, mode: str = "headless",
-                 control: Optional[Callable[[DriveResult], Union[Command, ManualCommand]]] = None):
+                 control: Optional[Callable[[DriveResult], Union[Command, ManualCommand]]] = None,
+                 driver: str = "classic"):
         if mode not in ("headless", "marshal"):
             raise ValueError(f"mode must be 'headless' or 'marshal', got {mode!r}")
         self.track = track
@@ -87,7 +89,7 @@ class Race:
         self.camera = Camera(self.sim, render_texture(track, self.sim.texture_px_per_cm, seed), rng)
         x, y, h = track.pose_at(0.0)
         self.car = Car(self.sim, CarState(x, y, h), rng)
-        self.driver = Driver(self.params, DRIVER_CAMERA)
+        self.driver = make_driver(driver, self.params, DRIVER_CAMERA)
 
         self.index = 0
         self._frames: deque = deque()

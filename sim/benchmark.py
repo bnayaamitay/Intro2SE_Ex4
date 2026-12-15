@@ -37,18 +37,18 @@ def benchmark_scenarios() -> Dict[str, List[Scenario]]:
 
 
 def _race(task) -> Summary:
-    params, scenario, seconds, mode = task
+    params, scenario, seconds, mode, driver = task
     try:
-        return run_scenario(params, scenario, seconds, mode)
+        return run_scenario(params, scenario, seconds, mode, driver)
     except Exception:                                 # a broken race counts as no progress
         return Summary(0.0, 0, None, 0.0, 1.0, None, 0, True, 0.0)
 
 
 def run_benchmark(param_sets: Dict[str, Params], groups: Dict[str, List[Scenario]], workers: int,
                   race_seconds: Optional[float] = None,
-                  mode: str = "headless") -> Dict[str, Dict[str, List[Summary]]]:
+                  mode: str = "headless", driver: str = "classic") -> Dict[str, Dict[str, List[Summary]]]:
     """results[set name][group] = the race summaries, in scenario order."""
-    tasks = [(name, g, (p, s, race_seconds, mode)) for name, p in param_sets.items()
+    tasks = [(name, g, (p, s, race_seconds, mode, driver)) for name, p in param_sets.items()
              for g, scen in groups.items() for s in scen]
     if workers > 1:
         with ProcessPoolExecutor(workers) as pool:
@@ -61,10 +61,10 @@ def run_benchmark(param_sets: Dict[str, Params], groups: Dict[str, List[Scenario
     return out
 
 
-def video_shares(params: Params, folder: Path) -> Dict[str, Dict[str, float]]:
+def video_shares(params: Params, folder: Path, driver: str = "classic") -> Dict[str, Dict[str, float]]:
     """Share of frames per confidence level on each reference video in folder."""
     import cv2
-    from driver.driver import Driver
+    from driver.choose import make_driver
     missing = [name for name, _ in REFERENCE_VIDEOS if not (folder / name).exists()]
     if missing:
         raise FileNotFoundError(f"reference videos not found in {folder}: {', '.join(missing)}")
@@ -72,12 +72,12 @@ def video_shares(params: Params, folder: Path) -> Dict[str, Dict[str, float]]:
     for name, camera in REFERENCE_VIDEOS:
         cap = cv2.VideoCapture(str(folder / name))
         fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-        driver, counts, n = Driver(params, camera), Counter(), 0
+        drv, counts, n = make_driver(driver, params, camera), Counter(), 0
         while True:
             ok, frame = cap.read()
             if not ok:
                 break
-            counts[driver.step(frame, n / fps).confidence.name] += 1
+            counts[drv.step(frame, n / fps).confidence.name] += 1
             n += 1
         out[name] = {k: counts[k] / max(n, 1) for k in ("BOTH_EDGES", "DASHES", "ONE_EDGE", "LOST")}
     return out

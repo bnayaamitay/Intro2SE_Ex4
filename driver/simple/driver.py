@@ -57,6 +57,12 @@ class SimpleDriver:
         self._last_path, self._last_forward_wheel = None, float(WHEEL_CENTER)
         self.last = Command(wheel=running.wheel, speed=max(0.0, running.speed))
 
+    def ran(self, cmd: Command) -> None:
+        """The command that really moved the car since the last frame. A replay of a recorded
+        drive calls this before each step, so the memory moves as the car did (the video
+        does not follow our own commands)."""
+        self.last = cmd
+
     # --- one frame ----------------------------------------------------------------------
 
     def step(self, frame: np.ndarray, t: float) -> DriveResult:
