@@ -40,6 +40,11 @@ def floor_to_pixel(x_cm: float, z_cm: float, mount: Mount, f_px: float, cx: floa
     return cx + f_px * X / Z, mount.horizon_row + (fy_px or f_px) * h_cm / Z
 
 
+def pinhole(lens: Optional[Lens]) -> Tuple[float, float, float, float]:
+    """(fx, fy, cx, cy) in the 640x360 frame: the lens's, or today's pinhole."""
+    return _pinhole(lens)[:4]
+
+
 def _pinhole(lens: Optional[Lens]) -> Tuple[float, float, float, float, Optional[Lens]]:
     """(fx, fy, cx, cy, lens scaled to the driver's frame) for a lens or today's pinhole."""
     if lens is None:

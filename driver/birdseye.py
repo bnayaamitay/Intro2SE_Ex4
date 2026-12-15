@@ -85,6 +85,10 @@ class BirdsEye:
         camera would see them; the same as bev_to_image without a lens)."""
         return self._apply(self._bev_to_img, points)
 
+    def pinhole_to_bev(self, points: np.ndarray) -> np.ndarray:
+        """(N, 2) undistorted pixels in the 640x360 frame -> (N, 2) BEV pixels."""
+        return self._apply(self._img_to_bev, points)
+
     def bev_to_image(self, points: np.ndarray) -> np.ndarray:
         """(N, 2) BEV pixels -> (N, 2) pixels in the 640x360 frame."""
         px = self.bev_to_pinhole(points)
@@ -95,7 +99,7 @@ class BirdsEye:
         px = np.asarray(points, dtype=np.float64).reshape(-1, 2)
         if self.lens is not None:
             px = self.lens.undistort(px)
-        return self._apply(self._img_to_bev, px)
+        return self.pinhole_to_bev(px)
 
     def forward_cm_to_row(self, forward_cm: float) -> float:
         """Forward distance from the camera's ground point -> BEV row."""

@@ -52,6 +52,7 @@ class SimpleDriver:
         self._dts: Deque[float] = deque(maxlen=9)
         self._last_path: Optional[Path] = None
         self._last_forward_wheel = float(WHEEL_CENTER)
+        self.last_points = Points.empty()
 
     def set_calibration(self, calibration: Calibration) -> None:
         """A new camera calibration (the lens, the mount): the bird's-eye view is rebuilt."""
@@ -85,6 +86,7 @@ class SimpleDriver:
         sp = self._sp_now()                     # this frame works with the width kept so far
         self.memory.advance(self.last, dt)                                    # stage 3
         points = find_points(bev, valid, self.params, sp, self.birdseye, self.memory.guide())   # 1
+        self.last_points = points                                             # for C (driver/mount.py)
         self.width.update(measure_width(points, sp))                          # counts from the next frame
         est, weight = center_estimates(points, sp)                            # stage 2
         cxy, cweight, cseen = self.memory.carried()

@@ -290,3 +290,65 @@ def test_a_notice_shows_for_a_few_seconds():
     assert s.notice == "hello"
     now[0] += 5.0
     assert s.notice is None
+
+
+# --- C: the mount from a straight road --------------------------------------------------------
+
+def _calibrate(s, cam, now, image, seconds=1.2, dt=0.05):
+    s.handle(Action.CALIBRATE)
+    for i in range(int(seconds / dt)):
+        now[0] += dt
+        feed(cam, now, 100 + i, image)
+        s.tick(Held())
+
+
+def test_c_calibrates_and_rebuilds_the_drivers_view():
+    from driver.camera import Mount
+    from tests.test_mount import road_frame
+    now = [0.0]
+    cam, link = FakeCamera(), FakeLink()
+    s = CarSession(cam, link, clock=lambda: now[0], driver="simple")
+    before = s.driver.birdseye
+    _calibrate(s, cam, now, road_frame(Mount(horizon_row=206.0)))
+    assert s.notice.startswith("Calibrated: pitch +")
+    assert abs(s.mount.horizon_row - 206.0) < 1.0
+    assert s.driver.birdseye is not before
+    assert all(c == Command.stop() for c in link.sent)
+    s.handle(Action.RESTART)
+    assert abs(s.mount.horizon_row - 206.0) < 1.0          # a restart keeps the mount
+
+
+def test_c_with_the_classic_driver_says_it_needs_the_simple_one():
+    s, cam, link, now = setup()
+    feed(cam, now, 0)
+    s.handle(Action.CALIBRATE)
+    assert "simple" in s.notice
+    from driver.camera import Mount
+    assert s.mount == Mount()
+
+
+def test_c_while_driving_is_refused_and_does_not_move_the_car():
+    from tests.test_mount import road_frame
+    now = [0.0]
+    cam, link = FakeCamera(), FakeLink()
+    s = CarSession(cam, link, clock=lambda: now[0], driver="simple")
+    feed(cam, now, 0, road_frame())
+    s.handle(Action.TOGGLE_MODE)                       # auto
+    s.tick(Held())
+    sent = len(link.sent)
+    s.handle(Action.CALIBRATE)
+    assert "still" in s.notice and s.mode == "auto"
+    assert len(link.sent) == sent                      # nothing sent by the key itself
+
+
+def test_the_car_stays_stopped_while_calibrating():
+    from tests.test_mount import road_frame
+    now = [0.0]
+    cam, link = FakeCamera(), FakeLink()
+    s = CarSession(cam, link, clock=lambda: now[0], driver="simple")
+    feed(cam, now, 0, road_frame())
+    s.handle(Action.CALIBRATE)
+    now[0] += 0.05
+    feed(cam, now, 1, road_frame())
+    s.tick(Held(faster=True))
+    assert link.sent[-1] == Command.stop()

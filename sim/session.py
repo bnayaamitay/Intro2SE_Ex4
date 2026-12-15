@@ -107,6 +107,7 @@ class Action(Enum):
     EMERGENCY_STOP = auto()
     TRACKS = auto()             # back to the track screen
     PUSH = auto()               # bump the car: turn it by 40-120 degrees, either way
+    CALIBRATE = auto()          # the real car: measure the camera's mount (driver/mount.py)
 
 
 # what still works while the menu is open

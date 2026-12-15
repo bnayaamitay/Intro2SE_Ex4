@@ -24,6 +24,7 @@ from core import car_specs
 from core.controls import WHEEL_CENTER, Command
 from core.lens import LENS_PATH, Lens, load_lens
 from driver.camera import Mount, car_calibration
+from driver.mount import MountCalibration
 from driver.choose import make_driver
 from driver.driver import DriveResult
 from driver.params import Params
@@ -92,6 +93,7 @@ class CarSession:
         self._start = self._clock()
         self._seen: Optional[int] = None
         self._count = 0
+        self._calibration: Optional[MountCalibration] = None    # C: a second of frames
 
     # --- state read by the window ---------------------------------------------
 
@@ -142,7 +144,9 @@ class CarSession:
         if self._w_blocked:
             self._w_blocked = held.faster
             held = replace(held, faster=False)
-        if self.paused or self.menu_open or self.no_video:
+        if self._calibration is not None:
+            self._calibrate_step(step)
+        if self.paused or self.menu_open or self.no_video or self._calibration is not None:
             self.wanted = Command.stop()
         elif self.mode == "manual":
             m = self.manual.update(held)
@@ -156,6 +160,35 @@ class CarSession:
         if step is not None and self.recording:
             self._record(step)
         return step
+
+    # --- C: the camera's mount ---------------------------------------------------------
+
+    def _start_calibration(self) -> None:
+        if not hasattr(self.driver, "last_points"):
+            self.show("C needs the simple driver (--driver simple)")
+        elif self.mode != "manual" or self.wanted.speed != 0:
+            self.show("Not calibrated: stop the car first (Manual, standing still)")
+        elif self._calibration is None:
+            self._calibration = MountCalibration(self.driver.birdseye, self.params, self.lens, self.mount)
+            self.show("Calibrating: keep the car still", seconds=1.5)
+
+    def _calibrate_step(self, step: Optional[CarStep]) -> None:
+        cal = self._calibration
+        if step is not None:
+            cal.add(self.driver.last_points, step.t)
+        if not cal.done(self.clock):
+            return
+        self._calibration = None
+        result = cal.result()
+        if result.ok:
+            self.mount = result.mount
+            self.driver.set_calibration(car_calibration(self.mount, self.lens))
+            self.driver.forget_motion(Command.stop())        # its memory was seen through the old view
+            self.show(result.reason)
+        else:
+            self.show(f"Not calibrated: {result.reason}")
+        print(f"[{time.strftime('%H:%M:%S')}] {self.notice} (horizon row {self.mount.horizon_row:.1f}, "
+              f"yaw {self.mount.yaw_deg:+.2f} deg)")
 
     def _to_manual_at_rest(self) -> None:
         self.mode = "manual"
@@ -225,6 +258,8 @@ class CarSession:
                 self._stop_recording()
             else:
                 self._want_record = True
+        elif action == Action.CALIBRATE:
+            self._start_calibration()
         elif action == Action.TOGGLE_PAUSE:
             self.paused = not self.paused
             if not self.paused:
