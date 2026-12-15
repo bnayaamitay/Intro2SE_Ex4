@@ -41,3 +41,16 @@ def test_with_a_lens_its_focal_length_and_centre_are_used():
 def test_pitch_is_shown_from_the_horizon_row():
     assert pitch_deg(Mount(horizon_row=180.0)) == pytest.approx(0.0)
     assert pitch_deg(Mount(horizon_row=180.0 + F * math.tan(math.radians(2.0)))) == pytest.approx(2.0, abs=1e-6)
+
+
+def test_a_camera_file_round_trips(tmp_path):
+    from driver.camera import load_camera, save_camera
+    K = np.array([[610.0, 0, 640.0], [0, 610.0, 360.0], [0, 0, 1]])
+    lens = Lens((1280, 720), K, np.array([-0.3, 0.1, 0, 0, 0]), 0.4)
+    path = tmp_path / "car_x_camera.json"
+    save_camera(path, Mount(horizon_row=204.5, yaw_deg=-1.25), lens)
+    mount, back = load_camera(path)
+    assert mount == Mount(horizon_row=204.5, yaw_deg=-1.25)
+    assert np.allclose(back.K, K) and back.size == (1280, 720)
+    save_camera(path, Mount(), None)
+    assert load_camera(path) == (Mount(), None)

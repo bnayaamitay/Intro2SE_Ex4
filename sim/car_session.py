@@ -23,7 +23,7 @@ import numpy as np
 from core import car_specs
 from core.controls import WHEEL_CENTER, Command
 from core.lens import LENS_PATH, Lens, load_lens
-from driver.camera import Mount, car_calibration
+from driver.camera import Mount, car_calibration, save_camera
 from driver.mount import MountCalibration
 from driver.choose import make_driver
 from driver.driver import DriveResult
@@ -184,11 +184,17 @@ class CarSession:
             self.mount = result.mount
             self.driver.set_calibration(car_calibration(self.mount, self.lens))
             self.driver.forget_motion(Command.stop())        # its memory was seen through the old view
+            self._save_camera()
             self.show(result.reason)
         else:
             self.show(f"Not calibrated: {result.reason}")
         print(f"[{time.strftime('%H:%M:%S')}] {self.notice} (horizon row {self.mount.horizon_row:.1f}, "
               f"yaw {self.mount.yaw_deg:+.2f} deg)")
+
+    def _save_camera(self) -> None:
+        """The camera next to the recording (car_X_camera.json), for its replays."""
+        if self._recorder is not None:
+            save_camera(Path(self.out_dir) / f"{self._rec_stem}_camera.json", self.mount, self.lens)
 
     def _to_manual_at_rest(self) -> None:
         self.mode = "manual"
@@ -206,6 +212,8 @@ class CarSession:
                 stem = f"{base}_{n}"
             self._recorder = Recorder(self.out_dir, stem, car_specs.VIDEO_FPS, (w, h), original=True)
             self._rec_size = (w, h)
+            self._rec_stem = stem
+            self._save_camera()
         result = replace(step.result, command=self.wanted)
         image = step.frame
         if (w, h) != self._rec_size:                 # the stream changed size: keep the recording's

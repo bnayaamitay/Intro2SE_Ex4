@@ -15,13 +15,15 @@ four image points that driver/birdseye.py turns into its homography.
 
 from __future__ import annotations
 
+import json
 import math
+from pathlib import Path
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Union
 
 from core import car_specs
 from core.controls import FRAME_HEIGHT, FRAME_WIDTH
-from core.lens import Lens
+from core.lens import Lens, lens_from_dict, lens_to_dict
 from driver.params import A4_LENGTH_CM, A4_WIDTH_CM, Calibration
 
 
@@ -71,3 +73,22 @@ def pitch_deg(mount: Mount, lens: Optional[Lens] = None) -> float:
     """The mount's pitch as an angle (+ = looks down), for display: from the horizon row."""
     _, fy, _, cy, _ = _pinhole(lens)
     return math.degrees(math.atan((mount.horizon_row - cy) / fy))
+
+
+def save_camera(path: Union[str, Path], mount: Mount, lens: Optional[Lens]) -> None:
+    """The camera a run drove with (its mount and the lens at full size), so a replay of its
+    recording sees through the same camera."""
+    data = {"horizon_row": mount.horizon_row, "yaw_deg": mount.yaw_deg,
+            "lens": None if lens is None else lens_to_dict(lens)}
+    Path(path).write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def load_camera(path: Union[str, Path]) -> Tuple[Mount, Optional[Lens]]:
+    """A camera file's mount and lens; ValueError naming the file when it is damaged."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        mount = Mount(float(data["horizon_row"]), float(data["yaw_deg"]))
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ValueError(f"damaged camera file {path}: {exc}") from exc
+    lens = None if data.get("lens") is None else lens_from_dict(data["lens"], str(path))
+    return mount, lens

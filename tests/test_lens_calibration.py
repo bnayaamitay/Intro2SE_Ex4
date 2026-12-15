@@ -92,3 +92,26 @@ def test_a_tilted_board_is_found_and_refined():
 def test_no_board_no_corners():
     from tools.lens_calibration import find_board
     assert find_board(np.full((720, 1280), 128, np.uint8)) is None
+
+
+def test_corners_covered_needs_all_four():
+    p = ViewPicker(SIZE)
+    for x, y in ((10, 10), (1200, 10), (10, 650)):
+        p.add(np.array([[x, y], [x + 30, y], [x, y + 30], [x + 30, y + 30]], np.float32))
+    assert not p.corners_covered
+    p.add(np.array([[1200, 650], [1230, 650], [1200, 680], [1230, 680]], np.float32))
+    assert p.corners_covered
+
+
+def test_not_saved_without_the_corners_or_with_a_bad_lens():
+    from core.lens import Lens
+    from tools.lens_calibration import save_problem
+    good = Lens(SIZE, K.copy(), DIST.copy(), 0.4)
+    folding = Lens(SIZE, np.array([[300.0, 0, 640], [0, 300.0, 360], [0, 0, 1]]),
+                   np.array([-0.35, 0.15, 0, 0, -0.03]), 0.4)
+    p = ViewPicker(SIZE)
+    assert "corner" in save_problem(good, p)
+    p.covered[:] = True
+    assert save_problem(good, p) is None
+    assert "turns back" in save_problem(folding, p)
+    assert "error" in save_problem(Lens(SIZE, K.copy(), DIST.copy(), 1.5), p)

@@ -9,8 +9,10 @@ WiFi. The screen shows a chessboard. Hold the car so its camera sees the whole b
 move it slowly: near (about 15 cm) and far (about 40 cm), the board in the middle and in each
 corner of the picture, and tilted to each side. A view is kept when the board stands still
 for two frames and differs from the views kept so far; the top line counts them and shows
-which parts of the picture are covered. After 15 views (or ENTER with at least 10) it
-computes the lens and saves it to core/camera_lens.json when the error is under 1 px.
+which parts of the picture are covered. After 15 views with the board seen in all four
+corners of the picture (or ENTER with at least 10) it computes the lens and saves it to
+core/camera_lens.json when the error is under 1 px, the corners were covered and the lens
+does not turn back inside the picture.
 Keys: ENTER finishes, ESC or Q quits without saving.
 """
 
@@ -96,6 +98,22 @@ class ViewPicker:
         self.covered[rows, cols] = True
         return True
 
+    @property
+    def corners_covered(self) -> bool:
+        """The board was seen in all four corners of the picture, where the lens bends most."""
+        c = self.covered
+        return bool(c[0, 0] and c[0, -1] and c[-1, 0] and c[-1, -1])
+
+
+def save_problem(lens: Lens, picker: ViewPicker) -> Optional[str]:
+    """Why the measured lens must not be saved (None when it may)."""
+    if lens.rms_px >= MAX_RMS_PX:
+        return (f"error {lens.rms_px:.2f} px is not under {MAX_RMS_PX:.0f} px. Move slower and keep "
+                "the whole board in the picture")
+    if not picker.corners_covered:
+        return "the board was not seen in all four corners of the picture. Reach each corner"
+    return lens.problem()
+
 
 def calibrate(views: Sequence[np.ndarray], size: Tuple[int, int], pattern: Tuple[int, int] = PATTERN) -> Lens:
     """The lens from the board's views (each the inner corners in raw pixels)."""
@@ -171,7 +189,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     cv2.namedWindow(name, cv2.WINDOW_NORMAL)
     cv2.setWindowProperty(name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
     picker: Optional[ViewPicker] = None
-    seen, previous, flash_until, finish = -1, None, 0, False
+    seen, previous, flash_until = -1, None, 0
     try:
         while True:
             f = camera.latest()
@@ -188,13 +206,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 previous = corners
             n = len(picker.views) if picker else 0
             line = f"views {n}/{VIEWS_DONE}" + (f", ENTER to finish" if n >= VIEWS_MIN else "") + ", ESC to quit"
+            if picker is not None and n >= VIEWS_DONE and not picker.corners_covered:
+                line = f"views {n}: now reach the picture's corners (grey squares), ESC to quit"
             cv2.imshow(name, _status(board, picker or ViewPicker((1, 1)), line, seen < flash_until))
             key = cv2.waitKey(1) & 0xFF
             if key in (27, ord("q")):
                 print("stopped: nothing saved")
                 return 1
-            if n >= VIEWS_DONE or (key == 13 and n >= VIEWS_MIN):
-                finish = True
+            corners = picker is not None and picker.corners_covered
+            if (n >= VIEWS_DONE and corners) or (key == 13 and n >= VIEWS_MIN):
                 break
     finally:
         camera.close()
@@ -204,13 +224,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print(f"{len(picker.views)} views at {picker.size[0]}x{picker.size[1]}: rms {lens.rms_px:.2f} px, "
           f"f {lens.K[0, 0]:.1f} px, centre ({lens.K[0, 2]:.0f}, {lens.K[1, 2]:.0f}), k1 {lens.dist[0]:+.3f}, "
           f"k2 {lens.dist[1]:+.3f}; covered {int(picker.covered.sum())}/{picker.covered.size} parts of the picture")
-    if lens.rms_px >= MAX_RMS_PX:
-        print(f"error {lens.rms_px:.2f} px is not under {MAX_RMS_PX:.0f} px: not saved. Move slower, keep the "
-              "whole board in the picture, and try again.")
+    problem = save_problem(lens, picker)
+    if problem:
+        print(f"not saved: {problem}, and try again.")
         return 1
     save_lens(lens, args.out)
     print(f"saved to {args.out}")
-    return 0 if finish else 1
+    return 0
 
 
 if __name__ == "__main__":

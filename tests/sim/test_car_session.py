@@ -352,3 +352,26 @@ def test_the_car_stays_stopped_while_calibrating():
     feed(cam, now, 1, road_frame())
     s.tick(Held(faster=True))
     assert link.sent[-1] == Command.stop()
+
+
+def test_a_recording_keeps_its_camera_next_to_it(tmp_path):
+    from driver.camera import load_camera
+    from tests.test_mount import road_frame
+    now = [0.0]
+    cam, link = FakeCamera(), FakeLink()
+    s = CarSession(cam, link, out_dir=str(tmp_path), record=True, clock=lambda: now[0], driver="simple",
+                   lens=_lens())
+    feed(cam, now, 0, road_frame())
+    s.tick(Held())
+    path = next(tmp_path.glob("car_*_camera.json"))
+    mount, lens = load_camera(path)
+    assert mount.horizon_row == 199.0 and lens is not None
+    s2 = CarSession(cam, link, out_dir=str(tmp_path / "b"), record=True, clock=lambda: now[0], driver="simple")
+    (tmp_path / "b").mkdir()
+    feed(cam, now, 1, road_frame())
+    s2.tick(Held())
+    from driver.camera import Mount
+    _calibrate(s2, cam, now, road_frame(Mount(horizon_row=206.0)))
+    s2._stop_recording()
+    mount, lens = load_camera(next((tmp_path / "b").glob("car_*_camera.json")))
+    assert abs(mount.horizon_row - 206.0) < 1.0 and lens is None

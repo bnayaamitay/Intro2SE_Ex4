@@ -98,7 +98,10 @@ def test_image_to_bev_undoes_bev_to_image_with_a_lens():
     from driver.params import Params as P
     b = BirdsEye(P(), car_calibration(lens=_lens()))
     p = _bev_points(b)
-    np.testing.assert_allclose(b.image_to_bev(b.bev_to_image(p)), p, atol=0.05)
+    px = b.bev_to_image(p)
+    seen = (px[:, 0] >= 0) & (px[:, 0] < 640) & (px[:, 1] >= 0) & (px[:, 1] < 360)   # in the picture
+    assert seen.sum() > 20
+    np.testing.assert_allclose(b.image_to_bev(px[seen]), p[seen], atol=0.05)
 
 
 def test_floor_beyond_the_lens_field_is_invalid():
