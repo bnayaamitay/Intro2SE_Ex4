@@ -645,6 +645,7 @@ class LaneFinder:
         cm = self._forward_of(k * c0 + c, h)
 
         step = 0.1 * W
+        TOWARD = -1.0                           # goes_on: the line comes toward the car on that side
 
         def goes_on(sign: float) -> float:
             """The share of the rays past the lane on that side that carry the line across on:
@@ -663,11 +664,27 @@ class LaneFinder:
                 lx, ly, on = x, y, on + 1
             # rows grow toward the car: ly > ey = the line comes nearer out on this side
             if on and math.degrees(math.atan2(ly - ey, abs(lx - ex))) > p.corner_side_toward_deg:
-                return 0.0
+                return TOWARD
             return on / len(xs)
+
+        def closed(sign: float) -> bool:
+            """The line across bends, at its end on that side, into an edge coming toward the
+            car (the outer edge of a corner the other way): edge pixels in most rows from 1 to
+            4 cm nearer than the line's end, within 0.3 W out from it."""
+            ex, ey = pts[int(np.argmax(sign * pts[:, 0]))]
+            xa, xb = sorted((int(round(ex)), int(round(ex + sign * 0.3 * W))))
+            xa, xb = max(0, xa), min(w - 1, xb)
+            ya, yb = int(round(ey + self.ppc)), min(h - 1, int(round(ey + 4 * self.ppc)))
+            if xb <= xa or yb <= ya:
+                return False
+            return float(np.mean(seen[ya:yb + 1, xa:xb + 1].any(axis=1))) >= 0.6
 
         left, right = goes_on(-1.0), goes_on(1.0)
         side = -1 if left >= 0.6 and right <= 0.3 else 1 if right >= 0.6 and left <= 0.3 else 0
+        if side == 0:                           # the line fades on the open side (far, blurred):
+            for s, near, far in ((-1, right, left), (1, left, right)):   # the outer edge says it
+                if 0 <= far <= 0.3 and near <= 0.3 and closed(-s) and not closed(s):
+                    side = s
         return cm, side
 
     def _find(self, bev: np.ndarray, valid: np.ndarray) -> LaneEstimate:

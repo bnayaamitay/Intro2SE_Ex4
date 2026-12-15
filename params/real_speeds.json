@@ -35,7 +35,7 @@
   "corner_done_out_cm": 10.0,
   "corner_done_out_s": 5.0,
   "corner_turn_left_cm": 16.0,
-  "corner_out_right_cm": 5.0,
+  "corner_out_right_cm": 3.0,
   "corner_pre_right_wheel": 10.0,
   "corner_done_confidence": 2,
   "corner_done_line_cm": 14.0,

@@ -115,3 +115,15 @@ def test_steers_at_most_out_wheel_away_before_a_right_corner():
     c, t = warm(p)
     cmds, _ = drive(c, [lane(x_cm=-3.0)] * 3, t)
     assert cmds[-1].wheel < 40.0                         # no corner in sight: no limit
+
+
+def test_moving_out_before_a_right_corner_is_not_a_tight_turn():
+    # on the real mat (car_20261215_144231) the wheel held at the out limit counted as a
+    # tight turn; the turn memory then ramped it to full left and the car left the mat
+    p = params(**AIM, corner_out_right_wheel=15.0, turn_commit_wheel=15.0)
+    c, t = warm(p)
+    lanes = [lane(x_cm=-3.0, corner_cm=24.0 - 0.1 * i, side=1) for i in range(60)]
+    lanes += [lane(Confidence.ONE_EDGE, x_cm=1.0, corner_cm=17.0, side=1)] * 10
+    cmds, _ = drive(c, lanes, t)
+    assert c.turn_since is None
+    assert all(m.wheel >= 35.0 - 1e-9 for m in cmds)

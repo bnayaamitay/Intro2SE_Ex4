@@ -608,6 +608,8 @@ class Controller:
         tight = abs(wheel - WHEEL_CENTER) >= self.p.turn_commit_wheel
         if self.p.wide_line and lane.bend * (wheel - WHEEL_CENTER) < 0:
             tight = False                               # steering out before the turn: not the turn
+        if right_ahead:
+            tight = False                               # the way into a corner turn: the turn does the turning
         same_side = (wheel - WHEEL_CENTER) * (self.last.wheel - WHEEL_CENTER) > 0
         self.tight_frames = self.tight_frames + 1 if tight and same_side else int(tight)
         self.last = Command(wheel=wheel, speed=speed)

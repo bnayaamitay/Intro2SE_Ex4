@@ -360,3 +360,24 @@ def test_a_doubt_from_before_the_turn_does_not_hold_it():
     assert c.in_corner
     drive(c, [lane(Confidence.ONE_EDGE)] * (int(CP.corner_min_s / DT) + 5), t)
     assert not c.in_corner
+
+
+def faded_corner(p, side, round_cm=0.0):
+    """A corner on a mat whose line across fades out past the lane on the corner's side (far
+    and blurred on the real mat, car_20261215_150044): only the outer edge, bending into
+    the line across, says which way the road goes."""
+    img = corner_view(p, side=side, across_cm=40.0, floor=SURFACE, round_cm=round_cm)
+    ppc, w = p.bev_px_per_cm, img.shape[1]
+    x = int(round(w / 2 + side * (W_CM / 2 + 1.0) * ppc))
+    if side > 0:
+        img[:, x:] = SURFACE
+    else:
+        img[:, :x] = SURFACE
+    return img
+
+
+def test_side_from_the_outer_edge_when_the_line_fades_on_the_open_side():
+    for side in (-1, 1):
+        for r in (0.0, 10.0):
+            est = find(ON, faded_corner(ON, side, round_cm=r))
+            assert est.corner_cm is not None and est.corner_side == side, (side, r)
