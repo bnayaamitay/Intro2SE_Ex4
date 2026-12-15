@@ -583,6 +583,11 @@ boards it crawls), so the defaults need re-tuning for the real car. The real-car
 real car does. Most of those exits are in corner turns that start before the inner corner of the bend
 and cut it.
 
+On the new A0 and board shapes (`--groups random board`, same settings, 2026-12-15) the
+real-car settings lap every race: 1.42 laps a race and 0.46 exits per lap on the A0 tracks,
+1.81 laps and 1.0 exit per lap on the boards. The defaults barely move there either (0.15
+and 0.12 laps a race).
+
 `--workers` is the number of races run in parallel. Each one is a full process, so keep it
 well below the number of CPU cores: on a laptop, 4 is safe. A full tuner run (200
 candidates) takes about 3 hours with 4 workers.
