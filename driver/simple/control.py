@@ -25,13 +25,14 @@ FLAT = 1e-6     # 1/cm: no curvature limit below this
 
 
 def target_point(samples: np.ndarray, lookahead_cm: float) -> Optional[Tuple[float, float]]:
-    """The first sample (near to far) at least lookahead_cm from the camera; else the
-    farthest one; None when there are none."""
+    """The first sample (near to far) ahead of the camera and at least lookahead_cm from
+    it; else the farthest ahead; None when there are none. A path moved ahead by the camera
+    delay reaches behind the camera, where points lookahead_cm away must not count."""
     if len(samples) == 0:
         return None
     dist = np.hypot(samples[:, 0], samples[:, 1])
-    far = np.flatnonzero(dist >= lookahead_cm)
-    k = int(far[0]) if len(far) else int(np.argmax(dist))
+    far = np.flatnonzero((dist >= lookahead_cm) & (samples[:, 1] > 0))
+    k = int(far[0]) if len(far) else int(np.argmax(samples[:, 1]))
     return float(samples[k, 0]), float(samples[k, 1])
 
 

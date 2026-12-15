@@ -32,6 +32,20 @@ def test_target_falls_back_to_the_farthest():
     assert target_point(_line(9).samples(), SP.lookahead_cm) == pytest.approx((0.0, 9.0))
 
 
+def test_the_target_is_never_behind_the_car():
+    # a remembered path moved ahead by the camera delay reaches far behind the camera
+    ys = np.linspace(-20.0, 30.0, 101)
+    samples = np.stack([np.zeros_like(ys), ys], axis=1)
+    x, y = target_point(samples, SP.lookahead_cm)
+    assert y == pytest.approx(12.0, abs=0.5)
+
+
+def test_a_path_only_behind_falls_back_to_its_farthest_point_ahead():
+    ys = np.linspace(-20.0, 3.0, 47)
+    samples = np.stack([np.zeros_like(ys), ys], axis=1)
+    assert target_point(samples, SP.lookahead_cm) == pytest.approx((0.0, 3.0))
+
+
 def test_no_samples_no_target():
     assert target_point(np.zeros((0, 2)), SP.lookahead_cm) is None
 
