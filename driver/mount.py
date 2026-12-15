@@ -1,10 +1,11 @@
 """
 C: the camera's mount (horizon row and yaw) from a straight road, at the start of a run.
 
-The car stands centred and straight on a straight section. For a second, each frame's typed
-points (left edge, right edge, dashes; the simple driver's stage 1) are mapped back to
-undistorted frame pixels, where the road's lines are straight and meet at one point, the
-vanishing point straight ahead. Its row is the horizon row; its column gives the yaw
+The car stands centred and straight on a straight section. For a second, each frame's line
+points (the simple driver's stage 1) are grouped into lines by where they lie across the road
+(not by their labels, which on the real mat are not always right: the edges come out as
+dashes at times), mapped back to undistorted frame pixels, where the road's lines are
+straight and meet at one point, the vanishing point straight ahead. Its row is the horizon row; its column gives the yaw
 (driver/camera.py: u = cx - f tan(yaw)). The result is refused, keeping the mount as it was,
 when it cannot be trusted (see MountCalibration.result).
 """
@@ -23,7 +24,7 @@ from driver.birdseye import BirdsEye
 from driver.camera import Mount, car_calibration, pinhole, pitch_deg
 from driver.params import Params
 from driver.simple.path import bev_to_cm, cm_to_bev
-from driver.simple.points import DASH, LEFT, RIGHT, Points
+from driver.simple.points import Points
 
 MIN_LINE_ROWS = 40.0        # a line counts when its points span this many rows
 STILL_PX = 3.0              # the vanishing point stays this close to its median...
@@ -32,6 +33,19 @@ MAX_DEG = 3.0               # farther than this from the measured mount: refused
 WIDTH_CM = (9.0, 15.0)      # the road's width after calibration, at WIDTH_AT_CM ahead
 WIDTH_AT_CM = 15.0
 PARALLEL_DEG = 3.0          # the two edges after calibration
+GAP_CM = 2.0                # points this far apart across the road belong to different lines
+MIN_LINE_POINTS = 5
+HALF_WIDTH_CM = (4.5, 7.5)  # two lines this far apart: an edge and the dashes (half a road)
+
+
+def group_lines(xy: np.ndarray) -> List[np.ndarray]:
+    """The points (N, 2 cm) split into lines, left to right: sorted across the road, a gap
+    of GAP_CM starts a new line. Groups of fewer than MIN_LINE_POINTS are dropped."""
+    if len(xy) == 0:
+        return []
+    xy = xy[np.argsort(xy[:, 0])]
+    cuts = np.flatnonzero(np.diff(xy[:, 0]) > GAP_CM) + 1
+    return [g for g in np.split(xy, cuts) if len(g) >= MIN_LINE_POINTS]
 
 
 def _fit(px: np.ndarray) -> Optional[Tuple[np.ndarray, float]]:
@@ -78,20 +92,18 @@ class MountCalibration:
         self._t0: Optional[float] = None
         self._frames = 0
         self._vps: List[Tuple[float, float]] = []
-        self._last_lines: Optional[dict] = None
+        self._last_lines: Optional[List[np.ndarray]] = None
 
     def add(self, points: Points, t: float) -> None:
         if self._t0 is None:
             self._t0 = t
         self._frames += 1
-        lines = {}
-        for kind in (LEFT, RIGHT, DASH):
-            xy = points.xy[points.kind == kind]
-            if len(xy) >= 2:
-                px = self.birdseye.bev_to_pinhole(cm_to_bev(self.birdseye, xy))
-                if _fit(px) is not None:
-                    lines[kind] = px
-        vp = vanishing_point(list(lines.values()))
+        lines = []
+        for xy in group_lines(points.xy):
+            px = self.birdseye.bev_to_pinhole(cm_to_bev(self.birdseye, xy))
+            if _fit(px) is not None:
+                lines.append(px)
+        vp = vanishing_point(lines)
         if vp is not None:
             self._vps.append(vp)
             self._last_lines = lines
@@ -122,22 +134,21 @@ class MountCalibration:
 
     def _check_road(self, mount: Mount) -> Optional[str]:
         """Why the road seen through the new mount is not a straight road of the mat's width
-        (None when it is)."""
+        (None when it is). Its lines, left to right: the outer two are its edges when there
+        are three or more; two lines are the edges, or an edge and the dashes (half a road)."""
         be = BirdsEye(self.params, car_calibration(mount, self.lens))
-        fits = {}
-        for kind, px in self._last_lines.items():
+        fits = []
+        for px in self._last_lines:
             xy = bev_to_cm(be, be.pinhole_to_bev(px))
             b, a = np.polyfit(xy[:, 1], xy[:, 0], 1)          # lateral = a + b forward
-            fits[kind] = (a, b)
-        at = lambda kind: fits[kind][0] + fits[kind][1] * WIDTH_AT_CM
-        if LEFT in fits and RIGHT in fits:
-            turn = abs(math.degrees(math.atan(fits[LEFT][1]) - math.atan(fits[RIGHT][1])))
-            if turn > PARALLEL_DEG:
-                return f"the edges come out {turn:.1f} deg apart, not parallel"
-            width = at(RIGHT) - at(LEFT)
-        else:
-            edge = LEFT if LEFT in fits else RIGHT
-            width = 2 * abs(at(edge) - at(DASH))
+            fits.append((a, b))
+        fits.sort(key=lambda f: f[0] + f[1] * WIDTH_AT_CM)
+        (a0, b0), (a1, b1) = fits[0], fits[-1]
+        turn = abs(math.degrees(math.atan(b0) - math.atan(b1)))
+        if turn > PARALLEL_DEG:
+            return f"the road's lines come out {turn:.1f} deg apart, not parallel"
+        apart = (a1 + b1 * WIDTH_AT_CM) - (a0 + b0 * WIDTH_AT_CM)
+        width = 2 * apart if len(fits) == 2 and HALF_WIDTH_CM[0] <= apart <= HALF_WIDTH_CM[1] else apart
         if not WIDTH_CM[0] <= width <= WIDTH_CM[1]:
             return f"the road comes out {width:.1f} cm wide, not {WIDTH_CM[0]:.0f}-{WIDTH_CM[1]:.0f} cm"
         return None

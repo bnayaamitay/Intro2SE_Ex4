@@ -25,14 +25,20 @@ def road_frame(mount=Mount(), width_cm=12.0, **kw):
     return img
 
 
-def measure(frames, seconds=1.0, dt=0.05):
-    """Drive the simple driver (default calibration) on the frames, feeding each frame's points."""
+def measure(frames, seconds=1.0, dt=0.05, all_dashes=False):
+    """Drive the simple driver (default calibration) on the frames, feeding each frame's points.
+    all_dashes: every point labelled a dash, as stage 1 does on the real mat at times."""
+    from dataclasses import replace
+    from driver.simple.points import DASH
     d = SimpleDriver(P, "car")
     cal = MountCalibration(d.birdseye, P)
     t = 0.0
     for img in frames:
         d.step(img, t)
-        cal.add(d.last_points, t)
+        pts = d.last_points
+        if all_dashes:
+            pts = replace(pts, kind=np.full_like(pts.kind, DASH))
+        cal.add(pts, t)
         t += dt
     assert cal.done(t + seconds)
     return cal.result()
@@ -100,3 +106,16 @@ def test_not_done_before_its_second():
     d.step(road_frame(), 0.0)
     cal.add(d.last_points, 0.0)
     assert not cal.done(0.5) and cal.done(1.0)
+
+
+def test_lines_are_told_apart_by_place_not_by_label():
+    r = measure([road_frame(Mount(horizon_row=205.0, yaw_deg=-1.0))] * 20, all_dashes=True)
+    assert r.ok, r.reason
+    assert r.mount.horizon_row == pytest.approx(205.0, abs=1.0)
+    assert r.mount.yaw_deg == pytest.approx(-1.0, abs=0.3)
+
+
+def test_a_road_too_wide_is_refused_whatever_the_labels():
+    r = measure([road_frame(Mount(horizon_row=203.0), width_cm=20.0)] * 20, all_dashes=True)
+    assert not r.ok and "wide" in r.reason
+
