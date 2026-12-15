@@ -22,7 +22,7 @@ import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 import pygame  # noqa: E402
 
-from driver.overlay import draw_center  # noqa: E402
+from driver.overlay import draw_center, state_text  # noqa: E402
 from sim.picker import TrackPicker  # noqa: E402
 from sim.look import (ASPHALT, BASE_SIZE, BUTTON_LIFT, BUTTON_LIGHT, BUTTON_LIGHT_DARK, BUTTON_LIGHT_ON,  # noqa: E402
                       CURB, FONTS, INK, LANE, MIN_SIZE, MUTED, PANEL, PANEL_2, SUPERSAMPLE, WHITE, Hover,
@@ -182,8 +182,8 @@ def _draw_camera(screen: pygame.Surface, session: Session) -> None:
 
 
 def _top_texts(session) -> List[str]:
-    """The chips along the top: lap, best lap, exits, race clock and confidence (the real
-    car: clock, video age and confidence)."""
+    """The chips along the top: lap, best lap, exits, race clock and the driver's state (the
+    real car: clock, video age and state)."""
     if session.has_track:
         best = session.best_lap
         texts = [f"Lap {session.race.laps + 1}", f"Best {best:.1f} s" if best is not None else "Best -",
@@ -193,7 +193,7 @@ def _top_texts(session) -> List[str]:
         texts = [f"{int(session.clock // 60)}:{session.clock % 60:04.1f}",
                  f"VIDEO {age:.2f} s" if age is not None else "VIDEO -"]
     if session.last is not None:
-        texts.append(session.last.result.confidence.name)
+        texts.append(state_text(session.last.result))
     return texts
 
 
