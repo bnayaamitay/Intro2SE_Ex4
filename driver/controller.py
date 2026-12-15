@@ -115,6 +115,7 @@ class Controller:
         self.corner_side = 0        # -1 left, +1 right: the side of the corner turn
         self._corner_done = 0       # frames in a row with the road straight ahead during a corner turn
         self._corner_end_t: Optional[float] = None   # when the last corner turn ended
+        self._corner_end_side = 0   # and to which side it went
         self._corner_near_t: Optional[float] = None   # when a line across was last seen within corner_slow_cm
         self._seen_side = 0         # the side of the last corner seen with one, and when
         self._seen_side_t = 0.0
@@ -502,37 +503,51 @@ class Controller:
         return cmd
 
     def _corner(self, lane: LaneEstimate, t: float) -> Optional[Command]:
-        """A sharp corner: at corner_turn_cm (not within corner_rest_s of the last turn), full
-        lock to its side (the side seen last, up to corner_side_keep_s ago) until, for
-        corner_done_frames in a row, a lane is seen near and straight ahead with no line
-        across it (between corner_min_s and corner_max_s); "near" is at most corner_done_cm
-        into the turn and corner_done_out_cm to its outer side (the car ended on the inner side;
-        only after corner_done_out_s).
+        """A sharp corner: at corner_turn_cm (a left one at corner_turn_left_cm, when set; not
+        within corner_rest_s of the last turn, or of the last turn to the same side with
+        corner_rest_same_side), full lock to its side (the side seen last, up to
+        corner_side_keep_s ago) until, for corner_done_frames in a row, a lane at least
+        corner_done_confidence sure is seen near and straight ahead with no line across it
+        nearer than corner_done_line_cm (any, when 0) (between corner_min_s and corner_max_s);
+        "near" is at most corner_done_cm into the turn and corner_done_out_cm to its outer side
+        (the car ended on the inner side; only after corner_done_out_s).
         The command while turning, or None (no corner turn now)."""
         p = self.p
         if self.corner_since is None:
             if lane.corner_cm is not None and lane.corner_side != 0:
                 self._seen_side, self._seen_side_t = lane.corner_side, t
             side = self._seen_side if t - self._seen_side_t <= p.corner_side_keep_s else 0
-            if lane.corner_cm is None or side == 0 or lane.corner_cm > p.corner_turn_cm:
+            turn_cm = p.corner_turn_left_cm if side < 0 and p.corner_turn_left_cm > 0 else p.corner_turn_cm
+            if lane.corner_cm is None or side == 0 or lane.corner_cm > turn_cm:
                 return None
-            if self._corner_end_t is not None and t - self._corner_end_t < p.corner_rest_s:
+            if (self._corner_end_t is not None and t - self._corner_end_t < p.corner_rest_s
+                    and not (p.corner_rest_same_side and side != self._corner_end_side)):
                 return None
             self.corner_since, self.corner_side, self._seen_side, self._corner_done = t, side, 0, 0
             self._doubting, self._trusted = False, 0   # our own turn: no push check, so no doubt either
         else:
             held = t - self.corner_since
-            straight = (lane.confidence != Confidence.LOST and lane.corner_cm is None
+            line_far = lane.corner_cm is None or 0 < p.corner_done_line_cm < lane.corner_cm
+            straight = (lane.confidence != Confidence.LOST and lane.confidence >= p.corner_done_confidence and line_far
                         and lane.heading_deg is not None and abs(lane.heading_deg) <= p.corner_done_deg
                         and lane.target_cm is not None
                         and -self._done_out(held) <= self.corner_side * lane.target_cm[0] <= p.corner_done_cm)
             self._corner_done = self._corner_done + 1 if straight else 0
             if held > p.corner_max_s or (held >= p.corner_min_s and self._corner_done >= p.corner_done_frames):
+                self._corner_end_side = self.corner_side
                 self.corner_since, self.corner_side, self._corner_end_t = None, 0, t
                 self.lost_since, self.tight_frames, self.turn_blocked = None, 0, True
                 return None
         wheel = float(WHEEL_CENTER + self.corner_side * (WHEEL_MAX - WHEEL_CENTER))
         return Command(wheel=wheel, speed=min(p.corner_speed, p.speed_max))
+
+    def _right_corner_ahead(self, lane: LaneEstimate, t: float) -> bool:
+        """A right corner's line across within corner_out_from_cm (its side seen lately), no
+        corner turn yet: the way into a right full lock (corner_out_right_cm, corner_pre_right_wheel)."""
+        p = self.p
+        return (p.corner and self.corner_since is None and lane.corner_cm is not None
+                and lane.corner_cm <= p.corner_out_from_cm
+                and self._seen_side > 0 and t - self._seen_side_t <= p.corner_side_keep_s)
 
     def _done_out(self, held: float) -> float:
         """How far to the turn's outer side the road may be for the turn to end."""
@@ -572,12 +587,18 @@ class Controller:
             return self.last
         self.lost_since = None
         self._steady(lane)
+        right_ahead = self._right_corner_ahead(lane, t)
+        if right_ahead and self.p.corner_out_right_cm > 0 and lane.target_cm is not None:
+            x, y = lane.target_cm
+            lane = replace(lane, target_cm=(x - self.p.corner_out_right_cm, y))
         if self.p.wide_line:
             wanted = self._wide_wanted(lane)
             self._wide_update(wanted if wanted != 0.0 else self._loop_wanted(lane))
             wheel = steer_to_wheel(self._wide_target(lane), self.p)
         else:
             wheel = steer_to_wheel(lane.target_cm, self.p)
+        if right_ahead:
+            wheel = min(wheel, WHEEL_CENTER + self.p.corner_pre_right_wheel)
         target = min(speed_for_curvature(lane.curvature, self.p), self._cap(lane.confidence), self.p.speed_max)
         if self.p.corner and lane.corner_cm is not None and lane.corner_cm <= self.p.corner_slow_cm:
             self._corner_near_t = t

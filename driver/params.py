@@ -116,6 +116,13 @@ class Params:
     corner_min_s: float = 1.0         # held at least this long...
     corner_max_s: float = 8.0         # ...and at most this long (the real car is slow)
     corner_rest_s: float = 2.0        # no new corner turn this soon after one (it sees its own corner's lines)
+    corner_rest_same_side: bool = False  # ...only to the same side (a corner the other way is a new one)
+    corner_turn_left_cm: float = 0.0  # a left corner turns at this distance instead (its full lock is wider; 0 = corner_turn_cm)
+    corner_out_right_cm: float = 0.0  # a right corner's line across within corner_out_from_cm: aim this far to the
+    corner_out_from_cm: float = 25.0  # ...road's left (outer) side, so the right full lock has room (a U-turn)
+    corner_pre_right_wheel: float = 50.0  # ...and steer at most this far (wheel units) toward it: the full lock turns
+    corner_done_confidence: int = 1   # a corner turn ends only on a lane at least this sure (1 one edge, 2 dashes, 3 both)
+    corner_done_line_cm: float = 0.0  # a line across farther than this does not hold a corner turn (the next corner; 0 = any)
     speed_max: float = 100.0          # top speed %, in any case
 
     # --- checks and smoothing ---
@@ -263,12 +270,14 @@ _POSITIVE = {
     "loop_match_turns", "loop_tolerance", "loop_prepare_cm", "steer_lookahead_max_cm",
     "dash_gap_cm", "dash_gap_piece_cm", "dash_chain_cm", "dash_chain_angle_deg", "one_edge_flip_rows", "corner_max_cm", "corner_max_angle_deg", "corner_side_toward_deg", "corner_turn_cm", "corner_side_keep_s",
     "corner_speed", "corner_slow_cm", "corner_done_deg", "corner_done_cm", "corner_done_frames", "corner_min_s", "corner_max_s", "corner_rest_s", "speed_max",
+    "corner_out_from_cm", "corner_done_confidence",
 }
 EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0
 _NON_NEGATIVE = {"turn_commit_cm", "turn_commit_wheel", "turn_commit_ramp", "march_min_tilt", "back_s", "search_s",
                  "curve_sure_sigmas", "wide_sure_sigmas", "wide_margin_cm", "steer_lookahead_per_speed_s",
-                 "line_far_threshold", "line_far_from_cm", "line_far_cm", "poly_line_span_cm", "dash_first_rows", "corner_done_out_cm", "corner_done_out_s"}
+                 "line_far_threshold", "line_far_from_cm", "line_far_cm", "poly_line_span_cm", "dash_first_rows", "corner_done_out_cm", "corner_done_out_s",
+                 "corner_turn_left_cm", "corner_out_right_cm", "corner_pre_right_wheel", "corner_done_line_cm"}
 
 
 def _check(name: str, value, default):
