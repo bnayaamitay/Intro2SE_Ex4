@@ -10,7 +10,8 @@ copies bytes (no Python work while it waits) and keeps the newest frame.
 open_stream(url) gives an FFmpeg reader when ffmpeg is installed (or named in the CAR_FFMPEG
 environment variable), else OpenCV's. Both have isOpened(), read() and release().
 CAR_RTSP_TRANSPORT=udp asks for UDP (default tcp). Measured on the car (tools/camera_latency.py,
-2026-12-15): OpenCV 777 ms median delay, FFmpeg over TCP 233 ms, both 25 frames per second.
+2026-12-15): OpenCV 777 ms median delay, FFmpeg over TCP 233 ms, both 25 frames per second;
+FFmpeg over UDP lost packets on the WiFi: 9.9 frames per second, 409 ms median (7-709 ms).
 """
 
 from __future__ import annotations
