@@ -3,13 +3,16 @@ Random race tracks, hand-drawn style.
 
 Four kinds:
 - "board": a hand-drawn board of 70 x 100 cm, light pink or white, with or without a
-  dashed center line ("board:<n>"), like the boards the real race may use.
+  dashed center line ("board:<n>"), shaped like the real boards: the road runs along the
+  sheet edge and winds inward with dents (a C, an S, an E); 13-17 cm roads, turns down to
+  9.5 cm, at real size.
 - "narrow": a 70 x 100 cm board with 12-15 cm roads winding around a grid shape, turns
   down to 9.5 cm and the road 2 cm from the sheet edge, like the real pink mat
   ("narrow:<n>"); kept at real size, so some turns are tighter than the car can drive on
   the center line; on any floor.
 - "a0": one A0 sheet. Race tracks are expected to be drawn on A0 paper, and the real
   one is not known in advance, so the driver is tuned on many random ones ("random:<n>").
+  Shaped like the boards (along the edge, with dents), but every turn suits the car.
 - "long": a large mat (3 x 4 m) with corners of every kind, for driving
   ("long:<n>"); each one has at least one hairpin and one S-bend.
 
@@ -68,14 +71,24 @@ class Kind:
     jitter_cm: float = 4.0              # winding: how far each corner moves off the grid
     gap_cm: float = 6.0                 # road edge to the nearest other piece of road, at least
     fill_sheet: bool = False            # winding: stretch the cells so the shape fills the sheet
+    carve: bool = False                 # winding: start from the full grid and cut dents in from
+                                        # its sides (the road keeps to the sheet edge, like the real
+                                        # boards) instead of growing a shape from one cell
+    keep_share: Tuple[float, float] = (0.55, 0.85)   # carve: share of the cells kept
 
 
+# A0 and board: the outline of the full grid with dents cut in from the sides, like the
+# real boards (2026-12-14 photos: a C, an S and an E along the sheet edge). The A0 cells
+# are big enough for the car's tightest turn; the boards are kept at real size.
 KINDS = {
-    "a0": Kind(A0_CM, (4, 7), 0.35, (0.2, 0.6), (0.35, 0.45, 0.20), (15.0, 30.0), 0.2, 200, False, 160.0),
+    "a0": Kind(A0_CM, (0, 0), 0.0, (0.0, 0.0), (0.35, 0.45, 0.20), (15.0, 22.0), 0.2, 200, True, 160.0,
+               winding=True, fill_sheet=True, carve=True, grid_cm=24.0, jitter_cm=1.5),
     "long": Kind(LONG_CM, (0, 0), 0.0, (0.0, 0.0), (0.30, 0.40, 0.30), (18.0, 26.0), 0.7, 400, True, 1200.0,
                  winding=True),
-    "board": Kind((BOARD_CM[0] / SIZE_FOR_CAR, BOARD_CM[1] / SIZE_FOR_CAR), (4, 6), 0.35, (0.2, 0.6),
-                  (0.35, 0.45, 0.20), (15.0 / SIZE_FOR_CAR, 24.0 / SIZE_FOR_CAR), 0.0, 300, False, 120.0),
+    "board": Kind(BOARD_CM, (0, 0), 0.0, (0.0, 0.0), (0.35, 0.45, 0.20), (13.0, 17.0), 0.0, 300, True, 150.0,
+                  radius_bands=((9.5, 11.0), (12.0, 20.0), (25.0, 40.0)), margin_cm=2.0, min_radius_cm=9.5,
+                  scale_to_car=False, winding=True, fill_sheet=True, carve=True, grid_cm=17.0, jitter_cm=1.5,
+                  gap_cm=4.0),
     # narrow boards like the real pink mat: 12-15 cm roads, turns the car cannot take on the
     # center line, close to the sheet edge, at real size, on any floor
     # The outline of a grown grid shape (like the long tracks) on 20 cm cells stretched to
@@ -272,6 +285,43 @@ def _outline(cells: np.ndarray) -> np.ndarray:
     return pts[cross != 0]
 
 
+def _connected(cells: np.ndarray) -> bool:
+    """True if the filled cells form one piece (side by side, not only at a corner)."""
+    filled = np.argwhere(cells)
+    if len(filled) == 0:
+        return False
+    first = tuple(filled[0])
+    seen, stack = {first}, [first]
+    while stack:
+        i, j = stack.pop()
+        for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            u, v = i + di, j + dj
+            if 0 <= u < cells.shape[0] and 0 <= v < cells.shape[1] and cells[u, v] and (u, v) not in seen:
+                seen.add((u, v))
+                stack.append((u, v))
+    return len(seen) == len(filled)
+
+
+def _carved_cells(nx: int, ny: int, keep_share: Tuple[float, float], rng: np.random.Generator) -> np.ndarray:
+    """The full grid with dents cut in from its sides: cells on the edge of the shape are
+    taken away one at a time while it stays one piece without holes and still reaches all
+    four sides of the grid (the road touches every sheet edge, as on the real boards)."""
+    cells = np.ones((nx, ny), bool)
+    target = int(round(rng.uniform(*keep_share) * nx * ny))
+    tries = 0
+    while cells.sum() > target and tries < 200:
+        tries += 1
+        g = np.pad(cells, 1)
+        around = g[:-2, 1:-1].astype(int) + g[2:, 1:-1] + g[1:-1, :-2] + g[1:-1, 2:]
+        edge = np.argwhere(cells & (around < 4))
+        u, v = edge[rng.integers(len(edge))]
+        cells[u, v] = False
+        sides = cells[0].any() and cells[-1].any() and cells[:, 0].any() and cells[:, -1].any()
+        if not sides or not _connected(cells) or not _hole_free(cells):
+            cells[u, v] = True
+    return cells
+
+
 def _winding_corners(kind: Kind, width_cm: float, rng: np.random.Generator) -> np.ndarray:
     """Corners of a long winding loop: the outline of a random shape grown from grid cells
     (dents and arms of the shape become hairpins and S-bends), each corner moved a little
@@ -284,6 +334,10 @@ def _winding_corners(kind: Kind, width_cm: float, rng: np.random.Generator) -> n
     if kind.fill_sheet:                                  # the road runs close to every sheet edge
         cx, cy = (w - 2 * inset) / nx, (h - 2 * inset) / ny
     x0, y0 = (w - nx * cx) / 2, (h - ny * cy) / 2
+    if kind.carve:
+        grid = _outline(_carved_cells(nx, ny, kind.keep_share, rng))
+        verts = np.c_[x0 + grid[:, 0] * cx, y0 + grid[:, 1] * cy]
+        return verts + rng.uniform(-jitter, jitter, verts.shape)
     cells = np.zeros((nx, ny), bool)
     cells[rng.integers(nx), rng.integers(ny)] = True
     target = int(rng.uniform(0.5, 0.75) * nx * ny)

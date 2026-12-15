@@ -112,8 +112,9 @@ def test_generated_tracks_are_sized_for_the_car():
 
 
 def test_existing_kinds_are_unchanged():
+    # the A0 shapes changed on 2026-12-15 (along the sheet edge, with dents); pinned again
     from sim.track import load_track
-    for name, pts, widths in (("random:7", 23470.26, 3843.087), ("random:2000", 23646.849, 4931.101),
+    for name, pts, widths in (("random:7", 24172.944, 4424.75), ("random:2000", 24456.077, 4521.567),
                               ("long:3", 689469.077, 43776.079)):
         t = load_track(name)
         assert (round(float(t.points.sum()), 2), round(float(t.widths.sum()), 2)) == \
@@ -125,13 +126,12 @@ def boards(n=40):
     return [load_track(f"board:{i}") for i in range(1, n + 1)]
 
 
-def test_boards_are_drivable_and_sized():
-    from sim.generate import SIZE_FOR_CAR
+def test_boards_are_drivable_and_real_size():
+    # like the real boards: 70 x 100 cm, 13-17 cm roads, turns down to 9.5 cm, 2 cm from the edge
     for t in boards():
-        unscaled = t.scaled(1 / SIZE_FOR_CAR)
-        assert check_track(unscaled) == [], (t.name, check_track(unscaled))
-        assert abs(t.sheet_cm[0] - 70) < 0.5 and abs(t.sheet_cm[1] - 100) < 0.5
-        assert 15 * 0.85 - 0.5 <= t.widths.min() and t.widths.max() <= 24 * 1.15 + 0.5   # base 15-24, +-15 %
+        assert check_track(t, 9.5, 4.0, 2.0) == [], (t.name, check_track(t, 9.5, 4.0, 2.0))
+        assert t.sheet_cm == (70.0, 100.0)
+        assert 13 * 0.85 - 1e-6 <= t.widths.min() and t.widths.max() <= 17 * 1.15 + 1e-6   # base 13-17, +-15 %
 
 
 def test_boards_mix_pink_and_white_and_center_lines():
@@ -146,3 +146,28 @@ def test_board_seed_is_stable_and_differs_from_other_kinds():
     a, b = load_track("board:7"), load_track("board:7")
     assert np.array_equal(a.points, b.points) and a.style == b.style and a.center_line == b.center_line
     assert a.sheet_cm != load_track("random:7").sheet_cm
+
+
+# --- A0 and board shapes like the real boards (photos 2026-12-14) ------------------------
+# The real boards run along the sheet edge on most sides and wind inward with dents (a C,
+# an S, an E): never a round loop in the middle of the sheet.
+
+def near_every_edge(t, slack_cm):
+    """True if the road's center line comes within (half the widest road + slack_cm) of all
+    four sheet edges."""
+    w, h = t.sheet_cm
+    reach = float(t.widths.max()) / 2 + slack_cm
+    x, y = t.points[:, 0], t.points[:, 1]
+    return x.min() <= reach and y.min() <= reach and x.max() >= w - reach and y.max() >= h - reach
+
+
+@pytest.mark.parametrize("kind", ["a0", "board"])
+def test_a0_and_board_tracks_are_not_round(kind):
+    ts = [generate_unscaled_track(s, kind) for s in range(40)]
+    assert all(has_variety(t) for t in ts), [t.name for t in ts if not has_variety(t)]
+
+
+@pytest.mark.parametrize("kind", ["a0", "board"])
+def test_a0_and_board_tracks_run_along_the_sheet_edges(kind):
+    ts = [generate_unscaled_track(s, kind) for s in range(40)]
+    assert all(near_every_edge(t, 8.0) for t in ts), [t.name for t in ts if not near_every_edge(t, 8.0)]

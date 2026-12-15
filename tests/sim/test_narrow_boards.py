@@ -17,12 +17,14 @@ def narrow():
 
 
 def test_existing_kinds_unchanged():
-    # recorded on 2026-12-13, before the narrow kind was added
+    # recorded on 2026-12-13, before the narrow kind was added; the board and A0 shapes were
+    # recorded again on 2026-12-15, when they changed on purpose (along the sheet edge, with
+    # dents); their floors and styles stayed the same
     expected = {
-        "board:2000": ("wood", "pink_paper", 165, 13175.9017, 2484.5812),
-        "board:2007": ("dark_mat", "white_paper", 183, 15554.9992, 3002.3216),
-        "random:2000": ("dark_mat", "white_paper", 219, 23646.8489, 4931.1006),
-        "random:2013": ("tiles", "white_paper", 222, 23925.7958, 5933.415),
+        "board:2000": ("wood", "pink_paper", 211, 18006.9424, 3115.0488),
+        "board:2007": ("dark_mat", "white_paper", 223, 17776.664, 2943.5217),
+        "random:2000": ("dark_mat", "white_paper", 253, 24456.0769, 4521.5666),
+        "random:2013": ("tiles", "white_paper", 252, 26942.0531, 4323.3619),
         "long:3": ("tiles", "dark_mat", 1926, 689469.0772, 43776.0786),
     }
     for name, want in expected.items():
