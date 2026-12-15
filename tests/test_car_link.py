@@ -167,3 +167,8 @@ def test_link_always_sends_reverse():
     link.send(Command(50, -25))
     link.pump()
     assert s.sent[-1][0][10] < 0x80
+
+
+def test_the_camera_reads_through_the_low_delay_stream_by_default():
+    from core.stream import open_stream
+    assert CarCamera()._open is open_stream

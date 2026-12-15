@@ -8,7 +8,8 @@ before start().
 
 CarCamera reads the stream on its own thread and keeps only the newest frame:
 frames that waited in a buffer are old, and the driver must see the road as it
-is now. A stream that fails is opened again.
+is now. It reads through FFmpeg with low delay when FFmpeg is installed
+(core/stream.py), else through OpenCV. A stream that fails is opened again.
 """
 
 from __future__ import annotations
@@ -19,10 +20,10 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Optional, Tuple
 
-import cv2
 import numpy as np
 
 from core.controls import Command, build_packet
+from core.stream import open_stream
 
 CAR_IP = "172.16.11.1"
 CONTROL_PORT = 23458
@@ -103,7 +104,7 @@ class Frame:
 class CarCamera:
     """The newest frame of the car's video stream."""
 
-    def __init__(self, url: str = RTSP_URL, open_capture: Callable = cv2.VideoCapture, reopen_s: float = 1.0,
+    def __init__(self, url: str = RTSP_URL, open_capture: Callable = open_stream, reopen_s: float = 1.0,
                  clock: Callable[[], float] = time.monotonic):
         self._url = url
         self._open = open_capture
