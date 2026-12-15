@@ -808,6 +808,7 @@ class LaneFinder:
         self._bridge_dash_gaps(rows, (frame_width or width) * p.dash_max_len_frac)
         halves = self._dash_halves(rows, frame_width if frame_width is not None else width)
         self._use_halves(rows, halves)
+        self._dashes_between(rows)
         self._normal_centers(rows, frame_width if frame_width is not None else width, halves)
         if known_width:
             self._cut_at_jump(rows, self.width_px)
@@ -913,6 +914,22 @@ class LaneFinder:
             if len(d) >= n:
                 halves[side] = float(np.median(d))
         return halves
+
+    def _dashes_between(self, rows: List[_Row]) -> None:
+        """Both edges in view and the dashes between them in at least dash_first_rows rows:
+        the center goes through the dashes (a hand-drawn line need not be in the middle).
+        Every two-edge row moves by the dashes' median distance from the edges' middle, so
+        the rows without a dash piece move too. Off when dash_first_rows is 0."""
+        n = self.p.dash_first_rows
+        if n <= 0:
+            return
+        both = [q for q in rows if q.rule == Confidence.BOTH_EDGES and not q.insane]
+        d = [q.dash - q.center for q in both if q.dash is not None and q.left < q.dash < q.right]
+        if len(d) < n:
+            return
+        shift = float(np.median(d))
+        for q in both:
+            q.center += shift
 
     def _use_halves(self, rows: List[_Row], halves: dict) -> None:
         """One-edge rows (not moved across a crossed line): edge + the dashes' distance."""

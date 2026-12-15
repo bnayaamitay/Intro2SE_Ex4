@@ -142,6 +142,7 @@ class Params:
     poly_degree: int = 2
     poly_line_span_cm: float = 0.0    # center points spanning less than this: a straight line (0 = off)
     dash_first_rows: int = 0          # this many rows with the dashes and one edge: rows with only that edge use the dashes' distance from it, not half the road (0 = off)
+                                      # (and with both edges and the dashes between them: the center goes through the dashes)
     min_center_points: int = 5
     # a road edge is a thin line drawn on the sheet: drop edge points that are not
     # ("none" = no check; "learned" = the line is at most edge_max_ratio times the usual
