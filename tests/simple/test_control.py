@@ -1,0 +1,59 @@
+"""Stage 4: pure pursuit on the path, speed from its curvature."""
+
+import math
+
+import numpy as np
+import pytest
+
+from core import car_specs
+from driver.simple.control import pct_for_speed, speed_pct, target_point
+from driver.simple.params import SimpleParams
+from driver.simple.path import Path
+
+SP = SimpleParams()
+
+
+def _line(y1, lateral=0.0, y0=6.0):
+    return Path(np.array([0.0, lateral]), y0, y1, y0, y1)
+
+
+def _curve(kappa, y1=40.0):
+    """lateral = kappa / 2 * y^2: curvature kappa at the car."""
+    return Path(np.array([kappa / 2, 0.0, 0.0]), 6.0, y1, 6.0, y1)
+
+
+def test_target_is_at_lookahead():
+    samples = _line(30).samples()
+    x, y = target_point(samples, SP.lookahead_cm)
+    assert y == pytest.approx(12.0, abs=0.5) and x == pytest.approx(0.0)
+
+
+def test_target_falls_back_to_the_farthest():
+    assert target_point(_line(9).samples(), SP.lookahead_cm) == pytest.approx((0.0, 9.0))
+
+
+def test_no_samples_no_target():
+    assert target_point(np.zeros((0, 2)), SP.lookahead_cm) is None
+
+
+def test_straight_long_path_is_max_speed():
+    assert speed_pct(_line(40), SP) == SP.max_speed
+
+
+def test_tight_curve_is_slow():
+    path = _curve(1 / 11)
+    tight, gentle = speed_pct(path, SP), speed_pct(_curve(1 / 60), SP)
+    kappa = path.max_abs_curvature(0, SP.preview_cm)
+    assert kappa > 1 / 20
+    assert tight == pytest.approx(pct_for_speed(math.sqrt(SP.lateral_accel_cm_s2 / kappa)))
+    assert SP.min_speed <= tight < gentle < SP.max_speed
+
+
+def test_short_path_is_slow():
+    assert speed_pct(_line(8), SP) == pytest.approx(pct_for_speed(8 / SP.reach_s))
+    assert speed_pct(_line(6.5), SimpleParams(min_speed=50.0)) == 50.0
+
+
+def test_pct_for_speed_inverts_the_table():
+    assert pct_for_speed(car_specs.speed_cm_s(45)) == pytest.approx(45, abs=0.5)
+    assert pct_for_speed(1000.0) == 100.0
