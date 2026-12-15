@@ -13,7 +13,11 @@ import math
 
 import numpy as np
 
-CAMERA_HEIGHT_CM = 3.0          # floor to the center of the lens (ruler)
+CAMERA_HEIGHT_CM = 3.0          # floor to the center of the lens (ruler), with today's pinhole: its
+                                # focal length was fitted with this height, in the picture the lens bends
+LENS_CAMERA_HEIGHT_CM = 3.1     # ... with the measured lens (core/camera_lens.json): a ruler lying
+                                # ahead on the floor (output/calibration), corrected by the lens, 3.11 cm;
+                                # a photo of the car beside a standing ruler, 3.1-3.15 cm (2026-12-16)
 WHEELBASE_CM = 3.8              # front axle to rear axle (ruler)
 CAMERA_TO_REAR_AXLE_CM = 3.9    # lens to rear axle, along the car (photos: the lens is just
                                 # ahead of the front axle)

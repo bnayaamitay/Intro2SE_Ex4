@@ -56,8 +56,11 @@ def _pinhole(lens: Optional[Lens]) -> Tuple[float, float, float, float, Optional
 
 
 def car_calibration(mount: Mount = Mount(), lens: Optional[Lens] = None,
-                    h_cm: float = car_specs.CAMERA_HEIGHT_CM, near_cm: float = 20.0) -> Calibration:
-    """The car camera's A4 calibration for this mount and lens (None = today's pinhole)."""
+                    h_cm: Optional[float] = None, near_cm: float = 20.0) -> Calibration:
+    """The car camera's A4 calibration for this mount and lens (None = today's pinhole). h_cm:
+    the camera's height; None = the one measured for that model (car_specs)."""
+    if h_cm is None:
+        h_cm = car_specs.CAMERA_HEIGHT_CM if lens is None else car_specs.LENS_CAMERA_HEIGHT_CM
     fx, fy, cx, _, scaled = _pinhole(lens)
     half, far = A4_WIDTH_CM / 2, near_cm + A4_LENGTH_CM
 

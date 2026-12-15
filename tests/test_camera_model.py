@@ -18,6 +18,18 @@ def test_default_mount_without_lens_is_todays_calibration():
     assert car_calibration().lens is None
 
 
+def test_with_a_lens_the_camera_stands_at_its_height_seen_through_the_lens():
+    # a ruler on the floor through the measured lens, and a photo beside a ruler: 3.1 cm (the
+    # 3.0 cm of today's pinhole was measured in the picture the lens bends)
+    assert car_specs.LENS_CAMERA_HEIGHT_CM == pytest.approx(3.1)
+    K = np.array([[576.0, 0, 645.0], [0, 576.0, 351.0], [0, 0, 1]])
+    lens = Lens((1280, 720), K, np.zeros(5), 0.3)
+    np.testing.assert_allclose(car_calibration(lens=lens).image_points,
+                               car_calibration(lens=lens, h_cm=3.1).image_points, atol=1e-9)
+    np.testing.assert_allclose(car_calibration().image_points, car_calibration(h_cm=3.0).image_points,
+                               atol=1e-9)
+
+
 def test_yaw_right_moves_the_road_to_the_left():
     u, _ = floor_to_pixel(0.0, 1000.0, Mount(yaw_deg=2.0), F, CX, H)
     assert u == pytest.approx(CX - F * math.tan(math.radians(2.0)), abs=0.5)
