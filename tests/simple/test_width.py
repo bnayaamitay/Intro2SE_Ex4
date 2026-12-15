@@ -41,18 +41,31 @@ def test_one_edge_gives_none():
     assert measure_width(_edges(left=(5.0, 15.0), right=(13.0, 30.0)), SP) is None   # 2 cm overlap
 
 
-def test_road_width_moves_by_the_gain():
+def test_road_width_is_the_median_of_recent_measurements():
     w = RoadWidth(SimpleParams())
     w.update(16.0)
-    assert w.value == pytest.approx(12.0 + 0.2 * 4.0)
+    w.update(16.0)
+    assert w.value == SP.road_width_cm                 # too few yet
+    w.update(17.0)
+    assert w.value == pytest.approx(16.0)
     w.update(None)
-    assert w.value == pytest.approx(12.0 + 0.2 * 4.0)
+    assert w.value == pytest.approx(16.0)
 
 
-def test_a_wild_width_is_bounded_and_damped():
+def test_a_wild_width_is_bounded_and_outvoted():
     w = RoadWidth(SimpleParams())
-    w.update(80.0)
-    assert w.value == pytest.approx(12.0 + 0.2 * (28.0 - 12.0))
+    for m in (16.0, 80.0, 16.0, 4.0, 16.0, 80.0, 4.0):   # three false out of seven
+        w.update(m)
+    assert w.value == pytest.approx(16.0)
+
+
+def test_only_the_last_measurements_count():
+    w = RoadWidth(SimpleParams())
+    for _ in range(SP.width_window):
+        w.update(16.0)
+    for _ in range(SP.width_window // 2 + 1):
+        w.update(20.0)
+    assert w.value == pytest.approx(20.0)
 
 
 def test_reset_goes_back_to_the_start_width():
@@ -60,3 +73,9 @@ def test_reset_goes_back_to_the_start_width():
     w.update(20.0)
     w.reset()
     assert w.value == SP.road_width_cm
+
+
+def test_a_short_piece_is_not_an_edge_for_the_width():
+    """A lone dash taken for an edge would give half the road."""
+    assert measure_width(_edges(xr=0.0, right=(14.0, 19.0)), SP) is None
+    assert measure_width(_edges(right=(10.0, 10.0 + SP.width_min_edge_cm)), SP) == pytest.approx(16.0, abs=0.1)

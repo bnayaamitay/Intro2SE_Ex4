@@ -5,11 +5,14 @@ Stage 2 turns each edge point into a center estimate by moving it half the road 
 A fixed width is wrong on a road of another width: then the center from the left edge and the
 one from the right edge disagree, and the path jumps whenever an edge comes into or out of
 view. So the driver measures the width (the distance between the two edges, across the road)
-and moves its kept value a part of the way toward each measurement.
+and keeps the median of its last width_window measurements: a few false ones (a neighbor's
+line, a short view in a hairpin) are outvoted. Only edges that span
+width_min_edge_cm count: a lone dash taken for an edge would measure half the road.
 """
 
 from __future__ import annotations
 
+from collections import deque
 from typing import Optional
 
 import numpy as np
@@ -19,6 +22,7 @@ from driver.simple.points import LEFT, RIGHT, Points
 
 STEP_CM = 0.5
 MIN_POINTS = 4
+MIN_VOTES = 3          # measurements before the median replaces the start width
 
 
 def _edge_fit(points: Points, kind: int, sp: SimpleParams):
@@ -27,6 +31,8 @@ def _edge_fit(points: Points, kind: int, sp: SimpleParams):
     if len(xy) < MIN_POINTS:
         return None
     y = xy[:, 1]
+    if y.max() - y.min() < sp.width_min_edge_cm:            # a short piece: maybe a dash
+        return None
     deg = 2 if y.max() - y.min() >= sp.curve_min_span_cm else 1
     return np.polyfit(y, xy[:, 0], deg), float(y.min()), float(y.max())
 
@@ -52,11 +58,13 @@ class RoadWidth:
         self.reset()
 
     def reset(self) -> None:
+        self.recent: deque = deque(maxlen=self.sp.width_window)
         self.value = float(self.sp.road_width_cm)
 
     def update(self, measured: Optional[float]) -> None:
-        """Move the kept width width_gain of the way toward a measurement (bounded)."""
+        """Add a measurement (bounded); the kept width is the median of the recent ones."""
         if measured is None:
             return
-        m = float(np.clip(measured, self.sp.width_min_cm, self.sp.width_max_cm))
-        self.value += self.sp.width_gain * (m - self.value)
+        self.recent.append(float(np.clip(measured, self.sp.width_min_cm, self.sp.width_max_cm)))
+        if len(self.recent) >= MIN_VOTES:
+            self.value = float(np.median(self.recent))
