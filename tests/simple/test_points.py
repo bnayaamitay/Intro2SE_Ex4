@@ -1,0 +1,96 @@
+"""Stage 1: typed points (left edge, right edge, dash), and their center estimates."""
+
+import math
+
+import numpy as np
+import pytest
+
+from driver.birdseye import BirdsEye
+from driver.params import Params
+from driver.simple.params import SimpleParams
+from driver.simple.path import Path
+from driver.simple.points import DASH, LEFT, RIGHT, center_estimates, find_points
+from tests.synth import make_bev
+
+P = Params()
+SP = SimpleParams()
+BE = BirdsEye(P, P.calibration("car"))
+R = 30.0
+
+
+def _road(**kw):
+    kw.setdefault("width_cm", 12.0)
+    kw.setdefault("line_cm", 0.6)
+    kw.setdefault("outside", "surface")
+    return make_bev(P, **kw)
+
+
+def _points(bev, sp=SP, guide=None):
+    valid = np.ones(bev.shape[:2], bool)
+    return find_points(bev, valid, P, sp, BE, guide)
+
+
+def _guide(center):
+    ys = np.linspace(P.bev_near_cm, 40, 60)
+    return Path(np.polyfit(ys, [center(y) for y in ys], 2), float(ys[0]), float(ys[-1]))
+
+
+def _right_curve(f):
+    return R - math.sqrt(max(R * R - f * f, 0.0))
+
+
+def test_straight_road_gives_both_edges_and_dashes():
+    pts = _points(_road())
+    for kind, lateral in ((LEFT, -6.0), (RIGHT, 6.0), (DASH, 0.0)):
+        xs = pts.xy[pts.kind == kind, 0]
+        assert len(xs) > 5, kind
+        assert np.median(xs) == pytest.approx(lateral, abs=0.5), kind
+    assert np.all(pts.tangent[:, 1] >= 0)
+
+
+def test_center_estimates_meet_in_the_middle():
+    xy, weight = center_estimates(_points(_road()), SP)
+    assert len(xy) > 10 and np.all(weight > 0)
+    assert np.all(np.abs(xy[:, 0]) <= 0.6)
+
+
+def test_edge_estimates_move_along_the_normal():
+    pts = _points(_road(center_cm=_right_curve), guide=_guide(_right_curve))
+    left = pts.kind == LEFT
+    xy, _ = center_estimates(pts, SP)
+    near = left & (np.abs(pts.xy[:, 1] - 20) < 2)
+    assert near.sum() >= 2
+    for x, y in xy[near]:
+        assert x == pytest.approx(_right_curve(y), abs=0.8)
+
+
+def test_dash_offset_moves_dash_estimates():
+    sp = SimpleParams(dash_offset_cm=0.8)
+    pts = _points(_road(dash_offset_cm=0.8), sp)
+    xy, _ = center_estimates(pts, sp)
+    dash = xy[pts.kind == DASH]
+    assert len(dash) > 5
+    assert np.all(np.abs(dash[:, 0]) <= 0.4)
+
+
+def test_one_edge_side_follows_the_guide():
+    center = lambda f: -3.0
+    pts = _points(_road(center_cm=center, edges=("right",), dashes=False), guide=_guide(center))
+    assert len(pts.xy) > 5
+    assert np.all(pts.kind == RIGHT)
+    xy, _ = center_estimates(pts, SP)
+    assert np.all(np.abs(xy[:, 0] + 3.0) <= 0.8)
+
+
+def test_far_neighbor_edge_is_ignored():
+    pts = _points(_road(neighbor_offset_cm=20.0))
+    assert len(pts.xy) > 5
+    assert np.all(pts.xy[:, 0] <= 12.0)
+
+
+def test_nothing_in_view_gives_no_points():
+    bev = np.full((BE.height_px, BE.width_px, 3), 60, np.uint8)
+    pts = _points(bev)
+    assert pts.xy.shape == (0, 2) and len(pts.kind) == 0
+    xy, weight = center_estimates(pts, SP)
+    assert xy.shape == (0, 2) and len(weight) == 0
