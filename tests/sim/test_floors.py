@@ -51,9 +51,10 @@ def test_each_floor_is_drawn():
 
 
 def test_existing_floor_pictures_unchanged():
-    # recorded on 2026-12-13 before the new floors were added
-    for name, md5 in (("board:2000", "3e1080345413654f7c383ee730275112"),
-                      ("random:2013", "bc373460482bbde68900859936a503be")):
+    # recorded on 2026-12-13 before the new floors were added; again on 2026-12-15, when the
+    # board and A0 shapes changed on purpose
+    for name, md5 in (("board:2000", "f8457fe0f052171916a7c3ddcaf6e719"),
+                      ("random:2013", "54a23823a9b31f74255ce2377acdaf01")):
         assert hashlib.md5(render_texture(load_track(name)).image.tobytes()).hexdigest() == md5
 
 

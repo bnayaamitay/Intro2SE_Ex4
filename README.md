@@ -213,23 +213,29 @@ floor with `@<floor>`, for example `narrow:2003@light_wood`. The
 same number is always the same track, and a random track starts where the road is
 straightest.
 
-- `random:<number>`: a random hand-drawn track on an A0 sheet (4-7 corners, lap 1.6-2.6 m,
-  turns from 13 cm radius up, like the traced tracks). These are the training tracks.
+- `random:<number>`: a random hand-drawn track on an A0 sheet, shaped like the real boards
+  (below) but with every turn from 14 cm radius up, so the car can drive it on the center
+  line: lap 2.5-3.2 m, a 15-22 cm road, always at least one hairpin and one S-bend. These
+  are the training tracks.
 - `long:<number>`: a long winding track on a 3 x 4 m mat, about two in three in the
   dark-mat style, for driving in the window: a lap of 12-22 m with 14-30 corners, at least
   one hairpin and one S-bend. The road follows the outline of a random shape grown from 45 cm grid cells, so
   arms of the shape become hairpins and dents become S-bends.
-- `board:<number>`: a hand-drawn track on a 70 x 100 cm board, like the boards the race may
-  use. One in two boards is light pink (in different shades) and the others white. The lines
-  are ink, mostly black, sometimes blue, red or green, and 3 in 4 boards have a dashed center
-  line. The road is 15-24 cm wide, varying by up to 15 % along the lap.
+- `board:<number>`: a hand-drawn track on a 70 x 100 cm board, shaped like the real boards
+  (overhead photos of three of them): the road keeps to the sheet edge and winds inward
+  with one or more dents, making a C, an S or an E. The shape is the outline of a grid of
+  17 cm cells with cells cut away from its sides; the road touches all four sheet edges,
+  2 cm in. Lap 2.0-2.6 m, a 13-17 cm road (varying by up to 15 % along the lap), turns
+  down to 9.5 cm at real size, so like the real boards some are tighter than the car can
+  drive on the center line; always at least one hairpin and one S-bend. One in two boards
+  is light pink (in different shades) and the others white. The lines are ink, mostly
+  black, sometimes blue, red or green, and 3 in 4 boards have a dashed center line. The
+  benchmark has a `board` group of 20 boards.
 
-  One lap, seed 0, default driver: 99 of `board:1` ... `board:100` are lapped. All 50 pink
-  ones and all 24 without a center line make it. The one failure, `board:89`, is a 184°
-  hairpin of 14.4 cm radius where the road is narrowest (14.5 cm), the same limit as on the
-  random tracks. The benchmark has a `board` group of 20 boards. How the real camera sees
-  pink, with its white balance and exposure, still has to be checked on a real board
-  (`tools/grab_frame.py`).
+  Until 2026-12-15 the boards and the A0 tracks were rounded loops of 4-7 corners spread
+  around the sheet, scaled to the car, mostly convex and without S-bends; the numbers
+  measured on them in this README (the floor sweep's `Boards` column, the older benchmark
+  tables) are on those old shapes.
 
 - `narrow:<number>`: a 70 x 100 cm board like the real pink mat: a 12-15 cm road that winds
   around a shape grown from 20 cm grid cells, 2 cm from the sheet edge, with turns down to
@@ -297,8 +303,8 @@ the lane finder's edge points against the track).
 
 In the window, `B` bumps the car (40-120°, either way).
 
-With the default driver (seed 0), 26 of `random:1` ... `random:30` are lapped without leaving the road;
-the others have narrow roads and tight turns in a row. A lap of a `long` track takes the
+On the old A0 shapes (before 2026-12-15), the default driver (seed 0) lapped 26 of `random:1` ...
+`random:30` without leaving the road. A lap of a `long` track takes the
 driver more than a minute, so those are for driving in the window.
 Design: [docs/superpowers/specs/2026-12-07-long-tracks-design.md](docs/superpowers/specs/2026-12-07-long-tracks-design.md).
 
@@ -559,7 +565,7 @@ python benchmark.py --params params/real_speeds.json --workers 3        # real_m
 python benchmark.py --params params/tuned.json --groups all --mode headless
 ```
 
-On the wide loops (random A0 tracks, the hand-drawn boards) the driver laps with no exits,
+On the old wide loops (the random A0 tracks and boards before 2026-12-15) the driver lapped with no exits,
 while the real car does not make a full lap of the pink mat without being lifted. So by
 default the benchmark runs only the tracks like the real ones: the real pink mat and the
 narrow boards (12-15 cm roads, very tight turns). It runs them in marshal mode (the car is put back on the road

@@ -61,3 +61,28 @@ What makes it optimistic, by how much it hurt:
 ## Left to the builder
 
 Column order and wording of the table; how the baseline is run (workers <= 4).
+
+## Addendum: A0 and board shapes (2026-12-15)
+
+The user still saw only round tracks in the window's random mode for `A0` and `Board`. Of
+40 seeds, 34 A0 tracks and 39 boards turned only one way (convex loops), and none had a
+hairpin and an S-bend: their corners were spread around the sheet edge and rounded. The
+long tracks and the narrow boards already used a grid shape; these two kinds had been left
+as they were on purpose.
+
+Overhead photos of three real boards (the pink mat and two white ones) all share one
+plan: the road keeps to the sheet edge and winds inward with one or two dents (a C, an S,
+an E).
+
+- **Approach taken: carve the full grid.** Start from every cell of the grid filled (the
+  outline is the sheet edge) and take edge cells away one at a time while the shape stays
+  one piece, has no holes, and still reaches all four sides of the grid. Growing a shape
+  from one cell (as for the long tracks) was tried first: it left small blobs in the
+  middle of the sheet.
+- **A0:** 24 cm cells, every track must have a hairpin and an S-bend, still scaled so the
+  tightest turn suits the car (the training tracks stay drivable on the center line).
+- **Board:** real size (70 x 100 cm), 17 cm cells, 13-17 cm roads, turns down to 9.5 cm,
+  2 cm from the edge: the car-sized turns leave no room for a dent on a 70 cm sheet, and
+  the real boards have such turns too.
+- Floors, paper colours and center lines draw the same as before for the same seed. The
+  numbers measured on the old shapes stay in the README, marked as such.
