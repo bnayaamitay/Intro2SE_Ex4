@@ -15,10 +15,14 @@ YELLOW = (0, 255, 255)
 GREEN = (80, 230, 80)
 DOT = (58, 54, 216)         # the steering point: red, in a white ring
 WHITE = (255, 255, 255)
-ROAD_SEEN = (80, 200, 80)      # the road where this frame's lines support it: green
-ROAD_MEMORY = (0, 160, 255)    # ... where it is carried from memory: orange
-ROAD_ALPHA = 0.35
-LEFT_POINT = (255, 140, 0)     # left edge points: blue
+ROAD = (200, 160, 90)          # the road band: one calm blue, seen or from memory
+ROAD_ALPHA_NEAR = 0.35         # the band fades from this near the car...
+ROAD_ALPHA_FAR = 0.08          # ... to this at its far end
+FADE_SLICES = 8
+BORDER = (255, 255, 255)       # the borders: solid where this frame sees the road, dashed from memory
+BORDER_SHADE = (40, 40, 40)    # a thin dark outline under them: they show on white paper too
+DASH_PX = (10, 8)              # a memory border's dash and gap, at 360 rows
+LEFT_POINT = (255, 140, 0)     # left edge points: blue (debug view)
 RIGHT_POINT = (200, 0, 200)    # right edge points: magenta
 DASH_POINT = (255, 255, 0)     # dash points: cyan
 POINT_COLORS = {"left": LEFT_POINT, "right": RIGHT_POINT, "dash": DASH_POINT}
@@ -36,29 +40,62 @@ def _runs(flags: np.ndarray):
     return [(int(a), int(b), bool(flags[a])) for a, b in zip(edges[:-1], edges[1:])]
 
 
-def draw_road(out: np.ndarray, view: RoadView, scale=1.0) -> None:
-    """Draw the road view on out (in place): a see-through band between its borders (green
-    where seen, orange from memory), the borders, and the line points by type."""
+def _blend_poly(out: np.ndarray, poly: np.ndarray, color, alpha: float) -> None:
+    """Tint the inside of poly with color at alpha, in place (only its bounding box)."""
+    h, w = out.shape[:2]
+    x0, y0 = np.maximum(poly.min(axis=0), 0)
+    x1, y1 = np.minimum(poly.max(axis=0) + 1, (w, h))
+    if x1 <= x0 or y1 <= y0:
+        return
+    mask = np.zeros((y1 - y0, x1 - x0), np.uint8)
+    cv2.fillPoly(mask, [poly - (x0, y0)], 255, cv2.LINE_AA)
+    a = (mask.astype(np.float32) * (alpha / 255.0))[..., None]
+    roi = out[y0:y1, x0:x1]
+    roi[:] = (roi * (1 - a) + np.array(color, np.float32) * a).astype(np.uint8)
+
+
+def _dashed(out: np.ndarray, pts: np.ndarray, color, thick: int, on: float, off: float) -> None:
+    """A dashed polyline: on pixels drawn, off pixels skipped, along its length."""
+    seg = np.hypot(*np.diff(pts, axis=0).T)
+    s = np.concatenate([[0.0], np.cumsum(seg)])
+    period = on + off
+    for a in np.arange(0.0, s[-1], period):
+        b = min(a + on, s[-1])
+        xs = np.interp(np.linspace(a, b, max(2, int(b - a) + 1)), s, pts[:, 0])
+        ys = np.interp(np.linspace(a, b, max(2, int(b - a) + 1)), s, pts[:, 1])
+        dash = np.round(np.stack([xs, ys], axis=1)).astype(np.int32).reshape(-1, 1, 2)
+        cv2.polylines(out, [dash], False, color, thick, cv2.LINE_AA)
+
+
+def draw_road(out: np.ndarray, view: RoadView, scale=1.0, points: bool = True) -> None:
+    """Draw the road view on out (in place): a see-through band between its borders in one
+    color, fading toward its far end; the borders, solid where this frame sees the road and
+    dashed where it comes from memory; and (points=True) the line points by type."""
     h = out.shape[0]
     scale = np.broadcast_to(np.asarray(scale, float), (2,))
     thick = max(1, round(h / 240))
-    if len(view.left) >= 2:
+    n = len(view.left)
+    if n >= 2:
         left = np.round(view.left * scale).astype(np.int32)
         right = np.round(view.right * scale).astype(np.int32)
-        band = out.copy()
+        cuts = np.unique(np.linspace(0, n - 1, min(FADE_SLICES, n - 1) + 1).round().astype(int))
+        for i, (a, b) in enumerate(zip(cuts[:-1], cuts[1:])):
+            alpha = ROAD_ALPHA_NEAR + (ROAD_ALPHA_FAR - ROAD_ALPHA_NEAR) * i / max(1, len(cuts) - 2)
+            _blend_poly(out, np.concatenate([left[a:b + 1], right[a:b + 1][::-1]]), ROAD, alpha)
+        on, off = (v * h / 360 for v in DASH_PX)
         for a, b, seen in _runs(view.seen):
-            b = min(len(left), b + 1)                     # runs share their last sample: no gap
+            b = min(n, b + 1)                             # runs share their last sample: no gap
             if b - a < 2:
                 continue
-            color = ROAD_SEEN if seen else ROAD_MEMORY
-            cv2.fillPoly(band, [np.concatenate([left[a:b], right[a:b][::-1]])], color, cv2.LINE_AA)
-        cv2.addWeighted(band, ROAD_ALPHA, out, 1 - ROAD_ALPHA, 0, dst=out)
-        for a, b, seen in _runs(view.seen):
-            b = min(len(left), b + 1)
-            color = ROAD_SEEN if seen else ROAD_MEMORY
             for border in (left, right):
-                if b - a >= 2:
-                    cv2.polylines(out, [border[a:b].reshape(-1, 1, 2)], False, color, thick, cv2.LINE_AA)
+                part = border[a:b]
+                for color, t in ((BORDER_SHADE, thick + 2), (BORDER, thick)):
+                    if seen:
+                        cv2.polylines(out, [part.reshape(-1, 1, 2)], False, color, t, cv2.LINE_AA)
+                    else:
+                        _dashed(out, part.astype(float), color, t, on, off)
+    if not points:
+        return
     r = max(1, round(h / 180))
     for name, pts in view.points.items():
         for x, y in np.round(np.asarray(pts).reshape(-1, 2) * scale).astype(int):
@@ -75,7 +112,7 @@ def draw_center(frame: np.ndarray, result: DriveResult,
     h = out.shape[0]
     scale = np.broadcast_to(np.asarray(scale, float), (2,))
     if result.road is not None:
-        draw_road(out, result.road, scale)
+        draw_road(out, result.road, scale, points=False)       # the points: in the debug view
     if len(result.center_image) >= 2:
         pts = np.round(np.asarray(result.center_image) * scale).astype(np.int32).reshape(-1, 1, 2)
         cv2.polylines(out, [pts], False, YELLOW, max(2, round(h / 120)), cv2.LINE_AA)

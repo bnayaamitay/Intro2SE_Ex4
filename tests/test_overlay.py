@@ -80,22 +80,55 @@ def _with_road(view):
 def test_road_band_tints_between_the_borders():
     out = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(_road()))
     inside = out[300, 320].astype(int)
-    assert inside.sum() > 0 and inside[1] == inside.max()
+    assert inside.sum() > 0 and inside[0] == inside.max()        # a calm blue
     assert (out[300, 100] == 0).all()
 
 
-def test_memory_part_has_the_memory_color():
-    out = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(_road(seen_above=260)))
-    memory, seen = out[230, 320].astype(int), out[320, 320].astype(int)
-    assert memory[2] > memory[0] and memory.sum() > 0
-    assert seen[1] == seen.max() and seen.sum() > 0
+def test_band_has_one_color_seen_or_memory():
+    seen = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(_road()))
+    memory = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(_road(seen_above=400)))
+    assert np.abs(seen[300, 320].astype(int) - memory[300, 320].astype(int)).max() <= 10
 
 
-def test_points_are_drawn_in_their_colors():
+def test_band_fades_toward_the_far_end():
+    out = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(_road()))
+    assert out[340, 320].astype(int).sum() > out[210, 320].astype(int).sum() > 0
+
+
+def _border_share(out):
+    from driver.overlay import BORDER
+    return near(out, BORDER, tol=60)[205:346, 198:203].any(axis=1).mean()
+
+
+def test_seen_border_is_solid():
+    out = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(_road()))
+    assert _border_share(out) > 0.9
+
+
+def test_memory_border_is_dashed():
+    out = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(_road(seen_above=400)))
+    assert 0.3 < _border_share(out) < 0.8
+
+
+def test_draw_center_has_no_line_points():
     from driver.overlay import DASH_POINT
     view = _road(points={"dash": np.array([[320.0, 280.0]])})
     out = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(view))
+    assert not near(out, DASH_POINT, tol=30)[275:286, 315:326].any()
+
+
+def test_points_are_drawn_in_their_colors():
+    from driver.overlay import DASH_POINT, draw_road
+    out = np.zeros((360, 640, 3), np.uint8)
+    draw_road(out, _road(points={"dash": np.array([[320.0, 280.0]])}), points=True)
     assert near(out, DASH_POINT, tol=30)[280, 320]
+
+
+def test_yellow_center_line_stays():
+    from dataclasses import replace
+    r = replace(result(), road=_road())
+    out = draw_center(np.zeros((360, 640, 3), np.uint8), r)
+    assert near(out, (0, 255, 255))[260, 325]
 
 
 def test_no_road_view_draws_as_before():
