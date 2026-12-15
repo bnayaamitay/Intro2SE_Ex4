@@ -103,3 +103,15 @@ def test_rest_holds_back_only_a_turn_to_the_same_side():
     assert not c.in_corner                               # same side: its own lines, rest
     drive(c, [lane(corner_cm=11.0, side=-1)], t2)
     assert c.in_corner and c.corner_side == -1           # the other side: a new corner
+
+
+def test_steers_at_most_out_wheel_away_before_a_right_corner():
+    # the real car (car_20261215_144231): aiming 5 cm out swung the wheel from 53 to 13 in
+    # one frame and the car left the mat on the outer side before the corner came
+    p = params(**AIM, corner_out_right_wheel=10.0)
+    c, t = warm(p)
+    cmds, _ = drive(c, [lane(x_cm=-3.0, corner_cm=20.0, side=1)] * 3, t)
+    assert 40.0 - 1e-9 <= cmds[-1].wheel < 50.0         # out, but gently
+    c, t = warm(p)
+    cmds, _ = drive(c, [lane(x_cm=-3.0)] * 3, t)
+    assert cmds[-1].wheel < 40.0                         # no corner in sight: no limit

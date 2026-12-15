@@ -39,5 +39,6 @@
   "corner_pre_right_wheel": 10.0,
   "corner_done_confidence": 2,
   "corner_done_line_cm": 14.0,
-  "corner_rest_same_side": true
+  "corner_rest_same_side": true,
+  "corner_out_right_wheel": 15.0
 }

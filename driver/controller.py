@@ -598,7 +598,7 @@ class Controller:
         else:
             wheel = steer_to_wheel(lane.target_cm, self.p)
         if right_ahead:
-            wheel = min(wheel, WHEEL_CENTER + self.p.corner_pre_right_wheel)
+            wheel = min(max(wheel, WHEEL_CENTER - self.p.corner_out_right_wheel), WHEEL_CENTER + self.p.corner_pre_right_wheel)
         target = min(speed_for_curvature(lane.curvature, self.p), self._cap(lane.confidence), self.p.speed_max)
         if self.p.corner and lane.corner_cm is not None and lane.corner_cm <= self.p.corner_slow_cm:
             self._corner_near_t = t
