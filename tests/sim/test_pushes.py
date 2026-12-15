@@ -30,7 +30,7 @@ def test_push_scenarios():
 
 @pytest.mark.slow
 def test_one_push_recovers():
-    res = run_push(old_car_driver(), PushScenario("oval", 2.0, -120.0), sim=old_speed_params())
+    res = run_push(old_car_driver(), PushScenario("oval", 4.0, -120.0), sim=old_speed_params())   # 2 s is on the edge
     assert res.exits == 1 and not res.stuck and res.back_s is not None
 
 

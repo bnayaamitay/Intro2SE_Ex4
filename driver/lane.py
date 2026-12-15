@@ -234,6 +234,25 @@ class LaneFinder:
                 if grew:
                     break
 
+    @staticmethod
+    def _across(rows: List[_Row], side: str, y: float, x: Optional[float] = None,
+                fallback_slope: float = 0.0) -> float:
+        """sqrt(1 + slope^2) of the edge on side near row y (slope = its x change per row,
+        from the nearest rows that have it, plus (y, x) if given): how much longer a
+        distance from that edge is along the image row than across the road. With fewer
+        than 3 points the slope is fallback_slope (e.g. the road's direction last frame)."""
+        pts = [(q.y, getattr(q, side)) for q in rows if getattr(q, side) is not None]
+        if x is not None:
+            pts.append((y, x))
+        if len(pts) < 3:
+            return math.hypot(1.0, fallback_slope)
+        ey = np.array([a for a, _ in pts], float)
+        ex = np.array([b for _, b in pts], float)
+        near = np.argsort(np.abs(ey - y))[:5]
+        if len(np.unique(ey[near])) < 2:
+            return math.hypot(1.0, fallback_slope)
+        return math.hypot(1.0, float(np.polyfit(ey[near], ex[near], 1)[0]))
+
     def _flip_one_edge(self, rows: List[_Row], dash_px: np.ndarray, W: float) -> None:
         """One edge line in view, and dashes half a road beyond it in more rows than on the
         side we took: the car crossed that line (deep in a tight turn), so the road is beyond
@@ -248,7 +267,7 @@ class LaneFinder:
             if r.rule != Confidence.ONE_EDGE:
                 continue
             edge, sign = (r.left, -1.0) if r.left is not None else (r.right, 1.0)
-            want = edge + sign * W / 2
+            want = edge + sign * W / 2 * self._across(rows, "left" if r.left is not None else "right", r.y)
             best = None
             for s, e in _runs(dash_px[r.y]):
                 mid = (s + e) / 2
@@ -737,10 +756,12 @@ class LaneFinder:
             # where a dash may be in this row
             if r.left is not None and r.right is not None:
                 band_c, band_half = (r.left + r.right) / 2, p.center_band_frac * W
-            elif r.left is not None:
-                band_c, band_half = r.left + W / 2, p.center_band_frac * W
+            elif r.left is not None:           # half the road across it: farther along a slanted row
+                band_c = r.left + W / 2 * self._across(rows[-5:], "left", y, r.left, self._road_direction(y))
+                band_half = p.center_band_frac * W
             elif r.right is not None:
-                band_c, band_half = r.right - W / 2, p.center_band_frac * W
+                band_c = r.right - W / 2 * self._across(rows[-5:], "right", y, r.right, self._road_direction(y))
+                band_half = p.center_band_frac * W
             elif rows and any(q.center is not None for q in rows) or self.prev_coeffs is not None:
                 prev_x = self._prev_x(y)
                 band_c = center if prev_x is None else prev_x
@@ -878,7 +899,7 @@ class LaneFinder:
 
     def _dash_halves(self, rows: List[_Row], W: float) -> dict:
         """Where the dashes and one edge are seen in the same row (at least dash_first_rows
-        rows for that edge): the dashes' median distance from that edge, used for the rows
+        rows for that edge): the dashes' median distance from that edge (across the road), used for the rows
         that have only the edge instead of half the road width. {} when off or too few."""
         n = self.p.dash_first_rows
         if n <= 0:
@@ -886,7 +907,7 @@ class LaneFinder:
         halves = {}
         for side in ("left", "right"):
             other = "right" if side == "left" else "left"
-            d = [abs(q.dash - getattr(q, side)) for q in rows
+            d = [abs(q.dash - getattr(q, side)) / self._across(rows, side, q.y) for q in rows
                  if q.rule == Confidence.DASHES and not q.flipped and q.dash is not None
                  and getattr(q, side) is not None and getattr(q, other) is None]
             if len(d) >= n:
