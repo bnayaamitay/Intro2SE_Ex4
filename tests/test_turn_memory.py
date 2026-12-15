@@ -124,6 +124,8 @@ def test_a_gentle_turn_is_not_a_tight_one():
 from dataclasses import replace
 from core import car_specs
 
+from driver.controller import travel_cm_s
+
 FAR = replace(P, turn_commit_cm=30.0, turn_commit_speed=40.0, cap_one_edge=40.0)   # speeds the measured car moves at
 
 
@@ -143,7 +145,7 @@ def test_with_a_distance_the_memory_ends_after_that_distance():
         cmd = c.step(lane(1.0, 25.0), t + i * 0.04)
         if not c.in_turn_memory:
             break
-        driven += car_specs.speed_cm_s(cmd.speed) * 0.04
+        driven += travel_cm_s(cmd, FAR) * 0.04            # slower in the turn, as the car
         i += 1
     assert FAR.turn_commit_cm - 1.0 <= driven <= FAR.turn_commit_cm + 1.0
 

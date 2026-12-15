@@ -192,7 +192,8 @@ def test_off_track_in_manual_counts_an_exit_and_puts_back_after_5_s():
     assert s.last.off_track and s.exits == 1 and 0 < s.seconds_to_put_back <= 5.0
     assert s.manual.speed > 0                                     # still yours to drive back
     while s.seconds_to_put_back is not None:
-        s.tick(Held(right=True))                                  # keep driving the wrong way
+        s.tick(Held())                                            # straight on, away from the road
+                                                                  # (at full lock it would circle back)
     assert s.last.put_back and s.manual.speed == 0.0 and s.exits == 1
     assert s.score == pytest.approx(s.race.result().score)
 
@@ -293,7 +294,7 @@ def test_restart_on_a_saved_track_whose_file_was_deleted_keeps_racing(tmp_path):
 def test_switching_to_auto_does_not_replay_what_the_driver_wanted_in_manual():
     s = session(sim=SimParams(effects=False, race_seconds=30.0))
     s.handle(Action.TOGGLE_MODE)
-    s.manual.speed = 40.0
+    s.manual.speed = 60.0                              # the measured car is slow at full lock
     for k in range(200):
         s.tick(Held(right=True) if k > 40 else Held())
         if s.race.driver.controller.rewinding:

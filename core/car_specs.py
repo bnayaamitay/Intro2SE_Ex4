@@ -20,8 +20,14 @@ CAMERA_TO_REAR_AXLE_CM = 3.9    # lens to rear axle, along the car (photos: the 
 CAR_LENGTH_CM = 6.2             # bumper to bumper (ruler)
 CAR_WIDTH_CM = 3.0              # body; the wheels are 2.8 cm across (ruler)
 REAR_OVERHANG_CM = 1.3          # rear bumper behind the rear axle (photos)
-MAX_STEER_DEG = 19.0            # front-wheel angle at full lock: steering byte 64 / 192 (more turns
-                                # no further); half circles at full lock are 24-25 cm across
+MAX_STEER_DEG = 19.0            # front-wheel angle at full lock to the RIGHT: steering byte 192 (more
+                                # turns no further); half circles 24-25 cm across, and on 2026-12-15
+                                # full circles of about 11 cm radius at 30, 40 and 50 %
+MAX_STEER_LEFT_DEG = 13.9       # ... to the LEFT (byte 64): the car turns wider that way, about 15.5 cm
+                                # (2026-12-15, overhead videos with a tape; 15.4 cm at the rear axle)
+# Turn rate at full lock (either way, about the same; 2026-12-15): (speed %, degrees per second).
+# On a full-lock circle the car is slower than on a straight line at 40 and 50 %.
+FULL_LOCK_RATE_DEG_S = ((30.0, 10.0), (40.0, 21.0), (50.0, 45.0))
 # Lens, in the driver's 640x360 frame, measured from a ruler lying straight ahead on the
 # floor (output/calibration, 2026-12-08): its edges meet at row 199 (the horizon), and its
 # far end, about 17.4 cm ahead, is 52.6 rows below it -> f = 52.6 * 17.4 / 3. The ruler's
@@ -47,6 +53,32 @@ def speed_cm_s(pct: float) -> float:
 
 
 MAX_SPEED_CM_S = speed_cm_s(100.0)   # at speed 100 %
+
+
+def steer_deg(wheel: float, max_right: float = MAX_STEER_DEG, max_left: float = MAX_STEER_LEFT_DEG) -> float:
+    """Front-wheel angle (degrees, + right) for a wheel command 0..100 (50 = straight):
+    a straight line on each side, to max_left at 0 and max_right at 100."""
+    share = (float(wheel) - 50.0) / 50.0
+    return share * (max_right if share > 0 else max_left)
+
+
+def turn_speed_cm_s(pct: float, steer: float, max_right: float = MAX_STEER_DEG,
+                    max_left: float = MAX_STEER_LEFT_DEG) -> float:
+    """The car's speed for a speed command with the front wheels at steer degrees (+ right).
+    At full lock: the measured turn rate (FULL_LOCK_RATE_DEG_S, read between 30 and 50 %,
+    clamped to those ends) times the rear axle's radius on that side, as a share of the
+    straight speed (never above 1); between straight and full lock the share goes along a
+    straight line with the share of the lock."""
+    v = speed_cm_s(pct)
+    lock = max_right if steer > 0 else max_left
+    if steer == 0 or v == 0 or lock <= 0:
+        return v
+    at = min(max(abs(float(pct)), FULL_LOCK_RATE_DEG_S[0][0]), FULL_LOCK_RATE_DEG_S[-1][0])
+    rate = math.radians(float(np.interp(at, [p for p, _ in FULL_LOCK_RATE_DEG_S],
+                                        [r for _, r in FULL_LOCK_RATE_DEG_S])))
+    full = min(1.0, rate * WHEELBASE_CM / math.tan(math.radians(lock)) / speed_cm_s(at))
+    share = min(1.0, abs(steer) / lock)
+    return v * (1.0 - (1.0 - full) * share)
 
 MIN_TURN_RADIUS_CM = WHEELBASE_CM / math.tan(math.radians(MAX_STEER_DEG))   # rear axle, ~11 cm
 TRACK_MARGIN = 1.25

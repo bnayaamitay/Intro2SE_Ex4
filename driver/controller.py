@@ -77,7 +77,17 @@ def steer_to_wheel(target_cm: Tuple[float, float], params: Params) -> float:
         return float(WHEEL_CENTER)
     delta = math.degrees(math.atan(2 * params.wheelbase_cm * x / dist2))
     half = WHEEL_MAX - WHEEL_CENTER
-    return WHEEL_CENTER + params.steer_gain * (delta / params.max_steer_deg) * half
+    lock = params.max_steer_deg if delta > 0 else params.max_steer_left_deg   # the left lock is smaller
+    return WHEEL_CENTER + params.steer_gain * (delta / lock) * half
+
+
+def travel_cm_s(cmd: Command, params: Params) -> float:
+    """How fast (cm/s) the car drives under cmd: the measured speed, slower in a turn
+    (car_specs.turn_speed_cm_s) unless params.turn_slowdown is off."""
+    if not params.turn_slowdown:
+        return car_specs.speed_cm_s(cmd.speed)
+    steer = car_specs.steer_deg(cmd.wheel, params.max_steer_deg, params.max_steer_left_deg)
+    return car_specs.turn_speed_cm_s(cmd.speed, steer, params.max_steer_deg, params.max_steer_left_deg)
 
 
 def speed_for_curvature(kappa: float, params: Params) -> float:
@@ -175,10 +185,10 @@ class Controller:
 
     def _own_yaw(self, dt: float) -> float:
         """Degrees the car turned (+ right) over dt under the command in force (self.last)."""
-        v = car_specs.speed_cm_s(self.last.speed)
-        steer = math.radians((self.last.wheel - WHEEL_CENTER) / (WHEEL_MAX - WHEEL_CENTER)
-                             * car_specs.MAX_STEER_DEG)
-        return math.degrees(v / car_specs.WHEELBASE_CM * math.tan(steer) * dt)
+        p = self.p
+        v = travel_cm_s(self.last, p)
+        steer = math.radians(car_specs.steer_deg(self.last.wheel, p.max_steer_deg, p.max_steer_left_deg))
+        return math.degrees(v / p.wheelbase_cm * math.tan(steer) * dt)
 
     def _jolt_check(self, lane: LaneEstimate, t: float) -> bool:
         """True (and doubting from now on) if the lane's heading changed, within
@@ -462,7 +472,7 @@ class Controller:
             return None
         self.turn_wheel = min(WHEEL_MAX, max(0.0, self.turn_wheel + side * p.turn_commit_ramp))
         cmd = Command(wheel=self.turn_wheel, speed=min(self.last.speed, p.turn_commit_speed))
-        self.turn_cm += car_specs.speed_cm_s(cmd.speed) * self._frame_dt()
+        self.turn_cm += travel_cm_s(cmd, self.p) * self._frame_dt()
         return cmd
 
     def step(self, lane: LaneEstimate, t: float) -> Command:
@@ -486,7 +496,7 @@ class Controller:
         if self._step is None:                   # only driving goes into the history, never the ladder
             self._remember(cmd)
             if self.p.loop_memory and cmd.speed > 0:
-                self.loop.observe(cmd.wheel, car_specs.speed_cm_s(cmd.speed) * self._frame_dt())
+                self.loop.observe(cmd.wheel, travel_cm_s(cmd, self.p) * self._frame_dt())
             if cmd.speed > 0:
                 self._last_forward_wheel = cmd.wheel
         return cmd

@@ -132,3 +132,40 @@ def test_old_speed_model_is_the_straight_line():
     run_car(c, Command(wheel=50, speed=15), 3.0)
     assert c.state.speed == pytest.approx(0.15 * 83.0, rel=0.02)
     assert (p.speed_delay_s, p.speed_tau_up_s, p.speed_tau_down_s) == (0.0, 0.3, 0.15)
+
+
+# --- the measured steering (2026-12-15): wider to the left, slower at full lock -----------
+
+def full_lock_circle(wheel, pct, **kw):
+    """Radius (cm) of the rear axle's path and the turn rate (deg/s) at full lock, settled."""
+    c = car(**kw)
+    pts, heads, dt = [], [], 1 / 25
+    for _ in range(25 * 60):
+        c.step(Command(wheel=wheel, speed=pct), dt)
+        pts.append((c.state.x, c.state.y))
+        heads.append(c.state.heading)
+    pts, heads = np.array(pts[25 * 10:]), np.unwrap(np.array(heads[25 * 10:]))
+    A = np.c_[2 * pts, np.ones(len(pts))]
+    cx, cy, c0 = np.linalg.lstsq(A, (pts ** 2).sum(1), rcond=None)[0]
+    r = math.sqrt(c0 + cx ** 2 + cy ** 2)
+    rate = math.degrees(abs(heads[-1] - heads[0])) / (dt * (len(heads) - 1))
+    return r, rate
+
+
+@pytest.mark.parametrize("wheel, radius", [(0, 15.4), (100, 11.0)])
+def test_full_lock_circle_each_way(wheel, radius):
+    r, _ = full_lock_circle(wheel, 40)
+    assert r == pytest.approx(radius, rel=0.03)
+
+
+@pytest.mark.parametrize("pct, rate", [(30, 10.0), (40, 21.0), (50, 45.0)])
+@pytest.mark.parametrize("wheel", [0, 100])
+def test_full_lock_turn_rate_as_measured(wheel, pct, rate):
+    _, got = full_lock_circle(wheel, pct)
+    assert got == pytest.approx(rate, rel=0.05)
+
+
+def test_the_old_car_turns_the_same_both_ways_at_straight_speed():
+    from sim.params import old_speed_params
+    s = old_speed_params()
+    assert s.max_steer_left_deg == s.max_steer_deg and not s.turn_slowdown

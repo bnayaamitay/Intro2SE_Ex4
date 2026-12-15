@@ -2,14 +2,16 @@
 The simulated car: a simple "bicycle" model, the same model the driver's pure
 pursuit steering assumes.
 
-    wheel 0..100  -> front-wheel angle (50 = straight, + right), turning at a
-                     limited speed (a real servo is not instant)
+    wheel 0..100  -> front-wheel angle (50 = straight, + right; full lock is wider
+                     to the left, as measured), turning at a limited speed (a real
+                     servo is not instant)
     speed 0..100  -> target speed in cm/s from the speed table measured on the
                      real car (core.car_specs.speed_cm_s, scaled by
                      max_speed_cm_s), applied speed_delay_s late; the car gets
                      there gradually (faster when slowing down). The driver never
                      reverses; manual driving may (ManualCommand, down to
-                     -reverse_max_pct)
+                     -reverse_max_pct); with turn_slowdown, slower the more the
+                     wheels are turned (core.car_specs.turn_speed_cm_s)
 
 The car's position is its rear axle; heading follows the world convention of
 sim/track.py (y down, a right turn increases the heading).
@@ -25,7 +27,7 @@ from typing import Union
 import numpy as np
 
 from core import car_specs
-from core.controls import WHEEL_CENTER, WHEEL_MAX, Command
+from core.controls import Command
 from sim.params import SimParams
 
 SUBSTEPS = 4
@@ -69,18 +71,23 @@ class Car:
     def step(self, cmd: Union[Command, ManualCommand], dt: float) -> CarState:
         """Move the car for dt seconds under command cmd."""
         p, s = self.p, self.state
-        half = WHEEL_MAX - WHEEL_CENTER
-        target_steer = (cmd.wheel - WHEEL_CENTER) / half * p.max_steer_deg + self.steer_offset_deg
+        target_steer = car_specs.steer_deg(cmd.wheel, p.max_steer_deg, p.max_steer_left_deg) + self.steer_offset_deg
         noise = 1 + p.speed_noise * float(self.rng.standard_normal()) if p.speed_noise else 1.0
         pct = self._late_pct(max(-p.reverse_max_pct, min(100.0, cmd.speed)))
         if p.speed_model == "linear":                        # the old model (sim.params.old_speed_params)
-            target_speed = pct / 100 * p.max_speed_cm_s * noise
+            straight = pct / 100 * p.max_speed_cm_s * noise
         else:
-            target_speed = car_specs.speed_cm_s(pct) * p.max_speed_cm_s / car_specs.MAX_SPEED_CM_S * noise
+            straight = car_specs.speed_cm_s(pct) * p.max_speed_cm_s / car_specs.MAX_SPEED_CM_S * noise
         h = dt / SUBSTEPS
         for _ in range(SUBSTEPS):
             max_move = p.steer_rate_deg_s * h
             s.steer_deg += max(-max_move, min(max_move, target_steer - s.steer_deg))
+            target_speed = straight
+            if p.turn_slowdown and straight != 0:
+                v = car_specs.speed_cm_s(pct)
+                if v != 0:
+                    target_speed = straight * car_specs.turn_speed_cm_s(
+                        pct, s.steer_deg, p.max_steer_deg, p.max_steer_left_deg) / v
             speeding_up = abs(target_speed) > abs(s.speed) and target_speed * s.speed >= 0
             tau = p.speed_tau_up_s if speeding_up else p.speed_tau_down_s
             s.speed += (target_speed - s.speed) * (1 - math.exp(-h / tau))

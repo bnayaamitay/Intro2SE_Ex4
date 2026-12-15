@@ -1,5 +1,5 @@
 import pytest
-from sim.params import SimParams, old_speed_params   # the driver's logic: the old speed until the driver is tuned for the measured car
+from sim.params import SimParams, old_car_driver, old_speed_params   # the driver's logic: the old speed until the driver is tuned for the measured car
 from sim.race import Race
 from sim.track import load_track
 
@@ -11,13 +11,13 @@ from sim.track import load_track
     "oval",
 ])
 def test_default_driver_completes_a_lap_without_leaving_the_track(name):
-    res = Race(load_track(name), old_speed_params(), seed=0).run(stop_after_laps=1)
+    res = Race(load_track(name), old_speed_params(), old_car_driver(), seed=0).run(stop_after_laps=1)
     assert res.laps == 1 and res.exits == 0, res
 
 
 @pytest.mark.slow
 def test_default_driver_laps_an_oval_with_gentle_turns():
-    res = Race(load_track("wide_oval"), old_speed_params(), seed=0).run(stop_after_laps=1)   # ~31 cm turns
+    res = Race(load_track("wide_oval"), old_speed_params(), old_car_driver(), seed=0).run(stop_after_laps=1)   # ~31 cm turns
     assert res.laps == 1 and res.exits == 0, res
 
 
@@ -28,7 +28,7 @@ def test_driver_gets_back_on_the_road_by_itself():
     it has to notice from the camera, back up and drive on. (Turned the other way it
     stays on the road; turned 60 degrees or more it does not find the road again.)"""
     import math
-    r = Race(load_track("oval"), old_speed_params(effects=False), seed=0)
+    r = Race(load_track("oval"), old_speed_params(effects=False), old_car_driver(), seed=0)
     for _ in range(round(2.0 * r.sim.fps)):
         r.step()
     r.car.state.heading += math.radians(-40.0)
@@ -48,7 +48,7 @@ def _push_and_recover(angle_deg, can_reverse=True, effects=False):
     """Race the oval for 2 s, turn the car by angle_deg, and return (result, seconds from
     the exit until back on the road or None)."""
     import math
-    r = Race(load_track("oval"), old_speed_params(effects=effects), seed=0, can_reverse=can_reverse)
+    r = Race(load_track("oval"), old_speed_params(effects=effects), old_car_driver(), seed=0, can_reverse=can_reverse)
     for _ in range(round(2.0 * r.sim.fps)):
         r.step()
     r.push(angle_deg)

@@ -117,7 +117,7 @@ the driver read them from there.
 | Size | 6.2 x 3.0 cm, wheelbase 3.8 cm |
 | Camera | 3.0 cm above the floor, just ahead of the front axle |
 | Lens | f = 305 px in the driver's 640x360 frame (about 93° across), horizon at row 199 |
-| Steering | full lock 19° at steering bytes `0x40` / `0xC0` (further values turn no further); tightest turn about 11 cm radius |
+| Steering | full lock at steering bytes `0x40` / `0xC0` (further values turn no further): right 19° (about 11 cm radius), left only 13.9° (about 15.5 cm) |
 | Video | RTSP, 1280x720, 20 fps |
 | Top speed | about 83 cm/s at 100 % (from a review, not measured yet) |
 
@@ -126,6 +126,16 @@ and its far end, 17.4 cm ahead, is 52.6 rows below that, so f = 52.6 × 17.4 / 3
 ruler's width grows 0.6 px per row, which gives the camera height back (3.0 cm). The driver's
 default camera calibration, `car`, uses these values. `dark_mat` and `white_board` are
 estimates for the reference videos, which may come from another car.
+
+**Full lock.** Circles driven at full lock and filmed from above, at 30, 40 and 50 %: the car
+turns wider to the left than to the right, and it slows down hard in a tight turn. It turns
+about 10, 21 and 45°/s at those speeds, about the same both ways, much less than its straight
+speed would give. `car_specs.steer_deg` turns a wheel value into an angle per side, and
+`car_specs.turn_speed_cm_s` gives the speed in a turn (from the straight speed at no steering
+down to the measured turn rate at full lock). The simulator drives with both, and the driver
+uses them for the wheel it asks for and for the distance it thinks it drove.
+`sim.params.old_speed_params()` keeps the old car (19° both ways, no slowdown) for the
+driver-logic tests.
 
 The camera is very low: it sees about as far to each side as it sees ahead. The edges of a
 32 cm road only come into view about 15 cm ahead of the car, so close to the car the driver

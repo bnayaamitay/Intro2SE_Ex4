@@ -159,7 +159,10 @@ class Params:
     speed_lookahead_cm: float = 30.0
     wheelbase_cm: float = car_specs.WHEELBASE_CM
     camera_to_rear_axle_cm: float = car_specs.CAMERA_TO_REAR_AXLE_CM
-    max_steer_deg: float = car_specs.MAX_STEER_DEG
+    max_steer_deg: float = car_specs.MAX_STEER_DEG        # full lock to the right
+    max_steer_left_deg: float = car_specs.MAX_STEER_LEFT_DEG  # ... to the left (the car turns wider)
+    turn_slowdown: bool = True        # the car is slower in a turn, as measured (car_specs.turn_speed_cm_s):
+                                      # for the distance it drove (turn memory, loop memory) and its own turn
     steer_gain: float = 1.0
 
     # --- speed (%) ---
@@ -248,6 +251,7 @@ def _is_number(value) -> bool:
 _POSITIVE = {
     "bev_px_per_cm", "bev_width_cm", "bev_length_cm", "row_step_px", "line_diff_threshold",
     "surface_patch_frac", "steer_lookahead_cm", "near_window_cm", "speed_lookahead_cm", "wheelbase_cm", "max_steer_deg",
+    "max_steer_left_deg",
     "poly_degree", "min_center_points", "recover_frames", "edge_min_len_frac", "dash_max_len_frac",
     "dash_max_thick_frac", "startup_width_frac_of_bev", "turn_commit_drop", "turn_commit_s",
     "turn_commit_speed", "edge_min_span_frac", "center_max_step_frac", "march_max_cm", "pair_max_slope_diff",
