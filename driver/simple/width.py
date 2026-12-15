@@ -22,7 +22,6 @@ from driver.simple.points import LEFT, RIGHT, Points
 
 STEP_CM = 0.5
 MIN_POINTS = 4
-MIN_VOTES = 3          # measurements before the median replaces the start width
 
 
 def _edge_fit(points: Points, kind: int, sp: SimpleParams):
@@ -66,5 +65,5 @@ class RoadWidth:
         if measured is None:
             return
         self.recent.append(float(np.clip(measured, self.sp.width_min_cm, self.sp.width_max_cm)))
-        if len(self.recent) >= MIN_VOTES:
-            self.value = float(np.median(self.recent))
+        self.value = float(np.median(self.recent))   # from the first: a wrong start width moves
+                                                     # the guide and can keep the other edge out

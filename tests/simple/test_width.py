@@ -44,8 +44,8 @@ def test_one_edge_gives_none():
 def test_road_width_is_the_median_of_recent_measurements():
     w = RoadWidth(SimpleParams())
     w.update(16.0)
-    w.update(16.0)
-    assert w.value == SP.road_width_cm                 # too few yet
+    assert w.value == pytest.approx(16.0)              # at once: a wrong start width can lock the
+    w.update(16.0)                                     # other edge out of view (the oval, 20 cm)
     w.update(17.0)
     assert w.value == pytest.approx(16.0)
     w.update(None)
