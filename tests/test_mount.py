@@ -119,3 +119,15 @@ def test_a_road_too_wide_is_refused_whatever_the_labels():
     r = measure([road_frame(Mount(horizon_row=203.0), width_cm=20.0)] * 20, all_dashes=True)
     assert not r.ok and "wide" in r.reason
 
+
+
+def test_a_camera_turned_up_to_6_degrees_is_measured():
+    # the real camera on its magnet looks ~3.3 degrees to the left (recordings of 2026-12-15)
+    r = measure([road_frame(Mount(yaw_deg=-4.5))] * 20)
+    assert r.ok, r.reason
+    assert r.mount.yaw_deg == pytest.approx(-4.5, abs=0.3)
+
+
+def test_a_camera_turned_beyond_6_degrees_is_refused():
+    r = measure([road_frame(Mount(yaw_deg=7.0))] * 20)
+    assert not r.ok and "6" in r.reason

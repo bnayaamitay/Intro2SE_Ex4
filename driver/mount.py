@@ -29,7 +29,8 @@ from driver.simple.points import Points
 MIN_LINE_ROWS = 40.0        # a line counts when its points span this many rows
 STILL_PX = 3.0              # the vanishing point stays this close to its median...
 STILL_SHARE = 0.8           # ...in this share of the frames
-MAX_DEG = 3.0               # farther than this from the measured mount: refused
+MAX_PITCH_DEG = 3.0         # farther than this from the measured mount: refused
+MAX_YAW_DEG = 6.0           # the real camera looks ~3.3 deg to the left on its magnet (2026-12-15)
 WIDTH_CM = (9.0, 15.0)      # the road's width after calibration, at WIDTH_AT_CM ahead
 WIDTH_AT_CM = 15.0
 PARALLEL_DEG = 3.0          # the two edges after calibration
@@ -38,14 +39,25 @@ MIN_LINE_POINTS = 5
 HALF_WIDTH_CM = (4.5, 7.5)  # two lines this far apart: an edge and the dashes (half a road)
 
 
-def group_lines(xy: np.ndarray) -> List[np.ndarray]:
-    """The points (N, 2 cm) split into lines, left to right: sorted across the road, a gap
-    of GAP_CM starts a new line. Groups of fewer than MIN_LINE_POINTS are dropped."""
+def group_lines(xy: np.ndarray, slope: float = 0.0) -> List[np.ndarray]:
+    """The points (N, 2 cm) split into lines, left to right. The lines run together with
+    d lateral / d forward = slope (a turned camera slants them all); with that slant taken
+    out, sorted across the road, a gap of GAP_CM starts a new line. Groups of fewer than
+    MIN_LINE_POINTS are dropped."""
     if len(xy) == 0:
         return []
-    xy = xy[np.argsort(xy[:, 0])]
-    cuts = np.flatnonzero(np.diff(xy[:, 0]) > GAP_CM) + 1
+    across = xy[:, 0] - slope * xy[:, 1]
+    order = np.argsort(across)
+    xy, across = xy[order], across[order]
+    cuts = np.flatnonzero(np.diff(across) > GAP_CM) + 1
     return [g for g in np.split(xy, cuts) if len(g) >= MIN_LINE_POINTS]
+
+
+def common_slope(points: Points) -> float:
+    """The lines' shared slant, d lateral / d forward: the median of the points' directions."""
+    tx, ty = points.tangent[:, 0], points.tangent[:, 1]
+    along = ty > 0.5
+    return float(np.median(tx[along] / ty[along])) if along.any() else 0.0
 
 
 def _fit(px: np.ndarray) -> Optional[Tuple[np.ndarray, float]]:
@@ -99,7 +111,7 @@ class MountCalibration:
             self._t0 = t
         self._frames += 1
         lines = []
-        for xy in group_lines(points.xy):
+        for xy in group_lines(points.xy, common_slope(points)):
             px = self.birdseye.bev_to_pinhole(cm_to_bev(self.birdseye, xy))
             if _fit(px) is not None:
                 lines.append(px)
@@ -124,9 +136,11 @@ class MountCalibration:
         fx, fy, cx, _ = pinhole(self.lens)
         new = Mount(horizon_row=float(med[1]), yaw_deg=math.degrees(math.atan((cx - med[0]) / fx)))
         pitch = pitch_deg(new, self.lens) - pitch_deg(Mount(), self.lens)
-        if abs(pitch) > MAX_DEG or abs(new.yaw_deg) > MAX_DEG:
-            return self._refuse(f"pitch {pitch:+.1f}, yaw {new.yaw_deg:+.1f} deg: more than "
-                                f"{MAX_DEG:.0f} degrees from the measured mount")
+        if abs(pitch) > MAX_PITCH_DEG:
+            return self._refuse(f"pitch {pitch:+.1f} deg: more than {MAX_PITCH_DEG:.0f} degrees from the "
+                                "measured mount")
+        if abs(new.yaw_deg) > MAX_YAW_DEG:
+            return self._refuse(f"yaw {new.yaw_deg:+.1f} deg: more than {MAX_YAW_DEG:.0f} degrees to the side")
         check = self._check_road(new)
         if check:
             return self._refuse(check)
