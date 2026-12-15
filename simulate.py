@@ -9,7 +9,7 @@ The race broadcast window: watch the driver race on simulated tracks, or drive.
 
 Keys: SPACE stop now, M auto/manual, W/S faster/slower (reverse below 0, not on the
 car), A/D steer, R restart, T track screen, V record, P pause, ESC menu.
-On the car with --driver simple, C calibrates the camera: put the car centred and straight
+On the car (either driver), C calibrates the camera: put the car centred and straight
 on a straight section, standing still, and press C (one second). The lens is read from
 core/camera_lens.json (python -m tools.lens_calibration measures it).
 """

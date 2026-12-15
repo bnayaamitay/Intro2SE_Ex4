@@ -320,13 +320,18 @@ def test_c_calibrates_and_rebuilds_the_drivers_view():
     assert abs(s.mount.horizon_row - 206.0) < 1.0          # a restart keeps the mount
 
 
-def test_c_with_the_classic_driver_says_it_needs_the_simple_one():
-    s, cam, link, now = setup()
-    feed(cam, now, 0)
-    s.handle(Action.CALIBRATE)
-    assert "simple" in s.notice
+def test_c_calibrates_with_the_classic_driver_too():
     from driver.camera import Mount
-    assert s.mount == Mount()
+    from tests.test_mount import road_frame
+    now = [0.0]
+    cam, link = FakeCamera(), FakeLink()
+    s = CarSession(cam, link, clock=lambda: now[0], driver="classic")
+    before = s.driver.birdseye
+    _calibrate(s, cam, now, road_frame(Mount(horizon_row=206.0)))
+    assert s.notice.startswith("Calibrated: pitch +")
+    assert abs(s.mount.horizon_row - 206.0) < 1.0
+    assert s.driver.birdseye is not before
+    assert all(c == Command.stop() for c in link.sent)
 
 
 def test_c_while_driving_is_refused_and_does_not_move_the_car():

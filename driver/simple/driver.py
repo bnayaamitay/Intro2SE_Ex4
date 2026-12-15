@@ -88,7 +88,7 @@ class SimpleDriver:
         sp = self._sp_now()                     # this frame works with the width kept so far
         self.memory.advance(self.last, dt)                                    # stage 3
         points = find_points(bev, valid, self.params, sp, self.birdseye, self.memory.guide())   # 1
-        self.last_points = points                                             # for C (driver/mount.py)
+        self.last_points = points                                             # for tests and tools
         self.width.update(measure_width(points, sp))                          # counts from the next frame
         est, weight = center_estimates(points, sp)                            # stage 2
         cxy, cweight, cseen = self.memory.carried()

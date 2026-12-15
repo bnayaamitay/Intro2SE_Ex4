@@ -24,7 +24,7 @@ from core import car_specs
 from core.controls import WHEEL_CENTER, Command
 from core.lens import LENS_PATH, Lens, load_lens
 from driver.camera import Mount, car_calibration, save_camera
-from driver.mount import MountCalibration
+from driver.mount import MountCalibration, road_points
 from driver.choose import make_driver
 from driver.driver import DriveResult
 from driver.params import Params
@@ -164,9 +164,7 @@ class CarSession:
     # --- C: the camera's mount ---------------------------------------------------------
 
     def _start_calibration(self) -> None:
-        if not hasattr(self.driver, "last_points"):
-            self.show("C needs the simple driver (--driver simple)")
-        elif self.no_video:
+        if self.no_video:
             self.show("Not calibrated: no video from the car")
         elif self.mode != "manual" or self.wanted.speed != 0:
             self.show("Not calibrated: stop the car first (Manual, standing still)")
@@ -185,7 +183,7 @@ class CarSession:
             return
         if step is None:
             return
-        cal.add(self.driver.last_points, step.t)
+        cal.add(road_points(step.frame, self.driver.birdseye, self.params), step.t)
         if not cal.done(step.t):
             return
         self._calibration = None

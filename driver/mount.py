@@ -2,7 +2,7 @@
 C: the camera's mount (horizon row and yaw) from a straight road, at the start of a run.
 
 The car stands centred and straight on a straight section. For a second, each frame's line
-points (the simple driver's stage 1) are grouped into lines by where they lie across the road
+points (the simple driver's stage 1, whichever driver drives) are grouped into lines by where they lie across the road
 (not by their labels, which on the real mat are not always right: the edges come out as
 dashes at times), mapped back to undistorted frame pixels, where the road's lines are
 straight and meet at one point, the vanishing point straight ahead. Its row is the horizon row; its column gives the yaw
@@ -24,7 +24,11 @@ from driver.birdseye import BirdsEye
 from driver.camera import Mount, car_calibration, pinhole, pitch_deg
 from driver.params import Params
 from driver.simple.path import bev_to_cm, cm_to_bev
-from driver.simple.points import Points, place_groups
+import cv2
+
+from core.controls import FRAME_HEIGHT, FRAME_WIDTH
+from driver.simple.params import SimpleParams
+from driver.simple.points import Points, find_points, place_groups
 
 MIN_LINE_ROWS = 40.0        # a line counts when its points span this many rows
 STILL_PX = 3.0              # the vanishing point stays this close to its median...
@@ -44,6 +48,14 @@ def group_lines(xy: np.ndarray, slope: float = 0.0) -> List[np.ndarray]:
     if len(xy) == 0:
         return []
     return [xy[g] for g in place_groups(xy[:, 0] - slope * xy[:, 1])]
+
+
+def road_points(frame: np.ndarray, birdseye: BirdsEye, params: Params) -> Points:
+    """A frame's line points as the simple driver's stage 1 finds them (no guide: the car stands
+    straight), whichever driver drives: C needs only the lines."""
+    small = cv2.resize(frame, (FRAME_WIDTH, FRAME_HEIGHT), interpolation=cv2.INTER_AREA)
+    bev, valid = birdseye.warp(small)
+    return find_points(bev, valid, params, SimpleParams(), birdseye, None)
 
 
 def common_slope(points: Points) -> float:
