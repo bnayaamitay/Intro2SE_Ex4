@@ -16,7 +16,7 @@ def test_wheel_reversed():
 
 @pytest.mark.parametrize("speed,byte", [(0, 0x80), (100, 0xA0), (60, 147)])
 def test_speed_to_byte_without_a_floor(speed, byte):
-    assert speed_to_byte(speed, floor_byte=0x80) == byte
+    assert speed_to_byte(speed, max_byte=0xA0, floor_byte=0x80) == byte
 
 def test_speed_to_byte_custom_max():
     assert speed_to_byte(100, max_byte=0xC0) == 0xC0
@@ -69,7 +69,7 @@ def test_wheel_90_follows_calibrated_center(monkeypatch):
     assert wheel_to_byte(180) == 0xC0
 
 
-@pytest.mark.parametrize("speed,byte", [(-50, 0x80), (500, 0xA0)])
+@pytest.mark.parametrize("speed,byte", [(-50, 0x80), (500, 0xFF)])
 def test_speed_to_byte_never_reverses_or_exceeds_max(speed, byte):
     assert speed_to_byte(speed) == byte
 
@@ -94,8 +94,8 @@ def test_speed_zero_is_stop():
 
 
 def test_smallest_positive_speed_is_the_floor():
-    assert speed_to_byte(0.51, floor_byte=0x88) == 0x88
-    assert speed_to_byte(1, floor_byte=0x88) == 0x88
+    assert speed_to_byte(0.51, max_byte=0xA0, floor_byte=0x88) == 0x88
+    assert speed_to_byte(1, max_byte=0xA0, floor_byte=0x88) == 0x88
 
 
 def test_full_speed_is_max():
@@ -109,7 +109,7 @@ def test_speed_is_monotonic_above_the_floor():
 
 
 def test_reverse_gets_the_mirrored_floor():
-    assert speed_to_byte(-0.51, allow_reverse=True, floor_byte=0x88) == 0x78
+    assert speed_to_byte(-0.51, max_byte=0xA0, allow_reverse=True, floor_byte=0x88) == 0x78
     assert speed_to_byte(-100, max_byte=0xA0, allow_reverse=True, floor_byte=0x88) == 0x60
 
 
@@ -119,7 +119,7 @@ def test_floor_above_max_is_clamped():
 
 def test_default_floor_is_read_at_call_time(monkeypatch):
     monkeypatch.setattr(controls, "SPEED_FLOOR_BYTE", 0x90)
-    assert speed_to_byte(1) == 0x90
+    assert speed_to_byte(1, max_byte=0xA0) == 0x90
 
 
 @pytest.mark.parametrize("speed", [0.4, 0.5, -0.4, -0.5, 1e-9])
@@ -128,3 +128,9 @@ def test_a_speed_the_gauge_shows_as_zero_is_stop(speed):
     # (e.g. Manual after Auto, slowed with S down to 0.4 %).
     assert speed_to_byte(speed, allow_reverse=True, floor_byte=0x88) == 0x80
     assert speed_to_byte(speed, floor_byte=0x88) == 0x80
+
+
+def test_full_speed_is_the_cars_full_throttle():
+    # raised from 0xA0 (2026-12-15): 100 % is the most the car takes
+    assert controls.SPEED_MAX_BYTE == 0xFF
+    assert speed_to_byte(100) == 0xFF

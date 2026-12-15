@@ -105,7 +105,9 @@ STEERING_BYTE_CENTER = 0x80  # byte sent for wheel = 50
 STEERING_BYTE_RIGHT = 0xC0   # byte sent for wheel = 100
 STEERING_REVERSED = False    # set True if the car turns the wrong way
 THROTTLE_STOP_BYTE = 0x80    # byte sent for speed = 0
-SPEED_MAX_BYTE = 0xA0        # byte sent for speed = 100 (start low, raise after testing)
+SPEED_MAX_BYTE = 0xFF        # byte sent for speed = 100: the car's full throttle (raised from 0xA0 on
+                             # 2026-12-15; every % is faster now: the speed and turn-rate tables in
+                             # core/car_specs.py were measured at 0xA0 and need measuring again)
 SPEED_FLOOR_BYTE = 0x88      # the smallest positive speed: the least throttle that starts the car
                              # (measured 2026-12-13 from a standstill: on the floor it started at
                              # 0x85 and 0x88 in two runs, not at 0x86 in one; on the mat 0x84 stood

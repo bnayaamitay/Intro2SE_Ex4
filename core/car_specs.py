@@ -36,6 +36,7 @@ FOCAL_PX = 305.0                # ~93 deg across
 HORIZON_ROW = 199.0             # the camera looks a little down
 VIDEO_FPS = 20.0                # live stream, 1280x720 (manual)
 
+# NOTE: measured with SPEED_MAX_BYTE 0xA0 (100 % = 0xA0); since 0xFF every % sends more throttle.
 # Speed command % -> cm/s, measured on the real mat (output/car_20261213_212856: dashes
 # followed in the bird's-eye view over straight runs at fixed commands). The car does not
 # move below about 18 %. 22 - 30 % are slow and noisy, 50 - 60 % short runs; the 100 % point
