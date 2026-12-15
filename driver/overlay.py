@@ -40,18 +40,23 @@ def _runs(flags: np.ndarray):
     return [(int(a), int(b), bool(flags[a])) for a, b in zip(edges[:-1], edges[1:])]
 
 
-def _blend_poly(out: np.ndarray, poly: np.ndarray, color, alpha: float) -> None:
-    """Tint the inside of poly with color at alpha, in place (only its bounding box)."""
+def _blend_band(out: np.ndarray, polys, alphas, color) -> None:
+    """Tint the inside of each polygon with color at its alpha, in place: one alpha map over
+    the band's bounding box and one blend in 8-bit (cheap at window size)."""
     h, w = out.shape[:2]
-    x0, y0 = np.maximum(poly.min(axis=0), 0)
-    x1, y1 = np.minimum(poly.max(axis=0) + 1, (w, h))
+    pts = np.concatenate(polys)
+    x0, y0 = np.maximum(pts.min(axis=0), 0)
+    x1, y1 = np.minimum(pts.max(axis=0) + 1, (w, h))
     if x1 <= x0 or y1 <= y0:
         return
-    mask = np.zeros((y1 - y0, x1 - x0), np.uint8)
-    cv2.fillPoly(mask, [poly - (x0, y0)], 255, cv2.LINE_AA)
-    a = (mask.astype(np.float32) * (alpha / 255.0))[..., None]
+    alpha = np.zeros((y1 - y0, x1 - x0), np.uint8)
+    for poly, a in zip(polys, alphas):
+        cv2.fillPoly(alpha, [poly - (x0, y0)], int(round(255 * a)))
     roi = out[y0:y1, x0:x1]
-    roi[:] = (roi * (1 - a) + np.array(color, np.float32) * a).astype(np.uint8)
+    inv = cv2.bitwise_not(alpha)
+    keep = cv2.multiply(roi, cv2.merge([inv, inv, inv]), scale=1 / 255)
+    tint = cv2.merge([cv2.convertScaleAbs(alpha, alpha=c / 255) for c in color])
+    cv2.add(keep, tint, dst=roi)
 
 
 def _dashed(out: np.ndarray, pts: np.ndarray, color, thick: int, on: float, off: float) -> None:
@@ -79,9 +84,11 @@ def draw_road(out: np.ndarray, view: RoadView, scale=1.0, points: bool = True) -
         left = np.round(view.left * scale).astype(np.int32)
         right = np.round(view.right * scale).astype(np.int32)
         cuts = np.unique(np.linspace(0, n - 1, min(FADE_SLICES, n - 1) + 1).round().astype(int))
+        polys, alphas = [], []
         for i, (a, b) in enumerate(zip(cuts[:-1], cuts[1:])):
-            alpha = ROAD_ALPHA_NEAR + (ROAD_ALPHA_FAR - ROAD_ALPHA_NEAR) * i / max(1, len(cuts) - 2)
-            _blend_poly(out, np.concatenate([left[a:b + 1], right[a:b + 1][::-1]]), ROAD, alpha)
+            alphas.append(ROAD_ALPHA_NEAR + (ROAD_ALPHA_FAR - ROAD_ALPHA_NEAR) * i / max(1, len(cuts) - 2))
+            polys.append(np.concatenate([left[a:b + 1], right[a:b + 1][::-1]]))
+        _blend_band(out, polys, alphas, ROAD)
         on, off = (v * h / 360 for v in DASH_PX)
         for a, b, seen in _runs(view.seen):
             b = min(n, b + 1)                             # runs share their last sample: no gap

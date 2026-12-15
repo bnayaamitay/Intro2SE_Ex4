@@ -157,3 +157,23 @@ def test_draw_debug_draws_the_bev_road():
     r = replace(result(), bev=np.zeros((360, 640, 3), np.uint8), road_bev=_road())
     out = draw_debug(r)
     assert out[300, 320].sum() > 0
+
+
+def test_road_drawing_is_cheap_at_window_size():
+    """It runs twice per frame (window and recording): slow drawing starves the video reader
+    and the stream falls behind."""
+    import time
+    from driver.road_view import RoadView
+    rows = np.linspace(1079.0, 480.0, 22)                # about a real road on the window
+    view = RoadView(np.stack([np.linspace(300, 900, 22), rows], axis=1),
+                    np.stack([np.linspace(1600, 1000, 22), rows], axis=1),
+                    np.arange(22) < 18, {}, "SEEN")
+    r = _with_road(view)
+    frame = np.full((1080, 1920, 3), 120, np.uint8)
+    draw_center(frame, r)
+    times = []
+    for _ in range(5):
+        t0 = time.perf_counter()
+        draw_center(frame, r)
+        times.append(time.perf_counter() - t0)
+    assert sorted(times)[2] < 0.015, times               # was 24 ms before the 8-bit blend
