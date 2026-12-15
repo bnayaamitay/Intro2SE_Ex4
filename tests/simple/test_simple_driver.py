@@ -166,3 +166,39 @@ def test_a_tight_turn_seen_fresh_is_not_fast(r):
     cmd = SimpleDriver(P, "car", sp).step(_arc_frame(r), 0.0).command
     limit = max(sp.min_speed, pct_for_speed(math.sqrt(sp.lateral_accel_cm_s2 * abs(r))))
     assert cmd.speed <= limit + 3
+
+
+# --- the road width, measured ---------------------------------------------------------------
+
+def test_width_learned_from_both_edges():
+    d = SimpleDriver(P, "car")
+    drive(d, frame(width_cm=16.0, dashes=False), n=30)
+    assert d.width.value == pytest.approx(16.0, abs=1.0)
+
+
+def test_a_learned_width_centers_one_edge():
+    """With the fixed 12 cm the left edge alone puts the center about 2 cm left."""
+    d = SimpleDriver(P, "car")
+    drive(d, frame(width_cm=16.0, dashes=False), n=30)
+    d.step(frame(width_cm=16.0, edges=("left",), dashes=False), 30 * DT)
+    assert abs(d._last_path.lateral(12.0)) <= 1.0
+
+
+def test_width_stays_without_both_edges():
+    d = SimpleDriver(P, "car")
+    drive(d, frame(width_cm=16.0, edges=("left",), dashes=False), n=30)
+    assert d.width.value == SP.road_width_cm
+
+
+def test_width_learned_on_a_wide_road():
+    d = SimpleDriver(P, "car")
+    drive(d, frame(width_cm=22.0, dashes=False), n=60)
+    assert d.width.value == pytest.approx(22.0, abs=1.5)
+
+
+def test_forget_motion_keeps_the_width():
+    d = SimpleDriver(P, "car")
+    drive(d, frame(width_cm=16.0, dashes=False), n=30)
+    w = d.width.value
+    d.forget_motion(Command.stop())
+    assert d.width.value == w

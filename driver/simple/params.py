@@ -13,7 +13,11 @@ from dataclasses import dataclass
 @dataclass
 class SimpleParams:
     # --- the road ---
-    road_width_cm: float = 12.0        # line to line (the pink mat: 11-13 cm)
+    road_width_cm: float = 12.0        # line to line at the start (the pink mat: 11-13 cm); then measured
+    width_min_cm: float = 8.0          # a measured width is kept within these bounds
+    width_max_cm: float = 28.0
+    width_gain: float = 0.2            # each measurement moves the kept width this part of the way
+    width_min_overlap_cm: float = 4.0  # both edges must share this much forward distance to measure
     dash_offset_cm: float = 0.0        # the dashes are this far right of the center (pink mat: centered;
                                        # the white sheet: about 0.8)
     # --- stage 2: one path ---

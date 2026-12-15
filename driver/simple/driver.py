@@ -2,7 +2,8 @@
 The simple driver: one camera frame in, one command out, through four stages.
 
 1. lines: typed points on the left edge, the right edge and the dashes (points.py);
-2. one path: each point's estimate of the road's center, one weighted fit (path.py);
+2. one path: each point's estimate of the road's center, one weighted fit (path.py), with
+   the road width measured where both edges show (width.py);
 3. one memory: the path carried between frames, moved by our own commands (memory.py);
 4. control: pure pursuit on the path, the speed from its curvature (control.py).
 When the path is lost and we drove here, the recovery ladder (driver/recovery.py) runs.
@@ -12,6 +13,7 @@ Same interface as driver.driver.Driver: step(frame, t) -> DriveResult and forget
 
 from __future__ import annotations
 
+import dataclasses
 from collections import deque
 from typing import Deque, Optional, Tuple
 
@@ -31,6 +33,7 @@ from driver.simple.memory import PathMemory, move_points
 from driver.simple.params import SimpleParams
 from driver.simple.path import Path, cm_to_bev, fit_path
 from driver.simple.points import DASH, LEFT, RIGHT, Points, center_estimates, find_points
+from driver.simple.width import RoadWidth, measure_width
 
 KIND_NAMES = ((LEFT, "left"), (RIGHT, "right"), (DASH, "dash"))
 SIDE_MIN_CM = 1.0       # the last path's far end this far to one side tells the road's side
@@ -42,6 +45,7 @@ class SimpleDriver:
         self.sp = simple or SimpleParams()
         self.birdseye = BirdsEye(params, params.calibration(camera))
         self.memory = PathMemory(self.sp, params)
+        self.width = RoadWidth(self.sp)
         self.ladder = RecoveryLadder(params)
         self.last = Command.stop()
         self._last_t: Optional[float] = None
@@ -74,12 +78,14 @@ class SimpleDriver:
             self._dts.append(dt)
         self._last_t = t
 
+        sp = self._sp_now()                     # this frame works with the width kept so far
         self.memory.advance(self.last, dt)                                    # stage 3
-        points = find_points(bev, valid, self.params, self.sp, self.birdseye, self.memory.guide())   # 1
-        est, weight = center_estimates(points, self.sp)                       # stage 2
+        points = find_points(bev, valid, self.params, sp, self.birdseye, self.memory.guide())   # 1
+        self.width.update(measure_width(points, sp))                          # counts from the next frame
+        est, weight = center_estimates(points, sp)                            # stage 2
         cxy, cweight, cseen = self.memory.carried()
         path = fit_path(np.vstack([est, cxy]), np.concatenate([weight, cweight]),
-                        np.concatenate([np.ones(len(est), bool), cseen]), self.sp)
+                        np.concatenate([np.ones(len(est), bool), cseen]), sp)
         self.memory.store(path)
         seen = path is not None and path.seen0 is not None
 
@@ -87,7 +93,10 @@ class SimpleDriver:
         self.last = cmd
         if path is not None:
             self._last_path = path
-        return self._result(cmd, state, path, points, est, target, bev, w, h)
+        return self._result(cmd, state, path, points, est, target, bev, w, h, sp)
+
+    def _sp_now(self) -> SimpleParams:
+        return dataclasses.replace(self.sp, road_width_cm=self.width.value)
 
     def _frame_dt(self) -> float:
         return float(np.median(self._dts)) if self._dts else 1.0 / 25
@@ -135,7 +144,8 @@ class SimpleDriver:
         px = self.birdseye.bev_to_image(cm_to_bev(self.birdseye, xy_cm))
         return px * np.array([w / FRAME_WIDTH, h / FRAME_HEIGHT])
 
-    def _views(self, path: Optional[Path], points: Points, state: str, w: int, h: int) -> Tuple[RoadView, RoadView]:
+    def _views(self, path: Optional[Path], points: Points, state: str, w: int, h: int,
+               sp: SimpleParams) -> Tuple[RoadView, RoadView]:
         none = np.zeros((0, 2))
         left = right = none
         seen = np.zeros(0, bool)
@@ -144,7 +154,7 @@ class SimpleDriver:
             s = s[s[:, 1] >= self.birdseye.near_cm]                 # in the bird's-eye view
             slope = np.polyval(np.polyder(path.coeffs), s[:, 1]) if len(path.coeffs) > 1 else np.zeros(len(s))
             normal = np.stack([np.ones(len(s)), -slope], axis=1) / np.hypot(1.0, slope)[:, None]   # to the right
-            half = normal * self.sp.road_width_cm / 2
+            half = normal * sp.road_width_cm / 2
             left, right = s - half, s + half
             seen = np.zeros(len(s), bool) if path.seen0 is None else \
                 (s[:, 1] >= path.seen0 - 1e-9) & (s[:, 1] <= path.seen1 + 1e-9)
@@ -156,11 +166,11 @@ class SimpleDriver:
                          {k: self._to_frame(v, w, h) for k, v in pts.items()}, state)
         return image, bev
 
-    def _confidence(self, path: Optional[Path], points: Points, est: np.ndarray) -> Confidence:
+    def _confidence(self, path: Optional[Path], points: Points, est: np.ndarray, sp: SimpleParams) -> Confidence:
         """From this frame's points that agree with the path (the old drivers' names)."""
         if path is None or path.seen0 is None or len(est) == 0:
             return Confidence.LOST
-        used = np.abs(path.lateral(est[:, 1]) - est[:, 0]) <= self.sp.outlier_cm
+        used = np.abs(path.lateral(est[:, 1]) - est[:, 0]) <= sp.outlier_cm
         kinds = set(points.kind[used].tolist())
         if {LEFT, RIGHT} <= kinds:
             return Confidence.BOTH_EDGES
@@ -169,9 +179,9 @@ class SimpleDriver:
         return Confidence.ONE_EDGE if kinds else Confidence.LOST
 
     def _result(self, cmd: Command, state: str, path: Optional[Path], points: Points, est: np.ndarray,
-                target, bev: np.ndarray, w: int, h: int) -> DriveResult:
-        image, bev_view = self._views(path, points, state, w, h)
-        confidence = self._confidence(path, points, est)
+                target, bev: np.ndarray, w: int, h: int, sp: SimpleParams) -> DriveResult:
+        image, bev_view = self._views(path, points, state, w, h, sp)
+        confidence = self._confidence(path, points, est, sp)
         center_image = center_bev = np.zeros((0, 2))
         target_image = target_cm = offset = None
         curvature = 0.0
@@ -187,7 +197,7 @@ class SimpleDriver:
             inside = self._inside(self._to_frame(drawn, w, h), w, h)
             target_image = (float(inside[0, 0]), float(inside[0, 1])) if len(inside) else None
             offset = target_cm[0] / (self.params.bev_width_cm / 2)
-        lane = LaneEstimate(center_bev, confidence, offset, target_cm, curvature, self.sp.road_width_cm)
+        lane = LaneEstimate(center_bev, confidence, offset, target_cm, curvature, sp.road_width_cm)
         return DriveResult(cmd, center_image, offset, confidence, bev, lane, target_image, image, bev_view)
 
     @staticmethod
