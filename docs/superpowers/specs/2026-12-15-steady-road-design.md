@@ -16,6 +16,19 @@ Measured (lateral position of the path 12 cm ahead, change between frames, car o
 
 The wheel follows: in the simulator 10 % of the frames move it by more than 26 steps.
 
+## What the investigation found
+
+The setup was a perfect controller (the car is smooth and never leaves the road), with the simple driver only watching:
+- **The path still jumps.** The cause is perception and the fit, not the car wobbling.
+- **Delays have no effect, and the visual effects only a little.**
+- **The main cause is the fixed road width (12 cm).** The simulator's random roads are 13-26 cm wide, so the center
+  estimated from the left edge and the one estimated from the right edge disagree by 1-7 cm, and the path jumps
+  whenever an edge comes into or out of view. Against the true center 12 cm ahead (board:7):
+  - with 12 cm assumed, the median error is 3.5 cm and 26 % of frames jump by more than 0.5 cm;
+  - with the true 16 cm, the median error is 1.2 cm and 20 % of frames jump.
+- **The real roads differ too:** pink 11-13 cm, white sheet 10-11 cm.
+- **The user approved:** the driver measures the width itself, from frames with both edges, and keeps it.
+
 ## Goals
 
 1. The path the driver follows is steady in the simulator: about as steady as on the real drive.
