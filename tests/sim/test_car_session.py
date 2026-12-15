@@ -294,7 +294,9 @@ def test_a_notice_shows_for_a_few_seconds():
 
 # --- C: the mount from a straight road --------------------------------------------------------
 
-def _calibrate(s, cam, now, image, seconds=1.2, dt=0.05):
+def _calibrate(s, cam, now, image, seconds=1.5, dt=0.05):
+    feed(cam, now, 99, image)                          # the video is on before the key
+    s.tick(Held())
     s.handle(Action.CALIBRATE)
     for i in range(int(seconds / dt)):
         now[0] += dt
@@ -375,3 +377,54 @@ def test_a_recording_keeps_its_camera_next_to_it(tmp_path):
     s2._stop_recording()
     mount, lens = load_camera(next((tmp_path / "b").glob("car_*_camera.json")))
     assert abs(mount.horizon_row - 206.0) < 1.0 and lens is None
+
+
+def _still_road(s, cam, now, until, start_index=100, dt=0.05):
+    from tests.test_mount import road_frame
+    from driver.camera import Mount
+    image, i = road_frame(Mount(horizon_row=206.0)), start_index
+    while now[0] < until - 1e-9:
+        now[0] += dt
+        feed(cam, now, i, image)
+        s.tick(Held())
+        i += 1
+    return i
+
+
+def test_c_measures_a_full_second_of_frames_taken_after_the_key():
+    from core.car_specs import CAMERA_DELAY_S
+    now = [0.0]
+    cam, link = FakeCamera(), FakeLink()
+    s = CarSession(cam, link, clock=lambda: now[0], driver="simple")
+    _still_road(s, cam, now, 0.2, start_index=0)
+    s.handle(Action.CALIBRATE)
+    pressed = now[0]
+    # frames arriving in the camera's delay were taken before the key
+    i = _still_road(s, cam, now, pressed + CAMERA_DELAY_S + 0.95)
+    assert s.notice.startswith("Calibrating")
+    _still_road(s, cam, now, pressed + CAMERA_DELAY_S + 1.1, start_index=i)
+    assert s.notice.startswith("Calibrated")
+
+
+def test_c_without_video_is_refused():
+    now = [0.0]
+    cam, link = FakeCamera(), FakeLink()
+    s = CarSession(cam, link, clock=lambda: now[0], driver="simple")
+    s.handle(Action.CALIBRATE)
+    assert "video" in s.notice
+    _still_road(s, cam, now, 2.0)
+    assert not (s.notice or "").startswith("Calibrated")
+
+
+def test_c_ends_when_the_video_stops():
+    now = [0.0]
+    cam, link = FakeCamera(), FakeLink()
+    s = CarSession(cam, link, clock=lambda: now[0], driver="simple")
+    _still_road(s, cam, now, 0.2, start_index=0)
+    s.handle(Action.CALIBRATE)
+    _still_road(s, cam, now, 0.5)
+    for _ in range(20):                                # no new frames for a second
+        now[0] += 0.05
+        s.tick(Held())
+    assert "video" in s.notice and s.notice.startswith("Not calibrated")
+    assert link.sent[-1] == Command.stop()

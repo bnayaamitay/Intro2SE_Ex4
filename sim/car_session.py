@@ -166,17 +166,27 @@ class CarSession:
     def _start_calibration(self) -> None:
         if not hasattr(self.driver, "last_points"):
             self.show("C needs the simple driver (--driver simple)")
+        elif self.no_video:
+            self.show("Not calibrated: no video from the car")
         elif self.mode != "manual" or self.wanted.speed != 0:
             self.show("Not calibrated: stop the car first (Manual, standing still)")
         elif self._calibration is None:
-            self._calibration = MountCalibration(self.driver.birdseye, self.params, self.lens, self.mount)
+            # frames arriving within the camera's delay were taken before the key
+            self._calibration = MountCalibration(self.driver.birdseye, self.params, self.lens, self.mount,
+                                                 start=self.clock + car_specs.CAMERA_DELAY_S)
             self.show("Calibrating: keep the car still", seconds=1.5)
 
     def _calibrate_step(self, step: Optional[CarStep]) -> None:
         cal = self._calibration
-        if step is not None:
-            cal.add(self.driver.last_points, step.t)
-        if not cal.done(self.clock):
+        if self.no_video:
+            self._calibration = None
+            self.show("Not calibrated: the video stopped")
+            print(f"[{time.strftime('%H:%M:%S')}] {self.notice}")
+            return
+        if step is None:
+            return
+        cal.add(self.driver.last_points, step.t)
+        if not cal.done(step.t):
             return
         self._calibration = None
         result = cal.result()

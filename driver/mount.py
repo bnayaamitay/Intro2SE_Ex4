@@ -88,13 +88,15 @@ class MountResult:
 
 class MountCalibration:
     """Collects a second of frames' points, then gives the mount (see the module docstring).
-    birdseye: the view the points were found in (the current calibration)."""
+    birdseye: the view the points were found in (the current calibration). start: the first
+    frame time to use (earlier frames are left out); None = the first frame added. Times are
+    the frames' own (add and done take the same clock)."""
 
     def __init__(self, birdseye: BirdsEye, params: Params, lens: Optional[Lens] = None,
-                 mount: Mount = Mount(), seconds: float = 1.0):
+                 mount: Mount = Mount(), seconds: float = 1.0, start: Optional[float] = None):
         self.birdseye, self.params, self.lens, self.mount = birdseye, params, lens, mount
         self.seconds = seconds
-        self._t0: Optional[float] = None
+        self._t0: Optional[float] = start
         self._frames = 0
         self._vps: List[Tuple[float, float]] = []
         self._last_lines: Optional[List[np.ndarray]] = None
@@ -102,6 +104,8 @@ class MountCalibration:
     def add(self, points: Points, t: float) -> None:
         if self._t0 is None:
             self._t0 = t
+        if t < self._t0:
+            return
         self._frames += 1
         lines = []
         for xy in group_lines(points.xy, common_slope(points)):
