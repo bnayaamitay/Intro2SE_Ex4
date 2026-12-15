@@ -16,9 +16,12 @@ import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple, Union
 
 from core import car_specs
+
+if TYPE_CHECKING:
+    from core.lens import Lens
 
 A4_WIDTH_CM = 21.0
 A4_LENGTH_CM = 29.7
@@ -31,10 +34,14 @@ class Calibration:
 
     image_points: 4 (x, y) points in the order near-left, near-right, far-right, far-left.
     a4_near_cm: forward distance from the camera's ground point to the sheet's near edge.
+    lens: the lens, when known (driver/camera.py builds the car's calibration with it).
     """
 
     image_points: List[Tuple[float, float]]
     a4_near_cm: float
+    # the lens (core.lens.Lens at the 640x360 frame) when known: image_points are then
+    # undistorted pixels and the bird's-eye view adds the distortion
+    lens: Optional[Lens] = field(default=None, compare=False)
 
 
 # Calibrations. Flat floor, camera height h, focal length f (640x360 frame),
@@ -374,4 +381,5 @@ def save_params(params: Params, path: Union[str, Path]) -> None:
     data = dataclasses.asdict(params)
     for cal in data["calibrations"].values():
         cal["image_points"] = [list(p) for p in cal["image_points"]]
+        cal.pop("lens", None)           # the lens has its own file (core/camera_lens.json)
     Path(path).write_text(json.dumps(data, indent=2), encoding="utf-8")

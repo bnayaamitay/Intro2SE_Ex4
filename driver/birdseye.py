@@ -29,6 +29,7 @@ class BirdsEye:
         cx, half = self.width_px / 2, A4_WIDTH_CM / 2 * self.px_per_cm
         near = self.forward_cm_to_row(calibration.a4_near_cm)
         far = self.forward_cm_to_row(calibration.a4_near_cm + A4_LENGTH_CM)
+        self.lens = calibration.lens       # None: a pinhole camera (no distortion)
         src = np.float32(calibration.image_points)
         dst = np.float32([(cx - half, near), (cx + half, near), (cx + half, far), (cx - half, far)])
         # A homography is only defined up to sign. Fix the sign so that w > 0
@@ -51,6 +52,15 @@ class BirdsEye:
         in_front = w > 1e-9  # points beyond the horizon have w <= 0
         safe_w = np.where(in_front, w, 1.0)
         u, v = pts[..., 0] / safe_w, pts[..., 1] / safe_w
+        if self.lens is not None:
+            # the lens bends the picture: the floor point's raw pixel. Beyond the radius the
+            # lens was measured to, its polynomial folds back: those pixels are not seen.
+            K = self.lens.K
+            r = np.hypot((u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1])
+            in_front &= r <= self.lens.max_radius
+            raw = self.lens.distort(np.stack([u[in_front], v[in_front]], axis=1))
+            u, v = u.copy(), v.copy()
+            u[in_front], v[in_front] = raw[:, 0], raw[:, 1]
         inside = (u >= 0) & (u <= FRAME_WIDTH - 1) & (v >= 0) & (v <= FRAME_HEIGHT - 1)
         self.valid = in_front & inside
         self._map_x = np.where(self.valid, u, -1).astype(np.float32)
@@ -70,13 +80,22 @@ class BirdsEye:
         pts = np.asarray(points, dtype=np.float64).reshape(-1, 1, 2)
         return cv2.perspectiveTransform(pts, matrix).reshape(-1, 2)
 
+    def bev_to_pinhole(self, points: np.ndarray) -> np.ndarray:
+        """(N, 2) BEV pixels -> (N, 2) undistorted pixels in the 640x360 frame (as a pinhole
+        camera would see them; the same as bev_to_image without a lens)."""
+        return self._apply(self._bev_to_img, points)
+
     def bev_to_image(self, points: np.ndarray) -> np.ndarray:
         """(N, 2) BEV pixels -> (N, 2) pixels in the 640x360 frame."""
-        return self._apply(self._bev_to_img, points)
+        px = self.bev_to_pinhole(points)
+        return px if self.lens is None else self.lens.distort(px)
 
     def image_to_bev(self, points: np.ndarray) -> np.ndarray:
         """(N, 2) pixels in the 640x360 frame -> (N, 2) BEV pixels."""
-        return self._apply(self._img_to_bev, points)
+        px = np.asarray(points, dtype=np.float64).reshape(-1, 2)
+        if self.lens is not None:
+            px = self.lens.undistort(px)
+        return self._apply(self._img_to_bev, px)
 
     def forward_cm_to_row(self, forward_cm: float) -> float:
         """Forward distance from the camera's ground point -> BEV row."""
