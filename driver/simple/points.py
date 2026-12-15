@@ -4,9 +4,10 @@ Stage 1: points on the lines, each with a type, and the center estimate of each.
 In the bird's-eye view, line pixels (driver/lines.py) split into dashes (short blobs along
 the road: the old shape test) and edges (long lines). Each type is cut into cells of
 CELL_CM; a cell with pixels gives one point (their mean) and the line's direction there
-(the main axis of the same type's pixels in the cells around it). Edge points are left or
-right of the guide (the path carried from earlier frames; straight ahead without one).
-There are no other decisions here.
+(the main axis of the same type's pixels in the cells around it). An edge line is left or
+right of the guide (the path carried from earlier frames; straight ahead without one) by
+its end nearest the car: one line is one edge, even where a turn carries it across the
+guide farther ahead. There are no other decisions here.
 
 Coordinates: (lateral cm, + right; forward cm from the camera's ground point).
 """
@@ -27,8 +28,11 @@ from driver.simple.path import Path, bev_to_cm
 
 LEFT, RIGHT, DASH = 0, 1, 2
 CELL_CM = 0.5
-MIN_SIDE_FRAC = 0.25     # an edge point is at least this part of the road width from the guide...
+MIN_SIDE_FRAC = 0.1      # an edge line's near end is at least this part of the road width from the guide
+                         # (a line right under the car has no side; in a turn as tight as the car's lock
+                         # the outer edge passes ~2.5 cm from its axis at the bottom of the view)...
 MAX_SIDE_FRAC = 1.0      # ...and at most this part
+NEAR_END_CM = 1.0        # an edge line's near end: its pixels within this distance of its nearest one
 LINE_LIKE = 2.0          # a point's neighborhood spreads at least this much more along the line than across
 
 
@@ -88,12 +92,20 @@ def _dash_mask(mask: np.ndarray, valid: np.ndarray, width_px: float, params: Par
 
 def _long_lines(mask: np.ndarray, min_len_px: float, min_span_px: float) -> np.ndarray:
     """Blobs that reach far enough forward to be an edge line, or that are longer than the
-    road is wide (the outer edge of a hairpin runs sideways)."""
+    road is wide (the outer edge of a hairpin runs sideways): a label image, 0 elsewhere."""
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
     keep = np.zeros(n, bool)
     h, w = stats[1:, cv2.CC_STAT_HEIGHT], stats[1:, cv2.CC_STAT_WIDTH]
     keep[1:] = (h >= min_len_px) | (np.hypot(h, w) >= min_span_px)
-    return keep[labels]
+    return np.where(keep[labels], labels, 0)
+
+
+def _near_end_offset(line: np.ndarray, birdseye, guide: Optional[Path]) -> float:
+    """Lateral cm of an edge line's end nearest the car, from the guide there."""
+    ys, xs = np.nonzero(line)
+    near = ys >= ys.max() - NEAR_END_CM * birdseye.px_per_cm
+    x, forward = bev_to_cm(birdseye, np.array([[xs[near].mean(), ys[near].mean()]]))[0]
+    return float(x - (guide.lateral(forward) if guide is not None else 0.0))
 
 
 def _cells(mask: np.ndarray, cell_px: float) -> Tuple[np.ndarray, np.ndarray]:
@@ -150,20 +162,21 @@ def find_points(bev: np.ndarray, valid: np.ndarray, params: Params, sp: SimplePa
                         params.edge_min_span_frac * width_px)
     cell_px = CELL_CM * birdseye.px_per_cm
     parts = []
-    for kind, m in ((None, edges), (DASH, dashes)):
-        centers, axis = _cells(m, cell_px)
-        if len(centers) == 0:
+    for label in np.unique(edges[edges > 0]):          # one edge line at a time
+        line = edges == label
+        offset = _near_end_offset(line, birdseye, guide)
+        if not MIN_SIDE_FRAC * sp.road_width_cm <= abs(offset) <= MAX_SIDE_FRAC * sp.road_width_cm:
             continue
+        centers, axis = _cells(line, cell_px)
+        if len(centers):
+            xy, t = _to_car(birdseye, centers, axis)
+            parts.append((xy, np.full(len(xy), LEFT if offset < 0 else RIGHT, np.int8), t))
+    centers, axis = _cells(dashes, cell_px)
+    if len(centers):
         xy, t = _to_car(birdseye, centers, axis)
         offset = xy[:, 0] - (guide.lateral(xy[:, 1]) if guide is not None else 0.0)
-        if kind is None:
-            keep = (np.abs(offset) >= MIN_SIDE_FRAC * sp.road_width_cm) & \
-                   (np.abs(offset) <= MAX_SIDE_FRAC * sp.road_width_cm)
-            kinds = np.where(offset < 0, LEFT, RIGHT).astype(np.int8)
-        else:
-            keep = np.abs(offset) <= sp.road_width_cm / 2
-            kinds = np.full(len(xy), DASH, np.int8)
-        parts.append((xy[keep], kinds[keep], t[keep]))
+        keep = np.abs(offset) <= sp.road_width_cm / 2
+        parts.append((xy[keep], np.full(int(keep.sum()), DASH, np.int8), t[keep]))
     if not parts:
         return Points.empty()
     return Points(np.vstack([q[0] for q in parts]), np.concatenate([q[1] for q in parts]),

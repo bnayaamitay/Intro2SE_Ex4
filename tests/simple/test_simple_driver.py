@@ -105,3 +105,53 @@ def test_any_input_size():
     assert r.road.state == "SEEN" and xs.max() > 640
     x, y = r.target_image
     assert 0 <= x < 1920 and 0 <= y < 1080
+
+
+# --- turns: a road bending with radius R (+ right, - left), the car on its center ------------
+
+def _arc_frame(r_signed):
+    """A camera frame of a 12 cm road whose center is a circle of radius |r_signed| through
+    the car's rear axle, tangent to the car (+ bends right)."""
+    import cv2
+    from driver.simple.path import cm_to_bev
+    side, r = (1 if r_signed > 0 else -1), abs(r_signed)
+    back = P.camera_to_rear_axle_cm
+    surface, line = STYLES["dark"][0], STYLES["dark"][1]
+    img = np.zeros((BE.height_px, BE.width_px, 3), np.uint8)
+    img[:] = surface
+    thick = max(1, round(0.6 * BE.px_per_cm))
+
+    def arc(radius, a0, a1):
+        a = np.linspace(a0, a1, 400)
+        xy = np.stack([side * (r - radius * np.cos(a)), -back + radius * np.sin(a)], axis=1)
+        return np.round(cm_to_bev(BE, xy)).astype(np.int32).reshape(-1, 1, 2)
+
+    for radius in (r - 6.0, r + 6.0):
+        cv2.polylines(img, [arc(radius, -0.3, math.pi * 0.9)], False, line, thick, cv2.LINE_AA)
+    out = render_frame(img, BE)
+    out[(out == 150).all(axis=2)] = surface
+    return out
+
+
+def _wheel_for_radius(r_signed):
+    lock = P.max_steer_deg if r_signed > 0 else P.max_steer_left_deg
+    deg = math.degrees(math.atan(P.wheelbase_cm / abs(r_signed)))
+    return min(100.0, max(0.0, 50 + math.copysign(50 * deg / lock, r_signed)))
+
+
+@pytest.mark.parametrize("r", [15.0, 20.0, 26.0, -20.0, -26.0])
+def test_a_turn_seen_fresh_steers_into_it(r):
+    """The outer edge of a turn crosses the car's line far ahead: it is still one edge, on
+    one side (a fresh frame: no memory)."""
+    cmd = SimpleDriver(P, "car").step(_arc_frame(r), 0.0).command
+    assert cmd.wheel == pytest.approx(_wheel_for_radius(r), abs=15)
+
+
+@pytest.mark.parametrize("r", [15.0, 20.0, -20.0])
+def test_a_turn_after_a_straight_steers_into_it(r):
+    """The memory still holds the straight road before the turn."""
+    from driver.simple.path import Path
+    d = SimpleDriver(P, "car")
+    d.memory.store(Path(np.array([0.0, 0.0]), 6.5, 30.0, 6.5, 30.0))
+    cmd = d.step(_arc_frame(r), 0.0).command
+    assert cmd.wheel == pytest.approx(_wheel_for_radius(r), abs=15)
