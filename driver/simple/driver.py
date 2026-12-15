@@ -25,7 +25,7 @@ from driver.birdseye import BirdsEye
 from driver.controller import steer_to_wheel, travel_cm_s
 from driver.driver import DriveResult
 from driver.lane import Confidence, LaneEstimate
-from driver.params import Params
+from driver.params import Calibration, Params
 from driver.recovery import RecoveryLadder
 from driver.road_view import RoadView
 from driver.simple.control import pursuit_curvature, speed_pct, target_point
@@ -52,6 +52,10 @@ class SimpleDriver:
         self._dts: Deque[float] = deque(maxlen=9)
         self._last_path: Optional[Path] = None
         self._last_forward_wheel = float(WHEEL_CENTER)
+
+    def set_calibration(self, calibration: Calibration) -> None:
+        """A new camera calibration (the lens, the mount): the bird's-eye view is rebuilt."""
+        self.birdseye = BirdsEye(self.params, calibration)
 
     def forget_motion(self, running: Command) -> None:
         """Someone else drove the car: the memory and the history are not its path any more."""

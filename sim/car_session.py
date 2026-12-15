@@ -15,13 +15,15 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Tuple, Union
 
 import cv2
 import numpy as np
 
 from core import car_specs
 from core.controls import WHEEL_CENTER, Command
+from core.lens import LENS_PATH, Lens, load_lens
+from driver.camera import Mount, car_calibration
 from driver.choose import make_driver
 from driver.driver import DriveResult
 from driver.params import Params
@@ -33,6 +35,18 @@ CAR_MENU_ITEMS = ("Resume", "Restart", "Quit")
 WINDOW_FPS = 30.0       # faster than the camera, so a new frame is driven on soon after it arrives
 LONG_OUTAGE_S = 2.0     # no video for this long ends Auto: someone may be walking to the car
 _MENU_ACTIONS = {Action.TOGGLE_MENU, Action.MENU_UP, Action.MENU_DOWN, Action.MENU_SELECT, Action.QUIT}
+NOTICE_S = 4.0          # how long a notice stays on the window
+
+
+def lens_for_car(path: Union[str, Path] = LENS_PATH) -> Tuple[Optional[Lens], Optional[str]]:
+    """The measured lens and, when there is none to use, a line saying why."""
+    try:
+        lens = load_lens(path)
+    except ValueError as exc:
+        return None, f"Lens file not used ({exc}): the picture is not corrected"
+    if lens is None:
+        return None, "No lens file: the picture is not corrected (python -m tools.lens_calibration)"
+    return lens, None
 
 
 @dataclass
@@ -49,8 +63,13 @@ class CarSession:
     menu_items = CAR_MENU_ITEMS
 
     def __init__(self, camera, link, params: Optional[Params] = None, out_dir: str = "output",
-                 record: bool = False, clock: Callable[[], float] = time.monotonic, driver: str = "classic"):
+                 record: bool = False, clock: Callable[[], float] = time.monotonic, driver: str = "classic",
+                 lens: Optional[Lens] = None):
         self.camera, self.link = camera, link
+        self.lens = lens                    # the measured lens (None: a pinhole, as before)
+        self.mount = Mount()                # the camera's pitch and yaw (C measures them)
+        self._notice: Optional[str] = None
+        self._notice_until = 0.0
         self.params = params or Params()
         self.driver_name = driver          # classic or simple (driver/choose.py)
         self.out_dir = out_dir
@@ -65,6 +84,7 @@ class CarSession:
 
     def _reset(self) -> None:
         self.driver = make_driver(self.driver_name, self.params, "car")
+        self.driver.set_calibration(car_calibration(self.mount, self.lens))
         self.manual = ManualControl(SimParams())
         self.last: Optional[CarStep] = None
         self.wanted = Command.stop()
@@ -74,6 +94,14 @@ class CarSession:
         self._count = 0
 
     # --- state read by the window ---------------------------------------------
+
+    @property
+    def notice(self) -> Optional[str]:
+        """A line for the window (a calibration's result), for a few seconds."""
+        return self._notice if self._clock() < self._notice_until else None
+
+    def show(self, text: str, seconds: float = NOTICE_S) -> None:
+        self._notice, self._notice_until = text, self._clock() + seconds
 
     @property
     def recording(self) -> bool:

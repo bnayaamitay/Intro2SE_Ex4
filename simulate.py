@@ -66,13 +66,19 @@ def main(argv=None) -> int:
         broadcast.run_app(make_session, TrackPicker(), session=session)
         return 0
 
-    from sim.car_session import CarSession
+    from sim.car_session import CarSession, lens_for_car
+    lens, lens_note = lens_for_car()
+    if lens_note:
+        print(lens_note)
     camera = CarCamera().start()
     try:
         if not camera.wait_first(FIRST_FRAME_WAIT_S):
             return _fail(f"no video from {RTSP_URL}. Is the computer on the car's WiFi?")
         link = CarLink().start()
-        broadcast.run_window(CarSession(camera, link, params, args.out_dir, args.record, driver=args.driver))
+        session = CarSession(camera, link, params, args.out_dir, args.record, driver=args.driver, lens=lens)
+        if lens_note:
+            session.show(lens_note)
+        broadcast.run_window(session)
     finally:
         camera.close()
     return 0

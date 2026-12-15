@@ -90,6 +90,20 @@ def test_render_car_session_shows_no_video_banner():
     assert near(px[200:280, 500:780], (216, 54, 58)).mean() > 0.2
 
 
+def test_render_car_session_shows_its_notice():
+    pygame.init()
+    s, cam, link, now = setup()
+    feed(cam, now, 0)
+    s.tick(Held())
+    def draw():
+        screen = pygame.Surface((1280, 720))
+        render(screen, s, Layout((1280, 720)))
+        return pygame.surfarray.array3d(screen).transpose(1, 0, 2)[440:520].astype(int)
+    plain = draw()
+    s.show("Calibrated: pitch +0.8, yaw -1.2 deg")
+    assert np.abs(draw() - plain).mean() > 5          # a banner across the lower third
+
+
 def test_space_key_is_emergency_stop():
     assert KEYS[pygame.K_SPACE] == Action.EMERGENCY_STOP
 

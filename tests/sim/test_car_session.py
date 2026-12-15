@@ -237,3 +237,56 @@ def test_the_driver_is_told_the_command_that_really_ran():
     feed(cam, now, 0)
     s.tick(Held())
     assert s.mode == "manual" and told[-1] == link.sent[-1] == Command.stop()
+
+
+# --- the lens and the camera's mount (driver/camera.py) -------------------------------------
+
+def _lens():
+    from core.lens import Lens
+    K = np.array([[610.0, 0, 640.0], [0, 610.0, 360.0], [0, 0, 1]])
+    return Lens((1280, 720), K, np.array([-0.3, 0.1, 0, 0, 0]), 0.4)
+
+
+def test_the_car_session_builds_the_car_calibration_with_the_lens():
+    for name in ("classic", "simple"):
+        s = CarSession(FakeCamera(), FakeLink(), driver=name, lens=_lens())
+        assert s.driver.birdseye.lens is not None and s.driver.birdseye.lens.size == (640, 360)
+        s.handle(Action.RESTART)
+        assert s.driver.birdseye.lens is not None
+
+
+def test_without_a_lens_the_session_drives_as_today():
+    s, cam, link, now = setup()
+    ref = Driver(Params(), "car")
+    np.testing.assert_allclose(s.driver.birdseye._map_x, ref.birdseye._map_x)
+
+
+def test_lens_for_car_says_when_there_is_no_lens_file(tmp_path):
+    from sim.car_session import lens_for_car
+    lens, note = lens_for_car(tmp_path / "camera_lens.json")
+    assert lens is None and "No lens file" in note and "lens_calibration" in note
+
+
+def test_lens_for_car_reports_a_damaged_file(tmp_path):
+    from sim.car_session import lens_for_car
+    path = tmp_path / "camera_lens.json"
+    path.write_text("{oops")
+    lens, note = lens_for_car(path)
+    assert lens is None and "camera_lens" in note
+
+
+def test_lens_for_car_reads_a_good_file(tmp_path):
+    from core.lens import save_lens
+    from sim.car_session import lens_for_car
+    path = tmp_path / "camera_lens.json"
+    save_lens(_lens(), path)
+    lens, note = lens_for_car(path)
+    assert lens is not None and note is None
+
+
+def test_a_notice_shows_for_a_few_seconds():
+    s, cam, link, now = setup()
+    s.show("hello")
+    assert s.notice == "hello"
+    now[0] += 5.0
+    assert s.notice is None

@@ -365,6 +365,9 @@ def render(screen: pygame.Surface, session: Session, layout: Layout) -> None:
         _banner(screen, layout, "NO VIDEO", CURB, h // 3)
     if session.paused:
         _banner(screen, layout, "PAUSED", PANEL, h // 2)
+    notice = getattr(session, "notice", None)          # the car session's calibration lines
+    if notice:
+        _banner(screen, layout, notice, PANEL, 2 * h // 3)
     if session.has_track and session.race_over:
         best = session.best_lap
         text = f"Race over: {session.race.laps} laps, best {best:.1f} s" if best is not None \

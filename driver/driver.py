@@ -17,7 +17,7 @@ from core.controls import FRAME_HEIGHT, FRAME_WIDTH, Command
 from driver.birdseye import BirdsEye
 from driver.controller import Controller
 from driver.lane import Confidence, LaneEstimate, LaneFinder
-from driver.params import Params
+from driver.params import Calibration, Params
 from driver.road_view import RoadView
 
 
@@ -40,6 +40,11 @@ class Driver:
         self.birdseye = BirdsEye(params, params.calibration(camera))
         self.lane_finder = LaneFinder(params, self.birdseye.px_per_cm, self.birdseye.near_cm)
         self.controller = Controller(params)
+
+    def set_calibration(self, calibration: Calibration) -> None:
+        """A new camera calibration (the lens, the mount): the bird's-eye view is rebuilt."""
+        self.birdseye = BirdsEye(self.params, calibration)
+        self.lane_finder = LaneFinder(self.params, self.birdseye.px_per_cm, self.birdseye.near_cm)
 
     def forget_motion(self, running: Command) -> None:
         """The car was driven by someone else: see Controller.forget_motion."""

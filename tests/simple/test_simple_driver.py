@@ -208,3 +208,12 @@ def test_the_path_is_moved_ahead_by_the_measured_camera_delay():
     from core.car_specs import CAMERA_DELAY_S
     from driver.simple.params import SimpleParams
     assert SimpleParams().delay_s == CAMERA_DELAY_S
+
+
+def test_set_calibration_moves_where_the_road_is_seen():
+    from driver.camera import Mount, car_calibration
+    d = SimpleDriver(P, "car")
+    row = lambda: d.birdseye.image_to_bev(np.array([[320.0, 250.0]]))[0, 1]
+    before = d.birdseye.row_to_forward_cm(row())
+    d.set_calibration(car_calibration(Mount(horizon_row=209.0)))
+    assert d.birdseye.row_to_forward_cm(row()) > before + 1.0     # a lower horizon: the same row is farther
