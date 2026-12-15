@@ -3,6 +3,7 @@ How late the car's video is: from a flash on this screen to the frame that shows
 
     python -m tools.camera_latency                     # FFmpeg when installed (the default reader)
     python -m tools.camera_latency --reader opencv     # OpenCV's reader, to compare
+    python -m tools.camera_latency --transport udp     # FFmpeg over UDP
 
 Only reads the camera stream: it sends nothing to the car. The computer must be on the car's
 WiFi. Put the car so its camera sees the left half of the window: that half turns white and
@@ -15,6 +16,7 @@ Keys: ESC or Q ends early.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 from typing import List, Optional, Sequence, Tuple
@@ -60,9 +62,11 @@ def _reader(name: str):
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="The car's video delay, from a flash on the screen.")
     ap.add_argument("--reader", choices=("ffmpeg", "opencv"), default="ffmpeg")
+    ap.add_argument("--transport", choices=("tcp", "udp"), default="tcp", help="FFmpeg's RTSP transport")
     ap.add_argument("--seconds", type=float, default=15.0)
     ap.add_argument("--url", default=RTSP_URL)
     args = ap.parse_args(argv)
+    os.environ["CAR_RTSP_TRANSPORT"] = args.transport
 
     camera = CarCamera(args.url, open_capture=_reader(args.reader)).start()
     if not camera.wait_first(8.0):
@@ -103,7 +107,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     span = frames[-1][0] - frames[0][0] if len(frames) > 1 else 0.0
     fps = len(frames) / span if span else 0.0
-    print(f"reader: {args.reader}; frames: {len(frames)}, {fps:.1f} per second")
+    print(f"reader: {args.reader}{' (' + args.transport + ')' if args.reader == 'ffmpeg' else ''}; frames: {len(frames)}, {fps:.1f} per second")
     if fps > MAX_CAMERA_FPS:
         print(f"  more than the camera sends ({MAX_CAMERA_FPS:.0f}): the reader repeats frames")
     lat = latencies(flashes[1:], frames)

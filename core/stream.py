@@ -9,6 +9,8 @@ copies bytes (no Python work while it waits) and keeps the newest frame.
 
 open_stream(url) gives an FFmpeg reader when ffmpeg is installed (or named in the CAR_FFMPEG
 environment variable), else OpenCV's. Both have isOpened(), read() and release().
+CAR_RTSP_TRANSPORT=udp asks for UDP (default tcp). Measured on the car (tools/camera_latency.py,
+2026-12-15): OpenCV 777 ms median delay, FFmpeg over TCP 233 ms, both 25 frames per second.
 """
 
 from __future__ import annotations
@@ -29,13 +31,13 @@ def find_ffmpeg() -> Optional[str]:
     return os.environ.get("CAR_FFMPEG") or shutil.which("ffmpeg")
 
 
-def ffmpeg_args(ffmpeg: str, url: str, size: Tuple[int, int] = STREAM_SIZE) -> List[str]:
+def ffmpeg_args(ffmpeg: str, url: str, size: Tuple[int, int] = STREAM_SIZE, transport: str = "tcp") -> List[str]:
     """The FFmpeg command: low delay in, raw BGR frames of size (w, h) out on stdout."""
     w, h = size
     args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
             "-fflags", "nobuffer", "-flags", "low_delay", "-probesize", "32", "-analyzeduration", "0"]
     if url.startswith("rtsp://"):
-        args += ["-rtsp_transport", "tcp"]       # no lost packets, no smeared frames
+        args += ["-rtsp_transport", transport]   # tcp: no lost packets, no smeared frames
     args += ["-i", url, "-an", "-vf", f"scale={w}:{h}",
              "-fps_mode", "passthrough",          # each frame once: a fixed output rate would add copies
              "-f", "rawvideo", "-pix_fmt", "bgr24", "-"]
@@ -45,13 +47,14 @@ def ffmpeg_args(ffmpeg: str, url: str, size: Tuple[int, int] = STREAM_SIZE) -> L
 class FfmpegCapture:
     """Frames from an FFmpeg process, with the same calls as cv2.VideoCapture."""
 
-    def __init__(self, url: str, ffmpeg: Optional[str] = None, size: Tuple[int, int] = STREAM_SIZE):
+    def __init__(self, url: str, ffmpeg: Optional[str] = None, size: Tuple[int, int] = STREAM_SIZE,
+                 transport: str = "tcp"):
         self._shape = (size[1], size[0], 3)
         self._nbytes = size[0] * size[1] * 3
         self._proc: Optional[subprocess.Popen] = None
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         try:
-            self._proc = subprocess.Popen(ffmpeg_args(ffmpeg or "ffmpeg", url, size), stdin=subprocess.DEVNULL,
+            self._proc = subprocess.Popen(ffmpeg_args(ffmpeg or "ffmpeg", url, size, transport), stdin=subprocess.DEVNULL,
                                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
                                           creationflags=flags)
         except OSError:
@@ -89,5 +92,5 @@ def open_stream(url: str):
     """The low-delay FFmpeg reader when FFmpeg is installed, else OpenCV's reader."""
     ffmpeg = find_ffmpeg()
     if ffmpeg is not None:
-        return FfmpegCapture(url, ffmpeg)
+        return FfmpegCapture(url, ffmpeg, transport=os.environ.get("CAR_RTSP_TRANSPORT", "tcp"))
     return cv2.VideoCapture(url)

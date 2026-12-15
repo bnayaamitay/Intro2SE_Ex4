@@ -65,5 +65,19 @@ def test_open_stream_falls_back_to_opencv_without_ffmpeg(monkeypatch):
 
 def test_open_stream_uses_ffmpeg_when_found(monkeypatch):
     monkeypatch.setattr(stream, "find_ffmpeg", lambda: "ffmpeg")
-    monkeypatch.setattr(stream, "FfmpegCapture", lambda url, ffmpeg: ("ff", url, ffmpeg))
-    assert open_stream("rtsp://x/live") == ("ff", "rtsp://x/live", "ffmpeg")
+    monkeypatch.delenv("CAR_RTSP_TRANSPORT", raising=False)
+    monkeypatch.setattr(stream, "FfmpegCapture", lambda url, ffmpeg, transport: ("ff", url, ffmpeg, transport))
+    assert open_stream("rtsp://x/live") == ("ff", "rtsp://x/live", "ffmpeg", "tcp")
+
+
+def test_ffmpeg_args_can_use_udp():
+    assert "-rtsp_transport udp" in " ".join(ffmpeg_args("ffmpeg", "rtsp://x/live", (64, 48), transport="udp"))
+
+
+def test_the_transport_comes_from_the_environment(monkeypatch):
+    seen = []
+    monkeypatch.setenv("CAR_RTSP_TRANSPORT", "udp")
+    monkeypatch.setattr(stream, "find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(stream, "FfmpegCapture", lambda url, ffmpeg, transport="tcp": seen.append(transport))
+    open_stream("rtsp://x/live")
+    assert seen == ["udp"]
