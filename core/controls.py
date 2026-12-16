@@ -100,11 +100,12 @@ def csv_row(
 #
 # Calibration: fill these in once we test the real car.
 STEERING_BYTE_LEFT = 0x40    # byte sent for wheel = 0
-STEERING_BYTE_CENTER = 0x76  # byte sent for wheel = 50: where the wheels point straight. At 0x80
+STEERING_BYTE_CENTER = 0x75  # byte sent for wheel = 50: where the wheels point straight. At 0x80
                              # the car turned right by itself (2026-12-16, car_20261216_181023 and
-                             # _174821: the driver held the wheel near 37-44 to go straight), and
-                             # the full locks (19 deg at 0xC0, 13.9 at 0x40, 2026-12-15) are the
-                             # same 0.257 deg per byte on both sides from 0x76, not from 0x80
+                             # _174821: the driver held the wheel near 37-44 to go straight). The
+                             # full locks (19 deg at 0xC0, 13.9 at 0x40, 2026-12-15) gave 0x76 (the
+                             # same 0.257 deg per byte on both sides); trimming with [ ] on the mat
+                             # (2026-12-16, by eye on video) went straight at 0x75: not yet certain
 STEERING_BYTE_RIGHT = 0xC0   # byte sent for wheel = 100
 STEERING_REVERSED = False    # set True if the car turns the wrong way
 THROTTLE_STOP_BYTE = 0x80    # byte sent for speed = 0
