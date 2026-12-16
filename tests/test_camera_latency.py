@@ -19,3 +19,28 @@ def test_a_flash_never_seen_is_left_out():
 
 def test_no_contrast_gives_nothing():
     assert latencies([(1.0, True)], [(0.5, 100), (1.5, 101)]) == []
+
+
+def test_the_comparison_tries_each_reader_once():
+    from tools.camera_latency import COMPARE
+    labels = [label for label, _ in COMPARE]
+    assert labels == ["ffmpeg tcp", "gstreamer tcp auto", "gstreamer tcp avdec", "gstreamer tcp d3d11",
+                      "gstreamer udp auto"]
+
+
+def test_a_gstreamer_reader_opens_gstreamer_with_its_settings(monkeypatch):
+    from tools import camera_latency
+    made = []
+    monkeypatch.setattr(camera_latency, "GstCapture", lambda url, **kw: made.append((url, kw)) or "cap")
+    assert camera_latency.reader("gstreamer", "udp", "avdec")("rtsp://x") == "cap"
+    assert made == [("rtsp://x", {"transport": "udp", "decoder": "avdec"})]
+
+
+def test_the_table_puts_the_fastest_first_and_marks_failures():
+    from tools.camera_latency import Result, table
+    text = table([Result("ffmpeg tcp", 25.0, [0.23, 0.24, 0.22]), Result("gstreamer tcp auto", 25.0, [0.18, 0.2]),
+                  Result("gstreamer tcp d3d11", 0.0, [], "no video")])
+    lines = text.splitlines()
+    assert "gstreamer tcp auto" in lines[1] and "190 ms" in lines[1]
+    assert "ffmpeg tcp" in lines[2] and "230 ms" in lines[2]
+    assert "gstreamer tcp d3d11" in lines[3] and "no video" in lines[3]

@@ -12,6 +12,9 @@ environment variable), else OpenCV's. Both have isOpened(), read() and release()
 CAR_RTSP_TRANSPORT=udp asks for UDP (default tcp). Measured on the car (tools/camera_latency.py,
 2026-12-15): OpenCV 777 ms median delay, FFmpeg over TCP 233 ms, both 25 frames per second;
 FFmpeg over UDP lost packets on the WiFi: 9.9 frames per second, 409 ms median (7-709 ms).
+
+GstCapture reads the same way through GStreamer (gst-launch-1.0, no jitter buffer:
+latency=0), to compare with FFmpeg (tools/camera_latency.py --compare).
 """
 
 from __future__ import annotations
@@ -45,19 +48,53 @@ def ffmpeg_args(ffmpeg: str, url: str, size: Tuple[int, int] = STREAM_SIZE, tran
     return args
 
 
-class FfmpegCapture:
-    """Frames from an FFmpeg process, with the same calls as cv2.VideoCapture."""
+GST_DECODERS = {
+    "auto": ["decodebin"],                                              # whatever the stream needs
+    "avdec": ["rtph264depay", "!", "h264parse", "!", "avdec_h264", "max-threads=1"],   # H.264 on the CPU, no frame threads
+    "d3d11": ["rtph264depay", "!", "h264parse", "!", "d3d11h264dec", "!", "d3d11download"],  # H.264 on the GPU
+}
 
-    def __init__(self, url: str, ffmpeg: Optional[str] = None, size: Tuple[int, int] = STREAM_SIZE,
-                 transport: str = "tcp"):
+
+def find_gstreamer() -> Optional[str]:
+    """gst-launch-1.0: CAR_GSTREAMER, else the official installer's (its RTSP and decoders; the
+    MSYS2 one on the PATH may have neither), else any on the PATH."""
+    named = os.environ.get("CAR_GSTREAMER")
+    if named:
+        return named
+    root = os.environ.get("GSTREAMER_1_0_ROOT_MSVC_X86_64")
+    if root:
+        exe = os.path.join(root, "bin", "gst-launch-1.0.exe")
+        if os.path.exists(exe):
+            return exe
+    return shutil.which("gst-launch-1.0")
+
+
+def gst_args(gst: str, url: str, size: Tuple[int, int] = STREAM_SIZE, transport: str = "tcp",
+             decoder: str = "auto") -> List[str]:
+    """The gst-launch command: the stream with no jitter buffer, raw BGR frames of size (w, h)
+    out on stdout. A file (for tests) is decoded by decodebin."""
+    w, h = size
+    if url.startswith("rtsp://"):
+        src = ["rtspsrc", f"location={url}", "latency=0", "drop-on-latency=true", f"protocols={transport}",
+               "!"] + GST_DECODERS[decoder]
+    else:
+        src = ["filesrc", f"location={url.replace(chr(92), '/')}", "!", "decodebin"]   # gst-launch reads \\ as an escape
+    return [gst, "-q"] + src + ["!", "videoconvert", "!", "videoscale", "!",
+                                f"video/x-raw,format=BGR,width={w},height={h}", "!", "fdsink", "fd=1", "sync=false"]
+
+
+class PipeCapture:
+    """Raw BGR frames of size (w, h) from a process's stdout, with the same calls as
+    cv2.VideoCapture."""
+
+    def __init__(self, args: List[str], size: Tuple[int, int]):
         self._shape = (size[1], size[0], 3)
         self._nbytes = size[0] * size[1] * 3
         self._proc: Optional[subprocess.Popen] = None
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         try:
-            self._proc = subprocess.Popen(ffmpeg_args(ffmpeg or "ffmpeg", url, size, transport), stdin=subprocess.DEVNULL,
-                                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
-                                          creationflags=flags)
+            self._proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                          stderr=subprocess.DEVNULL, bufsize=0, creationflags=flags)
         except OSError:
             self._proc = None
 
@@ -87,6 +124,22 @@ class FfmpegCapture:
         if self._proc.stdout is not None:
             self._proc.stdout.close()
         self._proc = None
+
+
+class FfmpegCapture(PipeCapture):
+    """Frames from an FFmpeg process."""
+
+    def __init__(self, url: str, ffmpeg: Optional[str] = None, size: Tuple[int, int] = STREAM_SIZE,
+                 transport: str = "tcp"):
+        super().__init__(ffmpeg_args(ffmpeg or "ffmpeg", url, size, transport), size)
+
+
+class GstCapture(PipeCapture):
+    """Frames from a GStreamer process."""
+
+    def __init__(self, url: str, gst: Optional[str] = None, size: Tuple[int, int] = STREAM_SIZE,
+                 transport: str = "tcp", decoder: str = "auto"):
+        super().__init__(gst_args(gst or find_gstreamer() or "gst-launch-1.0", url, size, transport, decoder), size)
 
 
 def open_stream(url: str):
