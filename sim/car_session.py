@@ -168,8 +168,9 @@ class CarSession:
 
     def lock_speed(self, pct: float) -> None:
         """Auto drives at pct % (the driver still steers, and may still stop or back up), so
-        a measuring drive holds each speed for whole laps (tools/speed_from_video.py). The
-        same value again unlocks; SPACE and restart unlock too."""
+        a measuring drive holds each speed for whole laps (tools/speed_from_video.py). Lock it
+        before M, in Manual, so Auto never starts at the driver's own speed. The same value
+        again unlocks, and so does restart; SPACE stops the car but keeps the lock."""
         if self.menu_open:
             return
         if self.speed_lock == pct:
@@ -278,7 +279,8 @@ class CarSession:
                 self.driver.forget_motion(self.wanted)
                 self.mode = "auto"
         elif action == Action.EMERGENCY_STOP:
-            self.speed_lock = None
+            # the speed lock stays: after SPACE, M again goes on at the locked speed, not at
+            # the driver's own (up to 100 %: on the track on 2026-12-16 it started there)
             self._to_manual_at_rest()
             self._w_blocked = True
             self.link.stop()

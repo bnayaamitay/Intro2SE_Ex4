@@ -494,12 +494,32 @@ def test_the_same_key_again_unlocks_the_speed():
     assert "off" in s.notice
 
 
-def test_space_and_restart_clear_the_locked_speed():
-    for action in (Action.EMERGENCY_STOP, Action.RESTART):
-        s, cam, link, now = _auto_with(Command(50, 25))
-        s.lock_speed(70)
-        s.handle(action)
-        assert s.speed_lock is None
+def test_restart_clears_the_locked_speed():
+    s, cam, link, now = _auto_with(Command(50, 25))
+    s.lock_speed(70)
+    s.handle(Action.RESTART)
+    assert s.speed_lock is None
+
+
+def test_space_stops_the_car_but_keeps_the_locked_speed_for_the_next_auto():
+    # SPACE, then M again: Auto must start at the locked speed, never at the driver's own
+    # (up to 100 %), which is what happened on the track on 2026-12-16
+    s, cam, link, now = _auto_with(Command(50, 95))
+    s.lock_speed(30)
+    s.handle(Action.EMERGENCY_STOP)
+    assert s.speed_lock == 30 and s.mode == "manual"
+    s.handle(Action.TOGGLE_MODE)
+    _tick(s, cam, now, 0)
+    assert link.sent[-1].speed == 30
+
+
+def test_a_speed_locked_in_manual_holds_from_autos_first_frame():
+    s, cam, link, now = setup()
+    s.driver = _StubDriver(Command(50, 95))
+    s.lock_speed(30)
+    s.handle(Action.TOGGLE_MODE)
+    _tick(s, cam, now, 0)
+    assert link.sent[-1].speed == 30
 
 
 def test_a_locked_speed_does_not_move_the_car_in_manual():
