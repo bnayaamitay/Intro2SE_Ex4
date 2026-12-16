@@ -541,4 +541,11 @@ def test_digit_keys_lock_10_to_100_percent():
     import pygame
     from sim.broadcast import SPEED_KEYS
     assert SPEED_KEYS[pygame.K_1] == 10 and SPEED_KEYS[pygame.K_9] == 90 and SPEED_KEYS[pygame.K_0] == 100
-    assert len(SPEED_KEYS) == 10
+
+
+def test_the_period_key_locks_5_percent():
+    # since 0xFF the car already moves at 10 % (~15 cm/s, 2026-12-16): 5 % is the slow end
+    import pygame
+    from sim.broadcast import SPEED_KEYS
+    assert SPEED_KEYS[pygame.K_PERIOD] == 5 and SPEED_KEYS[pygame.K_KP_PERIOD] == 5
+    assert len(SPEED_KEYS) == 12

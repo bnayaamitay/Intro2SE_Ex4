@@ -49,8 +49,10 @@ KEYS: Dict[int, Action] = {
     pygame.K_c: Action.CALIBRATE,
 }
 
-# the car: lock Auto's speed (CarSession.lock_speed), 1 = 10 % ... 9 = 90 %, 0 = 100 %
+# the car: lock Auto's speed (CarSession.lock_speed), 1 = 10 % ... 9 = 90 %, 0 = 100 %, and
+# "." = 5 % (since 0xFF the car already moves at 10 %, ~15 cm/s on 2026-12-16)
 SPEED_KEYS: Dict[int, float] = {getattr(pygame, f"K_{d}"): (d or 10) * 10.0 for d in range(10)}
+SPEED_KEYS.update({pygame.K_PERIOD: 5.0, pygame.K_KP_PERIOD: 5.0})
 
 KEY_HELP = (
     ("SPACE", "stop now"),
@@ -63,7 +65,7 @@ KEY_HELP = (
     ("P", "pause"),
     ("B", "bump the car"),
     ("C", "calibrate the camera (car)"),
-    ("1 - 9, 0", "lock the speed at 10 - 90, 100 % (car)"),
+    ("., 1 - 9, 0", "lock the speed at 5, 10 - 90, 100 % (car)"),
     ("ESC", "this menu"),
 )
 

@@ -505,7 +505,7 @@ simulator, with these differences:
 | `P`, `ESC` | the car stops while paused or in the menu, and goes on in Manual at speed 0 |
 | `R` | stops the car, forgets the lane and starts the clock from 0 |
 | `T` | does nothing (one real track) |
-| `1`-`9`, `0` | lock Auto's speed at 10-90 %, 100 % (the driver still steers, and may still stop or back up); lock it in Manual before `M`. The same key again unlocks, and so does `R`; `SPACE` stops but keeps the lock. For measuring the speeds: `python -m tools.speed_from_video` |
+| `.`, `1`-`9`, `0` | lock Auto's speed at 5 %, 10-90 %, 100 % (the driver still steers, and may still stop or back up); lock it in Manual before `M`. The same key again unlocks, and so does `R`; `SPACE` stops but keeps the lock. For measuring the speeds: `python -m tools.speed_from_video` |
 
 Reverse always reaches the car: below 0 `S` backs up (up to 30 %), and the driver backs up
 when it loses the road (the ladder above).
