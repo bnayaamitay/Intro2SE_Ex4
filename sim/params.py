@@ -43,8 +43,8 @@ class SimParams:
 
     # --- timing ---
     fps: float = car_specs.VIDEO_FPS
-    video_delay_frames: int = 4         # camera -> driver: 0.2 s, with the command frame 0.25 s
-                                        # (the car's camera: car_specs.CAMERA_DELAY_S, 233 ms)
+    video_delay_frames: int = 2         # camera -> driver: 0.1 s, with the command frame 0.15 s
+                                        # (the car's camera: car_specs.CAMERA_DELAY_S, 105 ms)
     command_delay_frames: int = 1       # driver -> car
     race_seconds: float = 60.0
 

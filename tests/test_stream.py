@@ -55,17 +55,24 @@ def test_ffmpeg_capture_without_ffmpeg_is_not_opened():
     cap.release()
 
 
-def test_open_stream_falls_back_to_opencv_without_ffmpeg(monkeypatch):
+@pytest.fixture
+def no_reader_choice(monkeypatch):
+    monkeypatch.delenv("CAR_READER", raising=False)
+    monkeypatch.delenv("CAR_RTSP_TRANSPORT", raising=False)
+
+
+def test_open_stream_falls_back_to_opencv_without_ffmpeg(monkeypatch, no_reader_choice):
     opened = []
+    monkeypatch.setattr(stream, "find_gstreamer", lambda: None)
     monkeypatch.setattr(stream, "find_ffmpeg", lambda: None)
     monkeypatch.setattr(stream.cv2, "VideoCapture", lambda url, *a: opened.append(url) or "cv-capture")
     assert open_stream("rtsp://x/live") == "cv-capture"
     assert opened == ["rtsp://x/live"]
 
 
-def test_open_stream_uses_ffmpeg_when_found(monkeypatch):
+def test_open_stream_uses_ffmpeg_without_gstreamer(monkeypatch, no_reader_choice):
+    monkeypatch.setattr(stream, "find_gstreamer", lambda: None)
     monkeypatch.setattr(stream, "find_ffmpeg", lambda: "ffmpeg")
-    monkeypatch.delenv("CAR_RTSP_TRANSPORT", raising=False)
     monkeypatch.setattr(stream, "FfmpegCapture", lambda url, ffmpeg, transport: ("ff", url, ffmpeg, transport))
     assert open_stream("rtsp://x/live") == ("ff", "rtsp://x/live", "ffmpeg", "tcp")
 
@@ -74,14 +81,41 @@ def test_ffmpeg_args_can_use_udp():
     assert "-rtsp_transport udp" in " ".join(ffmpeg_args("ffmpeg", "rtsp://x/live", (64, 48), transport="udp"))
 
 
-def test_the_transport_comes_from_the_environment(monkeypatch):
+def test_the_transport_comes_from_the_environment(monkeypatch, no_reader_choice):
     seen = []
     monkeypatch.setenv("CAR_RTSP_TRANSPORT", "udp")
+    monkeypatch.setattr(stream, "find_gstreamer", lambda: None)
     monkeypatch.setattr(stream, "find_ffmpeg", lambda: "ffmpeg")
     monkeypatch.setattr(stream, "FfmpegCapture", lambda url, ffmpeg, transport="tcp": seen.append(transport))
     open_stream("rtsp://x/live")
     assert seen == ["udp"]
 
+
+
+def test_open_stream_prefers_gstreamer_decoding_on_the_cpu_over_tcp(monkeypatch, no_reader_choice):
+    # measured on the car (tools/camera_latency.py --compare, 2026-12-16): GStreamer with
+    # avdec_h264 over TCP 102-109 ms, FFmpeg 222 ms
+    monkeypatch.setattr(stream, "find_gstreamer", lambda: "gst")
+    monkeypatch.setattr(stream, "find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(stream, "GstCapture", lambda url, gst, transport, decoder: ("gst", url, gst, transport, decoder))
+    assert open_stream("rtsp://x/live") == ("gst", "rtsp://x/live", "gst", "tcp", "avdec")
+
+
+@pytest.mark.parametrize("name, expected", [("ffmpeg", "ff"), ("opencv", "cv"), ("gstreamer", "gst")])
+def test_car_reader_picks_the_reader(monkeypatch, no_reader_choice, name, expected):
+    monkeypatch.setenv("CAR_READER", name)
+    monkeypatch.setattr(stream, "find_gstreamer", lambda: "gst")
+    monkeypatch.setattr(stream, "find_ffmpeg", lambda: "ffmpeg")
+    monkeypatch.setattr(stream, "GstCapture", lambda url, *a, **k: "gst")
+    monkeypatch.setattr(stream, "FfmpegCapture", lambda url, *a, **k: "ff")
+    monkeypatch.setattr(stream.cv2, "VideoCapture", lambda url, *a: "cv")
+    assert open_stream("rtsp://x/live") == expected
+
+
+def test_an_unknown_car_reader_is_refused_by_name(monkeypatch, no_reader_choice):
+    monkeypatch.setenv("CAR_READER", "vlc")
+    with pytest.raises(ValueError, match="vlc"):
+        open_stream("rtsp://x/live")
 
 # --- GStreamer --------------------------------------------------------------------------------
 

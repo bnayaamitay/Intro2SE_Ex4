@@ -7,14 +7,21 @@ picture falls behind. FFmpeg run as its own process, told not to buffer (nobuffe
 a tiny probe), decodes on its own and writes raw frames to a pipe; our reader thread only
 copies bytes (no Python work while it waits) and keeps the newest frame.
 
-open_stream(url) gives an FFmpeg reader when ffmpeg is installed (or named in the CAR_FFMPEG
-environment variable), else OpenCV's. Both have isOpened(), read() and release().
-CAR_RTSP_TRANSPORT=udp asks for UDP (default tcp). Measured on the car (tools/camera_latency.py,
-2026-12-15): OpenCV 777 ms median delay, FFmpeg over TCP 233 ms, both 25 frames per second;
-FFmpeg over UDP lost packets on the WiFi: 9.9 frames per second, 409 ms median (7-709 ms).
-
 GstCapture reads the same way through GStreamer (gst-launch-1.0, no jitter buffer:
-latency=0), to compare with FFmpeg (tools/camera_latency.py --compare).
+latency=0), and is faster still.
+
+open_stream(url) gives the GStreamer reader (H.264 decoded on the CPU, over TCP) when
+GStreamer is installed (or named in CAR_GSTREAMER), else FFmpeg's (or CAR_FFMPEG), else
+OpenCV's. All have isOpened(), read() and release(). CAR_READER=gstreamer|ffmpeg|opencv picks
+one; CAR_RTSP_TRANSPORT=udp asks for UDP (default tcp).
+
+Measured on the car (tools/camera_latency.py, median delay from the camera to the driver,
+25 frames per second unless said):
+- 2026-12-15: OpenCV 777 ms; FFmpeg over TCP 233 ms; FFmpeg over UDP lost packets on the
+  WiFi: 9.9 frames per second, 409 ms (7-709 ms).
+- 2026-12-16, --compare twice: FFmpeg over TCP 222 ms both times; GStreamer over TCP with
+  avdec_h264 109 and 102 ms (98-142), with the GPU decoder (d3d11) 115 and 136 ms, with
+  decodebin 125 and 124 ms; GStreamer over UDP 114 and 131 ms, with spikes to 202 ms.
 """
 
 from __future__ import annotations
@@ -142,9 +149,21 @@ class GstCapture(PipeCapture):
         super().__init__(gst_args(gst or find_gstreamer() or "gst-launch-1.0", url, size, transport, decoder), size)
 
 
+READERS = ("gstreamer", "ffmpeg", "opencv")
+
+
 def open_stream(url: str):
-    """The low-delay FFmpeg reader when FFmpeg is installed, else OpenCV's reader."""
-    ffmpeg = find_ffmpeg()
+    """The fastest reader installed: GStreamer, else FFmpeg, else OpenCV (CAR_READER picks one;
+    a reader that is not installed falls to the next)."""
+    reader = os.environ.get("CAR_READER", "gstreamer").strip().lower()
+    if reader not in READERS:
+        raise ValueError(f"CAR_READER={reader!r}: use one of {', '.join(READERS)}")
+    transport = os.environ.get("CAR_RTSP_TRANSPORT", "tcp")
+    order = READERS[READERS.index(reader):]
+    gst = find_gstreamer() if "gstreamer" in order else None
+    if gst is not None:
+        return GstCapture(url, gst, transport=transport, decoder="avdec")
+    ffmpeg = find_ffmpeg() if "ffmpeg" in order else None
     if ffmpeg is not None:
-        return FfmpegCapture(url, ffmpeg, transport=os.environ.get("CAR_RTSP_TRANSPORT", "tcp"))
+        return FfmpegCapture(url, ffmpeg, transport=transport)
     return cv2.VideoCapture(url)

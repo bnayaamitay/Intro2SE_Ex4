@@ -1,7 +1,7 @@
 """
 Measure the car camera's lens once: a chessboard on this screen, seen through the camera.
 
-    python -m tools.lens_calibration                  # FFmpeg when installed (the default reader)
+    python -m tools.lens_calibration                  # the driver's reader (GStreamer, else FFmpeg)
     python -m tools.lens_calibration --reader opencv
 
 Only reads the camera stream: it sends nothing to the car. The computer must be on the car's
@@ -172,8 +172,9 @@ def _status(board: np.ndarray, picker: ViewPicker, line: str, flash: bool) -> np
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Measure the car camera's lens from a chessboard on the screen.")
-    ap.add_argument("--reader", choices=("ffmpeg", "opencv"), default="ffmpeg")
-    ap.add_argument("--transport", choices=("tcp", "udp"), default="tcp", help="FFmpeg's RTSP transport")
+    ap.add_argument("--reader", choices=("driver", "opencv"), default="driver",
+                    help="driver: the driver's reader (GStreamer, else FFmpeg); opencv: OpenCV's own")
+    ap.add_argument("--transport", choices=("tcp", "udp"), default="tcp", help="the RTSP transport")
     ap.add_argument("--url", default=RTSP_URL)
     ap.add_argument("--out", default=str(LENS_PATH), help="where the lens is saved")
     args = ap.parse_args(argv)

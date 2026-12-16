@@ -8,7 +8,7 @@ before start().
 
 CarCamera reads the stream on its own thread and keeps only the newest frame:
 frames that waited in a buffer are old, and the driver must see the road as it
-is now. It reads through FFmpeg with low delay when FFmpeg is installed
+is now. It reads through GStreamer or FFmpeg with low delay, whichever is installed
 (core/stream.py), else through OpenCV. A stream that fails is opened again.
 """
 

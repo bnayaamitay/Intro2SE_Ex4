@@ -55,13 +55,14 @@ def test_speed_model_must_be_known(tmp_path):
 
 
 def test_the_sim_delays_the_picture_like_the_real_camera():
-    # measured on the car (tools/camera_latency.py, 2026-12-15): 233 ms from the camera to the driver
+    # measured on the car (tools/camera_latency.py --compare, 2026-12-16): about 105 ms from the
+    # camera to the driver through GStreamer
     from core.car_specs import CAMERA_DELAY_S
     s = SimParams()
-    assert CAMERA_DELAY_S == pytest.approx(0.233)
+    assert CAMERA_DELAY_S == pytest.approx(0.105)
     picture_s = s.video_delay_frames / s.fps
     assert CAMERA_DELAY_S - 1 / s.fps < picture_s <= CAMERA_DELAY_S   # whole frames, at most one short
-    assert (s.video_delay_frames + s.command_delay_frames) / s.fps == pytest.approx(0.25)
+    assert (s.video_delay_frames + s.command_delay_frames) / s.fps == pytest.approx(0.15)
 
 
 def test_the_old_car_keeps_the_old_picture_delay():
