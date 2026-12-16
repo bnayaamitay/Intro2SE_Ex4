@@ -39,15 +39,43 @@ WIDTH_CM = (9.0, 15.0)      # the road's width after calibration, at WIDTH_AT_CM
 WIDTH_AT_CM = 15.0
 PARALLEL_DEG = 3.0          # the two edges after calibration
 HALF_WIDTH_CM = (4.5, 7.5)  # two lines this far apart: an edge and the dashes (half a road)
+ON_LINE_CM = 0.7            # a point this close to its line's fit is on it (the drawn lines are ~0.6 cm wide)
+
+
+def line_core(g: np.ndarray, tol: float = ON_LINE_CM) -> np.ndarray:
+    """The group's points (N, 2 cm) on its line: the straight line (lateral = a + b forward)
+    through the most of them, from a point near the car to one far ahead, then fitted to
+    those. Points off it are left out: on the track on 2026-12-16 a patch of carpet beside
+    the mat joined the right edge's group near the car, and the road came out 19 cm wide and
+    its lines 5 degrees apart (the tape says 11-13 cm). Fewer than 4 points: kept whole."""
+    if len(g) < 4:
+        return g
+    order = g[np.argsort(g[:, 1])]
+    k = max(2, len(order) // 3)
+    step = max(1, k // 12)                              # at most ~12 x 12 pairs
+    best = None
+    for p in order[:k:step]:
+        for q in order[-k::step]:
+            if q[1] - p[1] < 1e-6:
+                continue
+            b = (q[0] - p[0]) / (q[1] - p[1])
+            on = np.abs(g[:, 0] - (p[0] + b * (g[:, 1] - p[1]))) <= tol
+            if best is None or on.sum() > best.sum():
+                best = on
+    if best is None:
+        return g
+    b, a = np.polyfit(g[best, 1], g[best, 0], 1)
+    return g[np.abs(g[:, 0] - (a + b * g[:, 1])) <= tol]
 
 
 def group_lines(xy: np.ndarray, slope: float = 0.0) -> List[np.ndarray]:
     """The points (N, 2 cm) split into lines, left to right. The lines run together with
     d lateral / d forward = slope (a turned camera slants them all); with that slant taken
-    out, the points are grouped across the road as the driver groups them (place_groups)."""
+    out, the points are grouped across the road as the driver groups them (place_groups),
+    and each group keeps only the points on its line (line_core)."""
     if len(xy) == 0:
         return []
-    return [xy[g] for g in place_groups(xy[:, 0] - slope * xy[:, 1])]
+    return [line_core(xy[g]) for g in place_groups(xy[:, 0] - slope * xy[:, 1])]
 
 
 def road_points(frame: np.ndarray, birdseye: BirdsEye, params: Params) -> Points:

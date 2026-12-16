@@ -8,7 +8,7 @@ import pytest
 from core import car_specs
 from driver.birdseye import BirdsEye
 from driver.camera import Mount, car_calibration
-from driver.mount import MountCalibration, vanishing_point
+from driver.mount import MountCalibration, line_core, vanishing_point
 from driver.params import Params
 from driver.simple.driver import SimpleDriver
 from tests.synth import STYLES, make_bev, render_frame
@@ -119,6 +119,22 @@ def test_a_road_too_wide_is_refused_whatever_the_labels():
     r = measure([road_frame(Mount(horizon_row=203.0), width_cm=20.0)] * 20, all_dashes=True)
     assert not r.ok and "wide" in r.reason
 
+
+
+def test_points_off_a_line_are_left_out_of_it():
+    # on the track on 2026-12-16 a patch of carpet next to the mat joined the right edge's
+    # group near the car and made the road 19 cm wide and its lines 5 degrees apart
+    fwd = np.linspace(7.0, 56.0, 60)
+    edge = np.column_stack([6.0 + 0.01 * fwd, fwd])
+    blob = np.array([[x, y] for x in np.linspace(8.5, 12.5, 9) for y in np.linspace(7.0, 14.0, 8)])
+    kept = line_core(np.vstack([edge, blob]))
+    assert len(kept) == len(edge)
+    assert np.abs(kept[:, 0] - (6.0 + 0.01 * kept[:, 1])).max() < 1e-9
+
+
+def test_a_line_with_few_points_is_kept_whole():
+    g = np.array([[1.0, 7.0], [1.2, 20.0], [5.0, 30.0]])
+    assert len(line_core(g)) == 3
 
 
 def test_a_camera_turned_up_to_6_degrees_is_measured():
