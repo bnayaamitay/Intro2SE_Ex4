@@ -53,6 +53,8 @@ KEYS: Dict[int, Action] = {
 # "." = 5 % (since 0xFF the car already moves at 10 %, ~15 cm/s on 2026-12-16)
 SPEED_KEYS: Dict[int, float] = {getattr(pygame, f"K_{d}"): (d or 10) * 10.0 for d in range(10)}
 SPEED_KEYS.update({pygame.K_PERIOD: 5.0, pygame.K_KP_PERIOD: 5.0})
+# the car: move the steering byte for straight one byte left / right (CarSession.trim_straight)
+TRIM_KEYS: Dict[int, int] = {pygame.K_LEFTBRACKET: -1, pygame.K_RIGHTBRACKET: +1}
 
 KEY_HELP = (
     ("SPACE", "stop now"),
@@ -66,6 +68,7 @@ KEY_HELP = (
     ("B", "bump the car"),
     ("C", "calibrate the camera (car)"),
     ("., 1 - 9, 0", "lock the speed at 5, 10 - 90, 100 % (car)"),
+    ("[ / ]", "straight: one steering byte left / right (car)"),
     ("ESC", "this menu"),
 )
 
@@ -398,6 +401,8 @@ def _race_frame(screen: pygame.Surface, session, layout: Layout, events, stage: 
             action = KEYS.get(event.key)
             if event.key in SPEED_KEYS and hasattr(session, "lock_speed"):
                 session.lock_speed(SPEED_KEYS[event.key])
+            if event.key in TRIM_KEYS and hasattr(session, "trim_straight"):
+                session.trim_straight(TRIM_KEYS[event.key])
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and stage.collidepoint(event.pos):
             action = layout.click(session, (event.pos[0] - stage.left, event.pos[1] - stage.top))
         if action is not None:

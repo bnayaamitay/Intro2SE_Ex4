@@ -543,6 +543,32 @@ def test_digit_keys_lock_10_to_100_percent():
     assert SPEED_KEYS[pygame.K_1] == 10 and SPEED_KEYS[pygame.K_9] == 90 and SPEED_KEYS[pygame.K_0] == 100
 
 
+def test_the_straight_byte_is_trimmed_one_byte_at_a_time(monkeypatch):
+    from core import controls
+    monkeypatch.setattr(controls, "STEERING_BYTE_CENTER", 0x76)
+    s, cam, link, now = setup()
+    s.trim_straight(-1)
+    s.trim_straight(-1)
+    assert controls.wheel_to_byte(50) == 0x74          # what the car gets for straight
+    assert "0x74" in s.notice
+    s.trim_straight(+1)
+    assert controls.wheel_to_byte(50) == 0x75
+
+
+def test_the_straight_byte_stays_inside_the_locks(monkeypatch):
+    from core import controls
+    monkeypatch.setattr(controls, "STEERING_BYTE_CENTER", controls.STEERING_BYTE_LEFT + 1)
+    s, cam, link, now = setup()
+    s.trim_straight(-1)
+    assert controls.STEERING_BYTE_CENTER == controls.STEERING_BYTE_LEFT + 1
+
+
+def test_bracket_keys_trim_the_straight():
+    import pygame
+    from sim.broadcast import TRIM_KEYS
+    assert TRIM_KEYS == {pygame.K_LEFTBRACKET: -1, pygame.K_RIGHTBRACKET: +1}
+
+
 def test_the_period_key_locks_5_percent():
     # since 0xFF the car already moves at 10 % (~15 cm/s, 2026-12-16): 5 % is the slow end
     import pygame

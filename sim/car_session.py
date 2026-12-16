@@ -180,6 +180,20 @@ class CarSession:
             self.speed_lock = float(pct)
             self.show(f"Speed locked at {pct:.0f} % (same key again: off)")
 
+    # --- [ and ]: the steering byte for straight ------------------------------------------
+
+    def trim_straight(self, step: int) -> None:
+        """Move the byte sent for wheel 50 (core.controls.STEERING_BYTE_CENTER) by step, while
+        driving, to find where the car really goes straight (2026-12-16: at 0x80, and still at
+        0x76, it turned right). Kept inside the locks; lasts until the window closes, so the
+        value found goes into core/controls.py by hand."""
+        from core import controls
+        byte = controls.STEERING_BYTE_CENTER + int(step)
+        byte = max(controls.STEERING_BYTE_LEFT + 1, min(controls.STEERING_BYTE_RIGHT - 1, byte))
+        controls.STEERING_BYTE_CENTER = byte
+        self.show(f"Straight byte 0x{byte:02X} ([ left, ] right)")
+        print(f"[{time.strftime('%H:%M:%S')}] straight byte 0x{byte:02X}")
+
     # --- C: the camera's mount ---------------------------------------------------------
 
     def _start_calibration(self) -> None:
