@@ -77,3 +77,59 @@ def test_no_target_image_when_the_steering_point_is_outside_the_frame(monkeypatc
 def test_reverse_cannot_be_switched_off():
     with pytest.raises(TypeError):
         Driver(P, can_reverse=False)
+
+
+# --- the road the classic driver believes in (drawn like the simple driver's) -----------------
+
+_R = 50.0
+_ROADS = {
+    "straight": dict(),
+    "right": dict(center_cm=lambda f: _R - math.sqrt(max(_R * _R - (f - 8) ** 2, 0))),
+    "left": dict(center_cm=lambda f: -(_R - math.sqrt(max(_R * _R - (f - 8) ** 2, 0)))),
+    "offset": dict(center_cm=lambda f: 4.0),
+}
+# the classic driver's commands on these roads before it gave its road to the overlay (2026-12-16):
+# drawing the road must not change the driving
+_COMMANDS = {
+    "straight": [50.0] * 8,
+    "right": [52.28350754108986, 52.35451103386655, 52.39000456893458, 52.40774924769217,
+              52.416621060385964, 52.42105683450042, 52.423274688429416, 52.424383607103024],
+    "left": [43.59071329114296, 43.426448436223886, 43.344342469937715, 43.303296197371445,
+             43.282774750634026, 43.27251445113842, 43.267384407545165, 43.26481941231041],
+    "offset": [60.88863504033125] * 8,
+}
+
+
+@pytest.mark.parametrize("name", list(_ROADS))
+def test_the_road_drawing_does_not_change_the_commands(name):
+    d, img = Driver(P), frame(**_ROADS[name])
+    cmds = [d.step(img, i / 25).command for i in range(8)]
+    assert [c.wheel for c in cmds] == pytest.approx(_COMMANDS[name], abs=1e-6)
+    assert [c.speed for c in cmds] == [3.0 * (i + 1) for i in range(8)]
+
+
+def test_the_classic_driver_gives_the_road_it_believes_in():
+    d = Driver(P)
+    r = drive(d, frame(width_cm=30.0))
+    road, bev = r.road, r.road_bev
+    assert road is not None and bev is not None
+    assert road.state == r.confidence.name == "BOTH_EDGES"
+    assert len(road.left) == len(road.right) == len(road.seen) >= 2 and road.seen.all()
+    assert (road.left[:, 0] < road.right[:, 0]).all()
+    ppc, mid = d.birdseye.px_per_cm, d.birdseye.width_px / 2
+    assert (bev.left[:, 0] - mid) / ppc == pytest.approx(np.full(len(bev.left), -15.0), abs=2.0)
+    assert (bev.right[:, 0] - mid) / ppc == pytest.approx(np.full(len(bev.right), 15.0), abs=2.0)
+
+
+def test_the_classic_driver_with_no_road_gives_an_empty_road():
+    r = drive(Driver(P), np.zeros((360, 640, 3), np.uint8))
+    assert r.road is not None and len(r.road.left) == 0 and r.road.state == "LOST"
+
+
+def test_the_classic_drivers_road_is_drawn_as_a_band():
+    from dataclasses import replace
+    from driver.overlay import draw_center
+    img = frame()
+    r = drive(Driver(P), img)
+    with_road, without = draw_center(img, r), draw_center(img, replace(r, road=None))
+    assert (with_road != without).any(axis=2).sum() > 2000
