@@ -1,18 +1,18 @@
 import importlib.util, pathlib, pytest
 from core.controls import Command, wheel_to_byte, speed_to_byte, build_packet
 
-@pytest.mark.parametrize("wheel,byte", [(0, 0x40), (50, 0x80), (100, 0xC0), (55, 134)])
+@pytest.mark.parametrize("wheel,byte", [(0, 0x40), (50, 0x76), (100, 0xC0), (55, 125)])
 def test_wheel_to_byte(wheel, byte):
     assert wheel_to_byte(wheel) == byte
 
 def test_wheel_to_byte_rounds_not_truncates():
-    assert wheel_to_byte(55.4) == 135  # 128 + 5.4 * 64/50 = 134.9
+    assert wheel_to_byte(55.4) == 126  # 118 + 5.4 * 74/50 = 125.99
     assert isinstance(wheel_to_byte(55.4), int)
 
 def test_wheel_reversed():
     assert wheel_to_byte(0, reversed_=True) == 0xC0
     assert wheel_to_byte(100, reversed_=True) == 0x40
-    assert wheel_to_byte(50, reversed_=True) == 0x80
+    assert wheel_to_byte(50, reversed_=True) == 0x76
 
 @pytest.mark.parametrize("speed,byte", [(0, 0x80), (100, 0xA0), (60, 147)])
 def test_speed_to_byte_without_a_floor(speed, byte):
@@ -24,7 +24,7 @@ def test_speed_to_byte_custom_max():
 def test_stop_packet_is_template_with_checksum():
     p = build_packet(Command.stop())
     assert len(p) == 16
-    assert p[9] == 0x80 and p[10] == 0x80
+    assert p[9] == 0x76 and p[10] == 0x80
     assert p[14] == p[9] ^ p[10] ^ p[11]
 
 def _load_starter():
@@ -56,7 +56,7 @@ def test_calibration_constants_are_read_at_call_time(monkeypatch):
 def test_wheel_90_is_center_even_with_asymmetric_range(monkeypatch):
     monkeypatch.setattr(controls, "STEERING_BYTE_LEFT", 0x48)
     assert wheel_to_byte(0) == 0x48
-    assert wheel_to_byte(50) == 0x80
+    assert wheel_to_byte(50) == 0x76
     assert wheel_to_byte(100) == 0xC0
     assert wheel_to_byte(0, reversed_=True) == 0xC0
     assert wheel_to_byte(100, reversed_=True) == 0x48
@@ -131,3 +131,12 @@ def test_full_speed_is_the_cars_full_throttle():
     # raised from 0xA0 (2026-12-15): 100 % is the most the car takes
     assert controls.SPEED_MAX_BYTE == 0xFF
     assert speed_to_byte(100) == 0xFF
+
+
+def test_straight_is_the_byte_the_wheels_point_straight_at():
+    # 2026-12-16: the car turned right at wheel 50 (0x80); the full locks (19 deg at 0xC0,
+    # 13.9 at 0x40) are 0.257 deg per byte on both sides from 0x76
+    assert controls.STEERING_BYTE_CENTER == 0x76
+    per_byte_right = 19.0 / (0xC0 - controls.STEERING_BYTE_CENTER)
+    per_byte_left = 13.9 / (controls.STEERING_BYTE_CENTER - 0x40)
+    assert per_byte_right == pytest.approx(per_byte_left, rel=0.01)
