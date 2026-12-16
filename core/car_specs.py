@@ -30,8 +30,10 @@ MAX_STEER_DEG = 19.0            # front-wheel angle at full lock to the RIGHT: s
 MAX_STEER_LEFT_DEG = 13.9       # ... to the LEFT (byte 64): the car turns wider that way, about 15.5 cm
                                 # (2026-12-15, overhead videos with a tape; 15.4 cm at the rear axle)
 # Turn rate at full lock (either way, about the same; 2026-12-15): (speed %, degrees per second).
-# On a full-lock circle the car is slower than on a straight line at 40 and 50 %.
-FULL_LOCK_RATE_DEG_S = ((30.0, 10.0), (40.0, 21.0), (50.0, 45.0))
+# On a full-lock circle the car is slower than on a straight line at 40 and 50 %. Measured at
+# the old 0xA0 top as 30, 40 and 50 %: the same throttle bytes are 6.05, 8.07 and 10.08 % at
+# 0xFF (see SPEED_TABLE).
+FULL_LOCK_RATE_DEG_S = ((6.05, 10.0), (8.07, 21.0), (10.08, 45.0))
 # Lens, in the driver's 640x360 frame, measured from a ruler lying straight ahead on the
 # floor (output/calibration, 2026-12-08): its edges meet at row 199 (the horizon), and its
 # far end, about 17.4 cm ahead, is 52.6 rows below it -> f = 52.6 * 17.4 / 3. The ruler's
@@ -45,18 +47,25 @@ VIDEO_FPS = 20.0                # live stream, 1280x720 (manual)
 # or without GStreamer, the camera is that much later than this.
 CAMERA_DELAY_S = 0.105
 
-# NOTE: measured with SPEED_MAX_BYTE 0xA0 (100 % = 0xA0); since 0xFF every % sends more throttle.
-# Speed command % -> cm/s, measured on the real mat (output/car_20261213_212856: dashes
-# followed in the bird's-eye view over straight runs at fixed commands). The car does not
-# move below about 18 %. 22 - 30 % are slow and noisy, 50 - 60 % short runs; the 100 % point
-# is a guess (a straight line from the measured points), as is reverse (same table by size).
-SPEED_TABLE = ((0.0, 0.0), (18.0, 0.0), (22.0, 1.8), (30.0, 3.0), (40.0, 12.0),
-               (50.0, 20.0), (60.0, 25.0), (100.0, 50.0))
+# Speed command % -> cm/s at full throttle 0xFF (core/controls.py: SPEED_MAX_BYTE), measured
+# on the real mat by tools/speed_from_video.py (dashes followed in the bird's-eye view over
+# straight frames at a locked speed). Two sources, matched by the throttle byte the car gets
+# (0x88 + % x 119/100 now; 0x88 + % x 24/100 with the old 0xA0 top, so old % x 24/119):
+# - 2026-12-16, at 0xFF (output/car_20261216_175454, _174821, _175602): 5 % = 2.6 cm/s over
+#   10 s (it crawls, and takes seconds to start), 10 % = 15.2 and 15.9 cm/s over 0.9 and 1.8 s.
+#   At 20 and 30 % the driver lost the road within a second: no reading.
+# - 2026-12-13, at 0xA0 (output/car_20261213_212856): old 18 % stood still (3.6 % now),
+#   30 % = 3.0 cm/s over 6.5 s (6.05 %), 40 % = 12 (8.07 %), 60 % = 25 (12.1 %, short runs),
+#   and 100 % = 50 (20.2 %) a guess along the measured points.
+# Nothing above 20.2 % is measured: the top holds there, so the simple driver asks no more
+# than 20.2 % until it is. Reverse is read from the same table by size (a guess).
+SPEED_TABLE = ((0.0, 0.0), (3.6, 0.0), (5.0, 2.6), (6.05, 3.0), (8.07, 12.0), (10.0, 15.5),
+               (12.1, 25.0), (20.2, 50.0))
 
 
 def speed_cm_s(pct: float) -> float:
     """The car's speed for a speed command (straight lines between the table's points;
-    a negative command is reverse, read by its size; above 100 % is 100 %)."""
+    a negative command is reverse, read by its size; above the table's top, its top)."""
     size = min(abs(float(pct)), 100.0)
     v = float(np.interp(size, [p for p, _ in SPEED_TABLE], [s for _, s in SPEED_TABLE]))
     return -v if pct < 0 else v
@@ -75,7 +84,7 @@ def steer_deg(wheel: float, max_right: float = MAX_STEER_DEG, max_left: float = 
 def turn_speed_cm_s(pct: float, steer: float, max_right: float = MAX_STEER_DEG,
                     max_left: float = MAX_STEER_LEFT_DEG) -> float:
     """The car's speed for a speed command with the front wheels at steer degrees (+ right).
-    At full lock: the measured turn rate (FULL_LOCK_RATE_DEG_S, read between 30 and 50 %,
+    At full lock: the measured turn rate (FULL_LOCK_RATE_DEG_S, read between 6 and 10 %,
     clamped to those ends) times the rear axle's radius on that side, as a share of the
     straight speed (never above 1); between straight and full lock the share goes along a
     straight line with the share of the lock."""

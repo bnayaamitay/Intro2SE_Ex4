@@ -5,6 +5,7 @@ import math
 import numpy as np
 import pytest
 
+from core import car_specs
 from core.controls import Command
 from driver.birdseye import BirdsEye
 from driver.lane import Confidence
@@ -44,7 +45,7 @@ def drive(d, img, n=10, t0=0.0):
 def test_straight_road_drives_straight_and_fast():
     r = drive(SimpleDriver(P, "car"), frame())
     assert r.command.wheel == pytest.approx(50, abs=3)
-    assert r.command.speed == SP.max_speed
+    assert r.command.speed == pytest.approx(car_specs.SPEED_TABLE[-1][0])   # the fastest measured
     assert r.road.state == "SEEN" and r.confidence == Confidence.BOTH_EDGES
     assert r.center_offset == pytest.approx(0.0, abs=0.05)
 

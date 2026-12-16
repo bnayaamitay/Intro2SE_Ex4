@@ -294,7 +294,7 @@ def test_restart_on_a_saved_track_whose_file_was_deleted_keeps_racing(tmp_path):
 def test_switching_to_auto_does_not_replay_what_the_driver_wanted_in_manual():
     s = session(sim=SimParams(effects=False, race_seconds=30.0))
     s.handle(Action.TOGGLE_MODE)
-    s.manual.speed = 60.0                              # the measured car is slow at full lock
+    s.manual.speed = 12.1                              # 25 cm/s; the measured car is slow at full lock
     for k in range(200):
         s.tick(Held(right=True) if k > 40 else Held())
         if s.race.driver.controller.rewinding:

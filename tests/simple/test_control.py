@@ -50,8 +50,9 @@ def test_no_samples_no_target():
     assert target_point(np.zeros((0, 2)), SP.lookahead_cm) is None
 
 
-def test_straight_long_path_is_max_speed():
-    assert speed_pct(_line(40), SP) == SP.max_speed
+def test_straight_long_path_is_the_fastest_measured_speed():
+    # the speed table's top (20.2 % at 0xFF, 2026-12-16): nothing faster is measured yet
+    assert speed_pct(_line(40), SP) == pytest.approx(car_specs.SPEED_TABLE[-1][0])
 
 
 def test_tight_curve_is_slow():
@@ -60,17 +61,17 @@ def test_tight_curve_is_slow():
     kappa = path.max_abs_curvature(0, SP.preview_cm)
     assert kappa > 1 / 20
     assert tight == pytest.approx(pct_for_speed(math.sqrt(SP.lateral_accel_cm_s2 / kappa)))
-    assert SP.min_speed <= tight < gentle < SP.max_speed
+    assert SP.min_speed <= tight < gentle < car_specs.SPEED_TABLE[-1][0]
 
 
 def test_short_path_is_slow():
     assert speed_pct(_line(8), SP) == pytest.approx(pct_for_speed(8 / SP.reach_s))
-    assert speed_pct(_line(6.5), SimpleParams(min_speed=50.0)) == 50.0
+    assert speed_pct(_line(6.5), SimpleParams(min_speed=15.0)) == 15.0
 
 
 def test_pct_for_speed_inverts_the_table():
-    assert pct_for_speed(car_specs.speed_cm_s(45)) == pytest.approx(45, abs=0.5)
-    assert pct_for_speed(1000.0) == 100.0
+    assert pct_for_speed(car_specs.speed_cm_s(9)) == pytest.approx(9, abs=0.05)
+    assert pct_for_speed(1000.0) == car_specs.SPEED_TABLE[-1][0]
 
 
 def test_the_steering_arc_limits_the_speed_on_a_straight_path():
@@ -79,7 +80,7 @@ def test_the_steering_arc_limits_the_speed_on_a_straight_path():
     kappa = 1 / 12
     assert speed_pct(_line(40), SP, arc_kappa=kappa) == pytest.approx(
         max(SP.min_speed, pct_for_speed(math.sqrt(SP.lateral_accel_cm_s2 / kappa))))
-    assert speed_pct(_line(40), SP, arc_kappa=0.0) == SP.max_speed
+    assert speed_pct(_line(40), SP, arc_kappa=0.0) == pytest.approx(car_specs.SPEED_TABLE[-1][0])
 
 
 def test_pursuit_curvature_is_the_arc_through_the_rear_axle():

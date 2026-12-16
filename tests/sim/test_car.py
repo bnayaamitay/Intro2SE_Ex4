@@ -1,4 +1,5 @@
 import math, numpy as np, pytest
+from core import car_specs
 from core.car_specs import speed_cm_s
 from core.controls import Command
 from sim.car import Car, CarState, ManualCommand
@@ -86,12 +87,12 @@ def run_car(c, cmd, seconds, dt=0.04):
 
 
 def test_speed_follows_the_table():
-    s = run_car(car(speed_delay_s=0.0), Command(wheel=50, speed=40), 10.0)
+    s = run_car(car(speed_delay_s=0.0), Command(wheel=50, speed=8.07), 10.0)
     assert s.speed == pytest.approx(12.0, rel=0.02)
 
 
 def test_below_the_dead_zone_the_car_stands():
-    s = run_car(car(), Command(wheel=50, speed=15), 3.0)
+    s = run_car(car(), Command(wheel=50, speed=3), 3.0)
     assert s.x == 0.0
 
 
@@ -120,7 +121,7 @@ def test_the_car_rolls_on_after_a_stop():
 
 
 def test_max_speed_scales_the_table():
-    s = run_car(car(speed_delay_s=0.0, max_speed_cm_s=2 * speed_cm_s(100)), Command(wheel=50, speed=40), 10.0)
+    s = run_car(car(speed_delay_s=0.0, max_speed_cm_s=2 * speed_cm_s(100)), Command(wheel=50, speed=8.07), 10.0)
     assert s.speed == pytest.approx(24.0, rel=0.02)
 
 
@@ -158,7 +159,7 @@ def test_full_lock_circle_each_way(wheel, radius):
     assert r == pytest.approx(radius, rel=0.03)
 
 
-@pytest.mark.parametrize("pct, rate", [(30, 10.0), (40, 21.0), (50, 45.0)])
+@pytest.mark.parametrize("pct, rate", car_specs.FULL_LOCK_RATE_DEG_S)
 @pytest.mark.parametrize("wheel", [0, 100])
 def test_full_lock_turn_rate_as_measured(wheel, pct, rate):
     _, got = full_lock_circle(wheel, pct)

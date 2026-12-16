@@ -226,13 +226,17 @@ def test_gradual_push_is_a_jolt():
 
 
 def own_yaw_deg(cmd, dt):
+    """The yaw of the commands at the straight-line speed (no slowdown in a turn)."""
     v = car_specs.speed_cm_s(cmd.speed)
     steer = math.radians((cmd.wheel - 50) / 50 * car_specs.MAX_STEER_DEG)
     return math.degrees(v / car_specs.WHEELBASE_CM * math.tan(steer) * dt)
 
 
 def test_turn_explained_by_the_commands_is_not_a_jolt():
-    c = Controller(replace(P, speed_table=[[0.0, 100.0], [1.0, 100.0]], speed_max=100.0, steer_gain=3.0))
+    # the lane turns as the commands do at their straight speed, so the controller must
+    # reckon its own turn the same way (no turn slowdown), or the gap would be unexplained
+    c = Controller(replace(P, speed_table=[[0.0, 100.0], [1.0, 100.0]], speed_max=100.0, steer_gain=3.0,
+                           turn_slowdown=False))
     heading, t = 0.0, 0.0
     for _ in range(40):                                       # full right lock, speed up to 100 (50 cm/s)
         cmd = c.step(hlane(Confidence.BOTH_EDGES, heading, x_cm=30.0), t)

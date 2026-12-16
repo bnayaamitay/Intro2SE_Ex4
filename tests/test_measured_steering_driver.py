@@ -50,7 +50,7 @@ def test_left_wheel_goes_further_for_the_same_angle():
 
 
 @pytest.mark.parametrize("wheel, sign", [(0.0, -1.0), (100.0, 1.0)])
-@pytest.mark.parametrize("pct, rate", [(30.0, 10.0), (40.0, 21.0), (50.0, 45.0)])
+@pytest.mark.parametrize("pct, rate", car_specs.FULL_LOCK_RATE_DEG_S)
 def test_own_yaw_at_full_lock_is_the_measured_rate(wheel, sign, pct, rate):
     c = Controller(Params())
     c.last = Command(wheel=wheel, speed=pct)
