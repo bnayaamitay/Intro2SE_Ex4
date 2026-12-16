@@ -94,6 +94,7 @@ class CarSession:
         self._seen: Optional[int] = None
         self._count = 0
         self._calibration: Optional[MountCalibration] = None    # C: a second of frames
+        self.speed_lock: Optional[float] = None    # digit keys: Auto drives at this speed (%)
 
     # --- state read by the window ---------------------------------------------
 
@@ -153,6 +154,8 @@ class CarSession:
             self.wanted = Command(m.wheel, m.speed)
         else:
             self.wanted = self.last.result.command if self.last is not None else Command.stop()
+            if self.speed_lock is not None and self.wanted.speed > 0:
+                self.wanted = Command(self.wanted.wheel, self.speed_lock)
         self.link.send(self.wanted)
         ran = getattr(self.driver, "ran", None)      # the simple driver moves its memory by what really ran
         if ran is not None:
@@ -160,6 +163,21 @@ class CarSession:
         if step is not None and self.recording:
             self._record(step)
         return step
+
+    # --- a locked speed (to measure the car's speeds) --------------------------------------
+
+    def lock_speed(self, pct: float) -> None:
+        """Auto drives at pct % (the driver still steers, and may still stop or back up), so
+        a measuring drive holds each speed for whole laps (tools/speed_from_video.py). The
+        same value again unlocks; SPACE and restart unlock too."""
+        if self.menu_open:
+            return
+        if self.speed_lock == pct:
+            self.speed_lock = None
+            self.show("Speed lock off: the driver sets the speed")
+        else:
+            self.speed_lock = float(pct)
+            self.show(f"Speed locked at {pct:.0f} % (same key again: off)")
 
     # --- C: the camera's mount ---------------------------------------------------------
 
@@ -260,6 +278,7 @@ class CarSession:
                 self.driver.forget_motion(self.wanted)
                 self.mode = "auto"
         elif action == Action.EMERGENCY_STOP:
+            self.speed_lock = None
             self._to_manual_at_rest()
             self._w_blocked = True
             self.link.stop()

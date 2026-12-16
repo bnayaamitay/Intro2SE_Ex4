@@ -433,3 +433,92 @@ def test_c_ends_when_the_video_stops():
         s.tick(Held())
     assert "video" in s.notice and s.notice.startswith("Not calibrated")
     assert link.sent[-1] == Command.stop()
+
+
+# --- a locked speed, to measure the car's speeds (tools/speed_from_video.py) ---------------
+
+class _StubDriver:
+    """Drives at the command it is given; records what it was told ran."""
+    def __init__(self, cmd):
+        self.cmd, self.told = cmd, []
+
+    def step(self, frame, t):
+        from driver.lane import Confidence, LaneEstimate
+        from driver.driver import DriveResult
+        lane = LaneEstimate(np.zeros((0, 2)), Confidence.BOTH_EDGES, 0.0, None, 0.0, 12.0)
+        return DriveResult(self.cmd, np.zeros((0, 2)), 0.0, Confidence.BOTH_EDGES, np.zeros((4, 4, 3), np.uint8), lane)
+
+    def ran(self, cmd):
+        self.told.append(cmd)
+
+    def forget_motion(self, cmd):
+        pass
+
+
+def _auto_with(cmd):
+    s, cam, link, now = setup()
+    s.driver = _StubDriver(cmd)
+    s.handle(Action.TOGGLE_MODE)
+    return s, cam, link, now
+
+
+def _tick(s, cam, now, i):
+    now[0] = i * 0.05
+    feed(cam, now, i)
+    s.tick(Held())
+
+
+def test_a_locked_speed_replaces_the_drivers_speed_and_keeps_its_steering():
+    s, cam, link, now = _auto_with(Command(62, 25))
+    s.lock_speed(40)
+    _tick(s, cam, now, 0)
+    assert link.sent[-1] == Command(62, 40)
+    assert s.driver.told[-1] == Command(62, 40)          # the driver knows the speed that ran
+    assert "40" in s.notice
+
+
+def test_the_driver_may_still_stop_or_back_up_with_a_locked_speed():
+    for speed in (0.0, -20.0):
+        s, cam, link, now = _auto_with(Command(50, speed))
+        s.lock_speed(60)
+        _tick(s, cam, now, 0)
+        assert link.sent[-1].speed == speed
+
+
+def test_the_same_key_again_unlocks_the_speed():
+    s, cam, link, now = _auto_with(Command(50, 25))
+    s.lock_speed(40)
+    s.lock_speed(40)
+    _tick(s, cam, now, 0)
+    assert link.sent[-1].speed == 25 and s.speed_lock is None
+    assert "off" in s.notice
+
+
+def test_space_and_restart_clear_the_locked_speed():
+    for action in (Action.EMERGENCY_STOP, Action.RESTART):
+        s, cam, link, now = _auto_with(Command(50, 25))
+        s.lock_speed(70)
+        s.handle(action)
+        assert s.speed_lock is None
+
+
+def test_a_locked_speed_does_not_move_the_car_in_manual():
+    s, cam, link, now = setup()
+    s.lock_speed(50)
+    feed(cam, now, 0)
+    s.tick(Held())
+    assert s.mode == "manual" and link.sent[-1] == Command.stop()
+
+
+def test_the_speed_cannot_be_locked_while_the_menu_is_open():
+    s, cam, link, now = setup()
+    s.handle(Action.TOGGLE_MENU)
+    s.lock_speed(50)
+    assert s.speed_lock is None
+
+
+def test_digit_keys_lock_10_to_100_percent():
+    import pygame
+    from sim.broadcast import SPEED_KEYS
+    assert SPEED_KEYS[pygame.K_1] == 10 and SPEED_KEYS[pygame.K_9] == 90 and SPEED_KEYS[pygame.K_0] == 100
+    assert len(SPEED_KEYS) == 10
