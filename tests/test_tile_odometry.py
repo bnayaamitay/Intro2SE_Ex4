@@ -71,3 +71,22 @@ def test_speed_table_per_command():
     cmds = [0 if p.t < 1 else 30 for p in poses]
     table = speed_table(poses, cmds, settle_s=0.5)
     assert table[30][0] == pytest.approx(20.0)
+
+
+def test_one_wrong_line_does_not_run_away():
+    # 2026-12-18, car_20261218_150853: one line read 20 cm off made a speed of 250 cm/s,
+    # and every frame after was put a tile further on (x reached +15209 cm)
+    u = Unwrap()
+    readings = [0.0] * 10 + [20.0] + [0.0] * 30
+    got = [u.update(0.08 * i, r) for i, r in enumerate(readings)]
+    assert abs(got[-1]) < 1.0
+
+
+def test_a_stopped_car_carries_no_speed_over_a_gap():
+    from tools.tile_odometry import Grid
+    times = list(np.arange(0, 10, 0.1))
+    cmds = [6 if t < 3 else 0 for t in times]
+    ys = [min(t, 3.0) * 10.0 for t in times]                 # 10 cm/s, then stopped at 30 cm
+    grids = [Grid(0.0, 0.0, -(y % TILE_CM)) if (t < 2 or t > 8) else None for t, y in zip(times, ys)]
+    poses = follow(times, grids, commands=cmds, settle_s=1.0)
+    assert poses[-1].y == pytest.approx(30.0, abs=0.5)

@@ -37,6 +37,8 @@ MAX_FORWARD_CM = 35.0       # farther, the grout is a pixel thin at the camera's
 LINE_HIGHPASS_CM = 1.0      # the floor's slow shading is taken out over this distance...
 LINE_DARKER = 6.0           # ...and a grout pixel is at least this much darker than around it
 MIN_LINE_CM = 8.0           # a grout line is at least this long in view
+MAX_SPEED_CM_S = 200.0      # faster than the car goes at 100 %: a reading that says more is a wrong line
+SPEED_FROM = 5              # the speed that carries a place over a gap: the median of this many steps
 SETTLE_S = 1.0              # the car reaches a new command's speed about this late (0.9 s, 2026-12-16)
 
 
@@ -103,6 +105,7 @@ class Unwrap:
         self.value: Optional[float] = None
         self.t: Optional[float] = None
         self.speed = 0.0
+        self._steps: List[float] = []
 
     def update(self, t: float, reading: float) -> float:
         if self.value is None:
@@ -111,7 +114,9 @@ class Unwrap:
         predicted = self.value + self.speed * (t - self.t)
         value = reading + self.tile * round((predicted - reading) / self.tile)
         if t > self.t:
-            self.speed = (value - self.value) / (t - self.t)
+            step = float(np.clip((value - self.value) / (t - self.t), -MAX_SPEED_CM_S, MAX_SPEED_CM_S))
+            self._steps = (self._steps + [step])[-SPEED_FROM:]
+            self.speed = float(np.median(self._steps))       # one wrong line does not run away
         self.value, self.t = value, t
         return value
 
@@ -124,13 +129,24 @@ class Pose:
     heading_deg: Optional[float]
 
 
-def follow(times: Sequence[float], grids: Sequence[Optional[Grid]], tile: float = TILE_CM) -> List[Pose]:
+def follow(times: Sequence[float], grids: Sequence[Optional[Grid]], tile: float = TILE_CM,
+           commands: Optional[Sequence[float]] = None, settle_s: float = SETTLE_S) -> List[Pose]:
     """The car's place on the floor in every frame, relative to where it was first seen.
-    The car's place across a family is minus the distance to its line."""
+    The car's place across a family is minus the distance to its line. With commands, a car
+    told to stop settle_s ago stands still, so a gap in the readings carries no speed over
+    (2026-12-18, car_20261218_140102: lines across the way were seen in 14 % of the frames,
+    and the last speed carried through the stop put the car two tiles on)."""
     ux, uy = Unwrap(tile), Unwrap(tile)
     x0 = y0 = None
     out = []
-    for t, g in zip(times, grids):
+    since = times[0] if len(times) else 0.0
+    for i, (t, g) in enumerate(zip(times, grids)):
+        if commands is not None:
+            if i and commands[i] != commands[i - 1]:
+                since = t
+            if commands[i] == 0 and t - since >= settle_s:
+                for u in (ux, uy):
+                    u.speed, u._steps = 0.0, []
         x = y = h = None
         if g is not None:
             h = math.degrees(g.heading)
@@ -201,7 +217,7 @@ def main(argv=None) -> int:
     rows = rows[:len(grids)]
     times = [float(r["time"]) for r in rows]
     commands = [float(r["speed"]) for r in rows]
-    poses = follow(times, grids, a.tile)
+    poses = follow(times, grids, a.tile, commands, a.settle)
     seen = sum(p.y is not None for p in poses)
     print(f"{len(poses)} frames: a line across the way in {seen}, along it in "
           f"{sum(p.x is not None for p in poses)}")
