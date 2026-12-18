@@ -150,6 +150,11 @@ class CarSession:
         if self.paused or self.menu_open or self.no_video or self._calibration is not None:
             self.wanted = Command.stop()
         elif self.mode == "manual":
+            if self.speed_lock is not None and (held.faster or held.slower):
+                # a locked speed in Manual: W drives at it at once (and keeps it), S stops,
+                # to measure the speeds on a bare floor where Auto finds no road
+                self.manual.speed = self.speed_lock if held.faster else 0.0
+                held = replace(held, faster=False, slower=False)
             m = self.manual.update(held)
             self.wanted = Command(m.wheel, m.speed)
         else:
@@ -169,7 +174,8 @@ class CarSession:
     def lock_speed(self, pct: float) -> None:
         """Auto drives at pct % (the driver still steers, and may still stop or back up), so
         a measuring drive holds each speed for whole laps (tools/speed_from_video.py). Lock it
-        before M, in Manual, so Auto never starts at the driver's own speed. The same value
+        before M, in Manual, so Auto never starts at the driver's own speed. In Manual, W then
+        drives at pct % at once and S stops (tools/tile_odometry.py, on a bare floor). The same value
         again unlocks, and so does restart; SPACE stops the car but keeps the lock."""
         if self.menu_open:
             return

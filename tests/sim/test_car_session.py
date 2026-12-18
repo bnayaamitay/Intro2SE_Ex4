@@ -530,6 +530,21 @@ def test_a_locked_speed_does_not_move_the_car_in_manual():
     assert s.mode == "manual" and link.sent[-1] == Command.stop()
 
 
+def test_w_in_manual_drives_at_the_locked_speed_and_s_stops():
+    # measuring on a bare floor (tools/tile_odometry.py), where Auto finds no road: the
+    # user steers, W starts at the locked speed at once and keeps it, S stops
+    s, cam, link, now = setup()
+    s.lock_speed(30)
+    for i, held in enumerate([Held(faster=True), Held(), Held(right=True), Held(slower=True), Held()]):
+        now[0] = i * 0.05
+        feed(cam, now, i)
+        s.tick(held)
+        if i < 3:
+            assert link.sent[-1].speed == 30
+    assert link.sent[-3].wheel > 50
+    assert link.sent[-2].speed == 0 and link.sent[-1].speed == 0
+
+
 def test_the_speed_cannot_be_locked_while_the_menu_is_open():
     s, cam, link, now = setup()
     s.handle(Action.TOGGLE_MENU)
