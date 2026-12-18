@@ -186,6 +186,61 @@ def speed_table(poses: Sequence[Pose], commands: Sequence[float], settle_s: floa
     return {c: (dist[c] / time[c], time[c]) for c in dist if time[c] > 0}
 
 
+REARM_CM = 8.0              # after a passing, the next counts only once a line was seen this much
+                            # farther: a line read a little nearer, then farther, then nearer again
+                            # around CROSS_AT_CM is one passing, not two (2026-12-18: 6 % read 10.5
+                            # cm/s, the phone video about 7)
+CROSS_AT_CM = 20.0          # a line across the way is timed when it passes this far ahead: the middle
+                            # of where the lines are seen sharply (10-35 cm)
+
+
+def crossings(times: Sequence[float], grids: Sequence[Optional[Grid]], at_cm: float = CROSS_AT_CM
+              ) -> List[float]:
+    """The times lines across the way pass at_cm ahead of the camera, between two readings
+    at most MAX_GAP_S apart. Each passing is one tile driven. The distance a line is seen at
+    is off as much as the camera's angle is (no C on a bare floor), but it is off the same
+    way for every line, so the time between two passings is not: 2026-12-18, car_20261218_155112
+    at 8 % read 25-27 cm/s from the lines' movement in view, the phone video about 20."""
+    out = []
+    last, armed = None, False
+    for t, g in zip(times, grids):
+        if g is None or g.across is None:
+            continue
+        d = g.across
+        gap = last is None or t - last[0] > MAX_GAP_S
+        if d > at_cm + REARM_CM or (last is not None and d > last[1] + REARM_CM) or (gap and d > at_cm + 1.0):
+            armed = True                     # a new line: far, or after the last one left the view
+        if armed and not gap and last[1] > at_cm >= d:
+            out.append(last[0] + (t - last[0]) * (last[1] - at_cm) / (last[1] - d))
+            armed = False
+        last = (t, d)
+    return out
+
+
+def speed_by_crossings(cross: Sequence[float], times: Sequence[float], commands: Sequence[float],
+                       tile: float = TILE_CM, settle_s: float = SETTLE_S) -> Dict[int, Tuple[float, int]]:
+    """(cm/s, tiles timed) per speed command: one tile between two passings in a row, both
+    under the same command and settle_s or more after it was given."""
+    times = np.asarray(times, float)
+    starts = [times[0]] + [times[i] for i in range(1, len(times)) if commands[i] != commands[i - 1]]
+
+    def command_at(t: float) -> Tuple[float, float]:
+        i = max(0, int(np.searchsorted(times, t, side="right")) - 1)
+        start = max(s for s in starts if s <= times[i])
+        return commands[i], start
+
+    secs: Dict[int, float] = {}
+    count: Dict[int, int] = {}
+    for a, b in zip(cross, cross[1:]):
+        (ca, sa), (cb, sb) = command_at(a), command_at(b)
+        if ca != cb or sa != sb or a - sa < settle_s or ca == 0:
+            continue
+        c = int(round(ca))
+        secs[c] = secs.get(c, 0.0) + (b - a)
+        count[c] = count.get(c, 0) + 1
+    return {c: (count[c] * tile / secs[c], count[c]) for c in secs}
+
+
 def read_grids(video: str, n: int, birdseye) -> List[Optional[Grid]]:
     cap = cv2.VideoCapture(video)
     out = []
@@ -225,7 +280,12 @@ def main(argv=None) -> int:
     seen = sum(p.y is not None for p in poses)
     print(f"{len(poses)} frames: a line across the way in {seen}, along it in "
           f"{sum(p.x is not None for p in poses)}")
-    print(f"speed per command ({a.settle:g} s after each change left out):")
+    print(f"speed per command, from the time between lines passing ({a.settle:g} s after each "
+          f"change left out):")
+    cross = crossings(times, grids)
+    for c, (v, n) in sorted(speed_by_crossings(cross, times, commands, a.tile, a.settle).items()):
+        print(f"{c:4d} %  {v:6.1f} cm/s   over {n} tiles")
+    print("from the lines' movement in view (off as much as the camera's angle is):")
     for c, (v, secs) in sorted(speed_table(poses, commands, a.settle).items()):
         print(f"{c:4d} %  {v:6.1f} cm/s   over {secs:5.1f} s")
     last = {}

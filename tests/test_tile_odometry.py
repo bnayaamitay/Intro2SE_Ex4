@@ -99,3 +99,32 @@ def test_a_step_over_a_long_gap_is_not_counted_in_the_speed():
     poses += [Pose(t, 0.0, 20.0 * t + TILE_CM, 0.0) for t in np.arange(3.1, 4, 0.1)]
     table = speed_table(poses, [30] * len(poses), settle_s=0.0)
     assert table[30][0] == pytest.approx(20.0)
+
+
+def test_speed_from_lines_passing_is_one_tile_between_passings():
+    from tools.tile_odometry import Grid, crossings, speed_by_crossings
+    times = list(np.arange(0, 12, 0.08))
+    cmds = [0 if t < 1 else 8 for t in times]
+    y = lambda t: max(0.0, t - 1) * 20.0                     # 20 cm/s from t = 1
+    # the distances read 1.3x too far (a camera angle off): the passings' times are not
+    grids = [Grid(0.0, 0.0, 1.3 * (TILE_CM - (y(t) % TILE_CM))) for t in times]
+    cross = crossings(times, grids)
+    table = speed_by_crossings(cross, times, cmds, settle_s=1.0)
+    assert table[8][0] == pytest.approx(20.0, rel=0.02)
+    assert table[8][1] >= 3
+
+
+def test_a_line_wobbling_around_the_mark_passes_once():
+    from tools.tile_odometry import Grid, crossings
+    ds = [30, 25, 21, 19.5, 20.5, 19.0, 20.4, 18, 14, 11, 40, 33, 26, 19, 12]
+    times = [0.08 * i for i in range(len(ds))]
+    assert len(crossings(times, [Grid(0.0, None, d) for d in ds])) == 2
+
+
+def test_a_line_first_seen_just_before_the_mark_after_a_gap_passes():
+    # 2026-12-18, car_20261218_155112 at 8 %: a line seen 33 -> 8 cm, nothing for 1.8 s, then
+    # the next first seen at 21 cm
+    from tools.tile_odometry import Grid, crossings
+    seq = [(0.0, 33), (0.3, 26), (0.5, 21), (0.6, 19), (0.9, 9), (2.8, 21), (2.9, 18), (3.2, 12)]
+    got = crossings([t for t, _ in seq], [Grid(0.0, None, d) for _, d in seq])
+    assert got == pytest.approx([0.55, 2.83], abs=0.02)
