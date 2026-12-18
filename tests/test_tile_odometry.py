@@ -128,3 +128,15 @@ def test_a_line_first_seen_just_before_the_mark_after_a_gap_passes():
     seq = [(0.0, 33), (0.3, 26), (0.5, 21), (0.6, 19), (0.9, 9), (2.8, 21), (2.9, 18), (3.2, 12)]
     got = crossings([t for t, _ in seq], [Grid(0.0, None, d) for _, d in seq])
     assert got == pytest.approx([0.55, 2.83], abs=0.02)
+
+
+def test_a_line_first_seen_past_the_mark_breaks_the_timing():
+    # 2026-12-18, car_20261218_161533 at 20 %: passings 1.07 s apart, then a line first seen at
+    # 15 cm; timing over it would give two tiles as one
+    from tools.tile_odometry import Grid, crossings
+    seq = [(4.0, 38), (4.4, 21), (4.43, 18), (4.66, 7), (5.46, 22), (5.53, 16), (5.7, 7),
+           (6.5, 23), (6.63, 13), (7.63, 15), (7.7, 13), (8.5, 23), (8.6, 14)]
+    got = crossings([t for t, _ in seq], [Grid(0.0, None, d) for _, d in seq])
+    timed = [c for c in got if not math.isnan(c)]
+    assert len(timed) == 4 and any(math.isnan(c) for c in got)
+    assert got.index(timed[-1]) > [i for i, c in enumerate(got) if math.isnan(c)][0]

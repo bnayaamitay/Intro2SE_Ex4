@@ -186,10 +186,12 @@ def speed_table(poses: Sequence[Pose], commands: Sequence[float], settle_s: floa
     return {c: (dist[c] / time[c], time[c]) for c in dist if time[c] > 0}
 
 
-REARM_CM = 8.0              # after a passing, the next counts only once a line was seen this much
-                            # farther: a line read a little nearer, then farther, then nearer again
-                            # around CROSS_AT_CM is one passing, not two (2026-12-18: 6 % read 10.5
-                            # cm/s, the phone video about 7)
+NEW_LINE_CM = 3.0           # a line read this much farther than the last reading is the next line; a
+                            # line read a little nearer, then farther, then nearer again around
+                            # CROSS_AT_CM is one passing, not two (2026-12-18: 6 % read 10.5 cm/s,
+                            # the phone video about 7). A new line first seen already past the mark
+                            # (at 20 %, often first seen at 13-15 cm) is a passing not timed: the
+                            # two tiles around it would read as one (31 cm/s, not about 42)
 CROSS_AT_CM = 20.0          # a line across the way is timed when it passes this far ahead: the middle
                             # of where the lines are seen sharply (10-35 cm)
 
@@ -201,17 +203,20 @@ def crossings(times: Sequence[float], grids: Sequence[Optional[Grid]], at_cm: fl
     is off as much as the camera's angle is (no C on a bare floor), but it is off the same
     way for every line, so the time between two passings is not: 2026-12-18, car_20261218_155112
     at 8 % read 25-27 cm/s from the lines' movement in view, the phone video about 20."""
-    out = []
+    out: List[float] = []
     last, armed = None, False
     for t, g in zip(times, grids):
         if g is None or g.across is None:
             continue
         d = g.across
         gap = last is None or t - last[0] > MAX_GAP_S
-        if d > at_cm + REARM_CM or (last is not None and d > last[1] + REARM_CM) or (gap and d > at_cm + 1.0):
-            armed = True                     # a new line: far, or after the last one left the view
-        if armed and not gap and last[1] > at_cm >= d:
-            out.append(last[0] + (t - last[0]) * (last[1] - at_cm) / (last[1] - d))
+        if last is None or d > last[1] + (1.0 if gap else NEW_LINE_CM):    # a new line came into view
+            # (after a gap the same line can only be nearer: a farther one is the next)
+            if armed or d <= at_cm:
+                out.append(math.nan)          # a passing went unseen: the tiles around it are not timed
+            armed = d > at_cm
+        elif armed and d <= at_cm:
+            out.append(math.nan if gap else last[0] + (t - last[0]) * (last[1] - at_cm) / (last[1] - d))
             armed = False
         last = (t, d)
     return out
@@ -232,6 +237,8 @@ def speed_by_crossings(cross: Sequence[float], times: Sequence[float], commands:
     secs: Dict[int, float] = {}
     count: Dict[int, int] = {}
     for a, b in zip(cross, cross[1:]):
+        if math.isnan(a) or math.isnan(b):
+            continue
         (ca, sa), (cb, sb) = command_at(a), command_at(b)
         if ca != cb or sa != sb or a - sa < settle_s or ca == 0:
             continue
