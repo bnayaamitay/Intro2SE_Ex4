@@ -1,0 +1,73 @@
+"""The car's place and speed from the grout lines of a tiled floor."""
+
+import math
+
+import numpy as np
+import pytest
+
+from tools.tile_odometry import TILE_CM, Unwrap, find_grid, follow, speed_table
+
+PPC, NEAR, W_CM, L_CM = 8.0, 10.0, 40.0, 50.0
+
+
+def _floor(x0, y0, heading_deg, tile=TILE_CM, grout_cm=0.4):
+    """A bird's-eye view of a tiled floor with the car at (x0, y0) on it."""
+    h, w = int(L_CM * PPC), int(W_CM * PPC)
+    cols, rows = np.meshgrid(np.arange(w), np.arange(h))
+    lat = (cols - w / 2) / PPC
+    fwd = NEAR + (h - rows) / PPC
+    a = math.radians(heading_deg)
+    gx = x0 + lat * math.cos(a) + fwd * math.sin(a)
+    gy = y0 - lat * math.sin(a) + fwd * math.cos(a)
+    near_line = lambda g: np.abs((g + tile / 2) % tile - tile / 2) < grout_cm / 2
+    img = np.full((h, w), 200, np.uint8)
+    img[near_line(gx) | near_line(gy)] = 120
+    return img, np.ones((h, w), bool)
+
+
+@pytest.mark.parametrize("heading", [0.0, 12.0, -20.0])
+def test_the_grid_gives_heading_and_place_modulo_a_tile(heading):
+    img, valid = _floor(x0=-7.0, y0=-20.0, heading_deg=heading)
+    g = find_grid(img, valid, PPC, NEAR)
+    assert math.degrees(g.heading) == pytest.approx(heading, abs=1.0)
+    assert (-g.along - (-7.0)) % TILE_CM == pytest.approx(0.0, abs=0.4) or \
+        (-g.along - (-7.0)) % TILE_CM == pytest.approx(TILE_CM, abs=0.4)
+    assert (-g.across - (-20.0)) % TILE_CM == pytest.approx(0.0, abs=0.4) or \
+        (-g.across - (-20.0)) % TILE_CM == pytest.approx(TILE_CM, abs=0.4)
+
+
+def test_a_plain_floor_has_no_grid():
+    img = np.full((400, 320), 200, np.uint8)
+    assert find_grid(img, np.ones_like(img, bool), PPC, NEAR) is None
+
+
+def test_unwrap_keeps_counting_past_each_tile():
+    u = Unwrap()
+    got = [u.update(t, ((10.0 * t) % TILE_CM)) for t in np.arange(0, 20, 0.5)]
+    assert got[-1] == pytest.approx(10.0 * 19.5)
+
+
+def test_unwrap_keeps_counting_across_a_gap_at_the_last_speed():
+    u = Unwrap()
+    for t in np.arange(0, 3, 0.1):
+        u.update(t, (30.0 * t) % TILE_CM)
+    assert u.update(4.4, (30.0 * 4.4) % TILE_CM) == pytest.approx(30.0 * 4.4)
+
+
+def test_a_fast_drive_is_followed_from_frames():
+    # 100 cm/s at 13 frames a second: 7.7 cm a frame, a line from the dashes' 4 cm apart
+    # would read as slow; tiles do not.
+    times = np.arange(0, 2, 1 / 13)
+    grids = [find_grid(*_floor(2.0, -5.0 + 100.0 * t, 5.0), PPC, NEAR) for t in times]
+    poses = follow(times, grids)
+    seen = [p for p in poses if p.y is not None]
+    v = (seen[-1].y - seen[0].y) / (seen[-1].t - seen[0].t)
+    assert v == pytest.approx(100.0, rel=0.05)
+
+
+def test_speed_table_per_command():
+    from tools.tile_odometry import Pose
+    poses = [Pose(t, 0.0, 20.0 * t, 0.0) for t in np.arange(0, 4, 0.1)]
+    cmds = [0 if p.t < 1 else 30 for p in poses]
+    table = speed_table(poses, cmds, settle_s=0.5)
+    assert table[30][0] == pytest.approx(20.0)
