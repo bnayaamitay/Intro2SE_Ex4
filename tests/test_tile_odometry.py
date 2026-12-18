@@ -90,3 +90,12 @@ def test_a_stopped_car_carries_no_speed_over_a_gap():
     grids = [Grid(0.0, 0.0, -(y % TILE_CM)) if (t < 2 or t > 8) else None for t, y in zip(times, ys)]
     poses = follow(times, grids, commands=cmds, settle_s=1.0)
     assert poses[-1].y == pytest.approx(30.0, abs=0.5)
+
+
+def test_a_step_over_a_long_gap_is_not_counted_in_the_speed():
+    from tools.tile_odometry import Pose
+    poses = [Pose(t, 0.0, 20.0 * t, 0.0) for t in np.arange(0, 2, 0.1)]
+    poses.append(Pose(3.0, 0.0, 20.0 * 3.0 + TILE_CM, 0.0))     # landed a tile off after a gap
+    poses += [Pose(t, 0.0, 20.0 * t + TILE_CM, 0.0) for t in np.arange(3.1, 4, 0.1)]
+    table = speed_table(poses, [30] * len(poses), settle_s=0.0)
+    assert table[30][0] == pytest.approx(20.0)

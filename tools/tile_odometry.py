@@ -39,6 +39,9 @@ LINE_DARKER = 6.0           # ...and a grout pixel is at least this much darker 
 MIN_LINE_CM = 8.0           # a grout line is at least this long in view
 MAX_SPEED_CM_S = 200.0      # faster than the car goes at 100 %: a reading that says more is a wrong line
 SPEED_FROM = 5              # the speed that carries a place over a gap: the median of this many steps
+MAX_GAP_S = 0.5             # the speed counts only steps between readings this close: over a longer gap
+                            # the place can land a tile off (2026-12-18, car_20261218_155112: one
+                            # start at 8 % from a stop read 102 cm in 2.8 s, a tile too many)
 SETTLE_S = 1.0              # the car reaches a new command's speed about this late (0.9 s, 2026-12-16)
 
 
@@ -165,7 +168,8 @@ def follow(times: Sequence[float], grids: Sequence[Optional[Grid]], tile: float 
 def speed_table(poses: Sequence[Pose], commands: Sequence[float], settle_s: float = SETTLE_S
                 ) -> Dict[int, Tuple[float, float]]:
     """(cm/s, seconds) per speed command: the forward distance between frames where it was
-    seen, over their time, leaving out settle_s after each change of command."""
+    seen (at most MAX_GAP_S apart), over their time, leaving out settle_s after each change
+    of command."""
     dist: Dict[int, float] = {}
     time: Dict[int, float] = {}
     since, last = poses[0].t if poses else 0.0, None
@@ -174,7 +178,7 @@ def speed_table(poses: Sequence[Pose], commands: Sequence[float], settle_s: floa
             since, last = p.t, None
         if p.y is None:
             continue
-        if last is not None and p.t - since >= settle_s:
+        if last is not None and p.t - since >= settle_s and p.t - last.t <= MAX_GAP_S:
             c = int(round(commands[i]))
             dist[c] = dist.get(c, 0.0) + (p.y - last.y)
             time[c] = time.get(c, 0.0) + (p.t - last.t)
