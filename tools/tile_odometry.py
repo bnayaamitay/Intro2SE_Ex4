@@ -196,6 +196,13 @@ CROSS_AT_CM = 20.0          # a line across the way is timed when it passes this
                             # of where the lines are seen sharply (10-35 cm)
 
 
+MAX_UNSEEN_TILES = 3        # a span of more tiles than this between two timed passings is not counted
+UNSEEN_TOLERANCE = 0.4      # tiles: how far a span's time may be from its count of tiles, measured in
+                            # the command's one-tile time; under 0.5, so 2 and 3 tiles never mix up
+                            # (2026-12-20, car_20261220_100253 at 30 %: 0.81 and 0.78 s for one tile
+                            # in one run, 1.80 s for two with one unseen between in another: 2.3)
+
+
 def crossings(times: Sequence[float], grids: Sequence[Optional[Grid]], at_cm: float = CROSS_AT_CM
               ) -> List[float]:
     """The times lines across the way pass at_cm ahead of the camera, between two readings
@@ -225,7 +232,8 @@ def crossings(times: Sequence[float], grids: Sequence[Optional[Grid]], at_cm: fl
 def speed_by_crossings(cross: Sequence[float], times: Sequence[float], commands: Sequence[float],
                        tile: float = TILE_CM, settle_s: float = SETTLE_S) -> Dict[int, Tuple[float, int]]:
     """(cm/s, tiles timed) per speed command: one tile between two passings in a row, both
-    under the same command and settle_s or more after it was given."""
+    under the same command and settle_s or more after it was given. A span with passings
+    unseen between counts as that many tiles more, when its time agrees."""
     times = np.asarray(times, float)
     starts = [times[0]] + [times[i] for i in range(1, len(times)) if commands[i] != commands[i - 1]]
 
@@ -234,17 +242,29 @@ def speed_by_crossings(cross: Sequence[float], times: Sequence[float], commands:
         start = max(s for s in starts if s <= times[i])
         return commands[i], start
 
-    secs: Dict[int, float] = {}
-    count: Dict[int, int] = {}
-    for a, b in zip(cross, cross[1:]):
-        if math.isnan(a) or math.isnan(b):
-            continue
+    timed = [(i, x) for i, x in enumerate(cross) if not math.isnan(x)]
+    spans = []                                  # (command, seconds, passings unseen between)
+    for (i, a), (j, b) in zip(timed, timed[1:]):
         (ca, sa), (cb, sb) = command_at(a), command_at(b)
         if ca != cb or sa != sb or a - sa < settle_s or ca == 0:
             continue
-        c = int(round(ca))
-        secs[c] = secs.get(c, 0.0) + (b - a)
-        count[c] = count.get(c, 0) + 1
+        spans.append((int(round(ca)), b - a, j - i - 1))
+    one = {c: float(np.median([s for cc, s, k in spans if cc == c and k == 0]))
+           for c in {c for c, _, k in spans if k == 0}}
+    secs: Dict[int, float] = {}
+    count: Dict[int, int] = {}
+    for c, s, k in spans:
+        n = 1
+        if k:
+            # passings unseen between two timed ones (at 30 %, about 60 % of them): the tiles
+            # are counted when the unseen markers and the time agree on how many
+            if c not in one or k + 1 > MAX_UNSEEN_TILES:
+                continue
+            n = k + 1
+            if abs(s / one[c] - n) > UNSEEN_TOLERANCE:
+                continue
+        secs[c] = secs.get(c, 0.0) + s
+        count[c] = count.get(c, 0) + n
     return {c: (count[c] * tile / secs[c], count[c]) for c in secs}
 
 

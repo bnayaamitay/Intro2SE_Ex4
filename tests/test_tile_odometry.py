@@ -140,3 +140,16 @@ def test_a_line_first_seen_past_the_mark_breaks_the_timing():
     timed = [c for c in got if not math.isnan(c)]
     assert len(timed) == 4 and any(math.isnan(c) for c in got)
     assert got.index(timed[-1]) > [i for i, c in enumerate(got) if math.isnan(c)][0]
+
+
+def test_tiles_across_an_unseen_passing_count_when_the_time_agrees():
+    from tools.tile_odometry import speed_by_crossings
+    times = list(np.arange(0, 10, 0.08))
+    cmds = [30] * len(times)
+    nan = float("nan")
+    # 0.8 s a tile: one tile timed, then two with one unseen between, then a span that is
+    # too long for its count (a passing unseen without a marker): left out
+    cross = [2.0, 2.8, nan, 4.4, nan, 7.0]
+    v, n = speed_by_crossings(cross, times, cmds, settle_s=1.0)[30]
+    assert n == 3
+    assert v == pytest.approx(3 * TILE_CM / 2.4)
