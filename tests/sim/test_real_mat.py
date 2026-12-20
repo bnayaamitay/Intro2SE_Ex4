@@ -8,7 +8,8 @@ from sim.track import load_track, tightest_turn_cm
 def test_real_mat_is_real_size():
     t = load_track("real_mat")
     assert tuple(t.sheet_cm) == (100.0, 70.0)
-    # traced: the hand-drawn turns average 10-11 cm but have spots of 6-8 cm; not scaled up
+    # traced: the hand-drawn turns average 10-11 cm but have spots of 6-8 cm; not scaled up. The two
+    # U-turns are half circles of 9.2-9.4 cm: their islands measure about 6 cm (2026-12-15)
     assert 5.0 <= tightest_turn_cm(t) < car_specs.MIN_TURN_RADIUS_CM
 
 
