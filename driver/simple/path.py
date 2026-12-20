@@ -1,83 +1,193 @@
 """
-Stage 2: one path through the center estimates.
+Stage 2: one path along the road.
 
 Coordinates: (lateral cm, + right; forward cm from the camera's ground point), the car's
-frame. The path is a curve lateral = f(forward), fitted to every estimate at once with one
-weight per estimate; estimates farther than outlier_cm from the first fit are dropped and
-the fit is made once more.
+frame. The path is a chain of center points from the car outward, 0.5 cm apart along the
+road. It may bend 90 degrees or more and even come back (a U-turn), which a curve
+lateral = f(forward) cannot (2026-12-20: in the sim that form ran straight off the mat at
+the U-turn, and lost sideways edges past a 90-degree corner).
+
+The chain is built by walking along the road from the car (walk_path): each step looks only
+near where it is going, so the other leg of a U-turn is never mixed in, and each line's inner
+side follows from the walk's heading, also for a line across the view.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, field
 from typing import Optional
 
 import numpy as np
 
 from driver.simple.params import SimpleParams
 
-MIN_SPAN_CM = 1.0       # points closer together than this (forward) do not make a path
+SAMPLE_CM = 0.5         # the chain's spacing
+MIN_LENGTH_CM = 1.0     # a shorter chain is no path
+CURVE_WINDOW_CM = 4.0   # the curvature is the heading change over this much road (2 cm let the walk's
+                        # small wiggles read as corners: board:2001 best lap 24 s -> 21 s, board:2000 first
+                        # exit 12.6 s -> 27 s, 2026-12-20)
+START_BAND_CM = 3.0     # the walk starts at the estimates within this much of the nearest one
+START_AXIS_CM = 4.0     # carried points this near the start give the walk's first heading
 
 
 @dataclass
 class Path:
-    coeffs: np.ndarray              # lateral = np.polyval(coeffs, forward)
-    y0: float                       # forward range of the points it was fitted to
-    y1: float
-    seen0: Optional[float] = None   # forward range of this frame's points among them
-    seen1: Optional[float] = None   # (None: only carried points)
+    xy: np.ndarray                  # (N, 2) center points near to far, SAMPLE_CM apart
+    seen: np.ndarray                # (N,) the points this frame's lines support
+    s: np.ndarray = field(init=False, repr=False)
 
-    def lateral(self, y):
-        return np.polyval(self.coeffs, y)
+    def __post_init__(self):
+        self.xy = np.asarray(self.xy, float).reshape(-1, 2)
+        self.seen = np.asarray(self.seen, bool)
+        seg = np.hypot(*np.diff(self.xy, axis=0).T) if len(self.xy) > 1 else np.zeros(0)
+        self.s = np.concatenate([[0.0], np.cumsum(seg)])
 
-    def curvature(self, y):
-        """Signed curvature (1/cm), + = bends right."""
-        d1 = np.polyval(np.polyder(self.coeffs), y) if len(self.coeffs) > 1 else 0.0
-        d2 = np.polyval(np.polyder(self.coeffs, 2), y) if len(self.coeffs) > 2 else 0.0
-        return d2 / (1.0 + d1 * d1) ** 1.5
+    @classmethod
+    def from_points(cls, xy: np.ndarray, seen: np.ndarray) -> "Path":
+        """The chain through xy (near to far), resampled evenly about SAMPLE_CM apart."""
+        xy, seen = np.asarray(xy, float).reshape(-1, 2), np.asarray(seen, bool)
+        s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(xy, axis=0).T))])
+        n = max(2, int(round(s[-1] / SAMPLE_CM)) + 1)
+        si = np.linspace(0.0, s[-1], n)
+        out = np.stack([np.interp(si, s, xy[:, 0]), np.interp(si, s, xy[:, 1])], axis=1)
+        near = np.clip(np.searchsorted(s, si), 0, len(s) - 1)
+        return cls(out, seen[near])
 
-    def max_abs_curvature(self, lo: float, hi: float) -> float:
-        a, b = max(lo, self.y0), min(hi, self.y1)
+    @property
+    def length(self) -> float:
+        return float(self.s[-1])
+
+    @property
+    def seen_any(self) -> bool:
+        return bool(self.seen.any())
+
+    @property
+    def reach_cm(self) -> float:
+        """How far the path's end is from the camera, along the road."""
+        return float(np.hypot(*self.xy[0]) + self.length)
+
+    def samples(self) -> np.ndarray:
+        return self.xy
+
+    def point_at(self, s: float) -> np.ndarray:
+        s = min(max(s, 0.0), self.length)
+        return np.array([np.interp(s, self.s, self.xy[:, 0]), np.interp(s, self.s, self.xy[:, 1])])
+
+    def heading_at(self, s) -> np.ndarray:
+        """The road's direction (radians: 0 = forward, + = to the right) at s along it."""
+        d = np.gradient(self.xy, axis=0) if len(self.xy) > 1 else np.array([[0.0, 1.0]])
+        h = np.unwrap(np.arctan2(d[:, 0], d[:, 1]))
+        return np.interp(s, self.s, h)
+
+    def curvature_at(self, s) -> np.ndarray:
+        """Signed curvature (1/cm), + = bends right: the heading change over CURVE_WINDOW_CM."""
+        s = np.asarray(s, float)
+        half = min(CURVE_WINDOW_CM, self.length) / 2
+        if half <= 0:
+            return np.zeros_like(s)
+        a = np.clip(s - half, 0.0, self.length - 2 * half)
+        return (self.heading_at(a + 2 * half) - self.heading_at(a)) / (2 * half)
+
+    def max_abs_curvature(self, s0: float, s1: float) -> float:
+        a, b = max(s0, 0.0), min(s1, self.length)
         if b < a:
             return 0.0
-        ys = np.arange(a, b + 1e-9, 0.5)
-        return float(np.max(np.abs(self.curvature(ys))))
+        return float(np.max(np.abs(self.curvature_at(np.arange(a, b + 1e-9, SAMPLE_CM)))))
 
-    def samples(self, step_cm: float = 0.5) -> np.ndarray:
-        """(N, 2) points along the path from y0 to y1, near first."""
-        ys = np.arange(self.y0, self.y1 + 1e-9, step_cm)
-        if len(ys) == 0 or ys[-1] < self.y1 - 1e-9:
-            ys = np.append(ys, self.y1)
-        return np.stack([self.lateral(ys), ys], axis=1)
+    def nearest_s(self, xy: np.ndarray) -> np.ndarray:
+        """Each point's distance along the path to the path point nearest it."""
+        xy = np.asarray(xy, float).reshape(-1, 2)
+        d = (xy[:, None, 0] - self.xy[None, :, 0]) ** 2 + (xy[:, None, 1] - self.xy[None, :, 1]) ** 2
+        return self.s[np.argmin(d, axis=1)]
+
+    def offset(self, xy: np.ndarray) -> np.ndarray:
+        """Each point's signed distance from the path (cm, + = right of the road's direction),
+        to the nearest segment; beyond the path's ends its first and last segments go on
+        straight (a line seen past the end of the carried path is still beside it)."""
+        xy = np.asarray(xy, float).reshape(-1, 2)
+        if len(self.xy) < 2:
+            return xy[:, 0] - self.xy[0, 0]
+        a, b = self.xy[:-1], self.xy[1:]
+        ab = b - a
+        l2 = np.maximum(np.sum(ab * ab, axis=1), 1e-12)
+        ap = xy[:, None, :] - a[None]
+        lo = np.zeros(len(ab)); lo[0] = -np.inf
+        hi = np.ones(len(ab)); hi[-1] = np.inf
+        t = np.clip(np.sum(ap * ab[None], axis=2) / l2[None], lo[None], hi[None])
+        d = ap - t[..., None] * ab[None]
+        k = np.argmin(np.sum(d * d, axis=2), axis=1)
+        i = np.arange(len(xy))
+        cross = ab[k, 1] * ap[i, k, 0] - ab[k, 0] * ap[i, k, 1]     # + = right of a -> b
+        return np.sign(cross) * np.hypot(d[i, k, 0], d[i, k, 1])
 
 
-def _poly(xy: np.ndarray, weight: np.ndarray, sp: SimpleParams) -> Optional[np.ndarray]:
-    y = xy[:, 1]
-    if len(xy) < 3 or y.max() - y.min() < MIN_SPAN_CM:
+def _unit(v: np.ndarray) -> np.ndarray:
+    n = np.linalg.norm(v)
+    return v / n if n > 1e-9 else np.array([0.0, 1.0])
+
+
+def walk_path(points, carried_xy: np.ndarray, carried_w: np.ndarray, sp: SimpleParams) -> Optional[Path]:
+    """The path along the road, walked from the car through this frame's lines (points, typed
+    and with tangents) and the carried points (with their weights). None when there is too
+    little to walk on."""
+    from driver.simple.points import oriented_estimates      # points.py imports this module
+
+    est_f, est_b, line_w = oriented_estimates(points, sp)
+    tangent = points.tangent
+    carried_xy = np.asarray(carried_xy, float).reshape(-1, 2)
+    carried_w = np.asarray(carried_w, float)
+    ok = carried_w > 0
+    carried_xy, carried_w = carried_xy[ok], carried_w[ok]
+    if len(est_f) == 0 and len(carried_xy) == 0:
         return None
-    deg = 2 if y.max() - y.min() >= sp.curve_min_span_cm else 1
-    return np.polyfit(y, xy[:, 0], deg, w=np.sqrt(weight))
 
+    # the start: the estimates (as seen from the car: tangents forward) and carried points
+    # nearest the car
+    first = np.vstack([est_f, carried_xy])
+    first_w = np.concatenate([line_w, carried_w])
+    dist = np.hypot(first[:, 0], first[:, 1])
+    band = dist <= dist.min() + START_BAND_CM
+    pos = np.average(first[band], axis=0, weights=first_w[band] + 1e-9)
+    heading = np.array([0.0, 1.0])
+    if len(carried_xy):
+        near = carried_xy[np.hypot(*(carried_xy - pos).T) <= START_AXIS_CM]
+        if len(near) >= 3:
+            evals, evecs = np.linalg.eigh(np.cov(near.T))
+            axis = evecs[:, np.argmax(evals)]
+            heading = _unit(axis if axis[1] >= 0 else -axis)      # away from the car
 
-def fit_path(xy: np.ndarray, weight: np.ndarray, seen: np.ndarray, sp: SimpleParams) -> Optional[Path]:
-    """The path through the estimates xy (N, 2) with their weights; seen marks this
-    frame's estimates (the others are carried). None when there are too few."""
-    xy, weight, seen = np.asarray(xy, float).reshape(-1, 2), np.asarray(weight, float), np.asarray(seen, bool)
-    ok = weight > 0
-    xy, weight, seen = xy[ok], weight[ok], seen[ok]
-    coeffs = _poly(xy, weight, sp)
-    if coeffs is None:
+    max_turn = sp.step_cm / sp.min_radius_cm
+    chain, seen = [pos.copy()], [False]
+    gap = 0.0
+    for _ in range(int(sp.max_length_cm / sp.step_cm)):
+        ahead = pos + heading * sp.step_cm
+        est = np.where(((tangent @ heading) >= 0)[:, None], est_f, est_b) if len(est_f) else est_f
+        near_l = np.hypot(*(est - ahead).T) <= sp.reach_cm if len(est) else np.zeros(0, bool)
+        near_c = np.hypot(*(carried_xy - ahead).T) <= sp.reach_cm if len(carried_xy) else np.zeros(0, bool)
+        if near_l.any() or near_c.any():
+            target = np.average(np.vstack([est[near_l], carried_xy[near_c]]), axis=0,
+                                weights=np.concatenate([line_w[near_l], carried_w[near_c]]) + 1e-9)
+            want = _unit(target - pos)
+            turn = math.atan2(heading[0] * want[1] - heading[1] * want[0], heading @ want)
+            turn = max(-max_turn, min(max_turn, turn))
+            c, s_ = math.cos(turn), math.sin(turn)
+            heading = _unit(np.array([c * heading[0] - s_ * heading[1], s_ * heading[0] + c * heading[1]]))
+            gap = 0.0
+        else:
+            gap += sp.step_cm
+            if gap >= sp.gap_cm:
+                break
+        pos = pos + heading * sp.step_cm
+        chain.append(pos.copy())
+        seen.append(bool(near_l.any()))
+    keep = len(chain) - int(round(gap / sp.step_cm))          # the unsupported tail goes
+    chain, seen = np.array(chain[:max(keep, 1)]), np.array(seen[:max(keep, 1)])
+    if len(chain) >= 3:                                        # 3-point moving average
+        chain[1:-1] = (chain[:-2] + chain[1:-1] + chain[2:]) / 3
+    if len(chain) < 2 or np.hypot(*(chain[-1] - chain[0])) < MIN_LENGTH_CM:
         return None
-    keep = np.abs(np.polyval(coeffs, xy[:, 1]) - xy[:, 0]) <= sp.outlier_cm
-    xy, weight, seen = xy[keep], weight[keep], seen[keep]
-    coeffs = _poly(xy, weight, sp)
-    if coeffs is None:
-        return None
-    ys = xy[:, 1]
-    seen_ys = ys[seen]
-    return Path(coeffs, float(ys.min()), float(ys.max()),
-                float(seen_ys.min()) if len(seen_ys) else None,
-                float(seen_ys.max()) if len(seen_ys) else None)
+    return Path.from_points(chain, seen)
 
 
 def cm_to_bev(birdseye, xy: np.ndarray) -> np.ndarray:

@@ -27,7 +27,15 @@ class SimpleParams:
     edge_weight: float = 1.0           # fit weight of an edge's center estimate
     dash_weight: float = 1.0           # fit weight of a dash's center estimate
     outlier_cm: float = 3.0            # estimates farther than this from the first fit are dropped
-    curve_min_span_cm: float = 6.0     # points spanning less forward distance fit a straight line
+    curve_min_span_cm: float = 6.0     # width.py: edge points spanning less forward distance fit a straight line
+    step_cm: float = 1.0               # the walk along the road moves this much per step
+    reach_cm: float = 3.0              # ... and takes the center estimates this near its next point
+                                       # (below half the 18 cm between a U-turn's legs on the mat)
+    min_radius_cm: float = 5.0         # ... turning no tighter than this (the mat's tightest center
+                                       # radius is about 6 cm, 2026-12-15)
+    gap_cm: float = 4.0                # ... and stops after this much road without any estimate
+                                       # (about one dash gap)
+    max_length_cm: float = 60.0        # ... or at this length
     # --- stage 3: one memory ---
     memory_cm: float = 30.0            # a carried sample is forgotten after this much driving
     memory_weight: float = 0.5         # weight of a fresh carried sample (falls linearly to 0 at memory_cm)
@@ -35,7 +43,12 @@ class SimpleParams:
     # --- stage 4: control ---
     lookahead_cm: float = 12.0         # distance of the steering point from the camera
     lateral_accel_cm_s2: float = 20.0  # sideways acceleration limit on the path ahead
-    preview_cm: float = 25.0           # how far ahead the curvature counts for the speed
+    far_cm: float = 30.0               # the far point (blue): this far along the road from the camera.
+                                       # The speed keeps the curvature up to it below the limit, so the
+                                       # car slows before a corner, not in it. At the 30 % cap (53 cm/s)
+                                       # the command lands about 0.18 s after its frame, 10 cm; the rest
+                                       # is for coasting down (no brakes). A first value (2026-12-20):
+                                       # tune once the coast-down is measured on the tiles.
     reach_s: float = 0.5               # the car takes at least this long to reach the end of the path
     min_speed: float = 5.0             # % while a path is followed: about 4 cm/s, it crawls (core/car_specs.py
                                        # SPEED_TABLE: the motor breaks free only at 8 %, 20 cm/s)

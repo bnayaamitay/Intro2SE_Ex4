@@ -41,7 +41,9 @@ def test_left_radius_is_wider():
 
 
 def _straight(lateral=0.0, y0=8.0, y1=30.0, seen=(8.0, 30.0)):
-    return Path(np.array([0.0, lateral]), y0, y1, *seen)
+    ys = np.arange(y0, y1 + 1e-9, 0.5)
+    mask = np.zeros(len(ys), bool) if seen[0] is None else (ys >= seen[0] - 1e-9) & (ys <= seen[1] + 1e-9)
+    return Path(np.stack([np.full(len(ys), lateral), ys], axis=1), mask)
 
 
 def _drive(memory, cm):
@@ -60,7 +62,7 @@ def test_memory_ages_and_forgets():
     xy, weight, _ = m.carried()
     assert xy[:, 1].min() == pytest.approx(-2.0)
     assert np.allclose(weight, SP.memory_weight * (1 - 10.0 / SP.memory_cm))
-    assert m.guide().lateral(10.0) == pytest.approx(0.0, abs=1e-6)
+    assert m.guide().offset(np.array([[0.0, 10.0]]))[0] == pytest.approx(0.0, abs=1e-6)
     _drive(m, SP.memory_cm)
     assert m.lost
 

@@ -54,18 +54,31 @@ FULL_ROAD = (0.75, 1.25) # ...: the two edges
 class Points:
     xy: np.ndarray          # (N, 2) cm
     kind: np.ndarray        # (N,) LEFT, RIGHT or DASH
-    tangent: np.ndarray     # (N, 2) unit vectors along the line, forward part >= 0
+    tangent: np.ndarray     # (N, 2) unit vectors along the line: forward part >= 0, or where
+                            # along is True, pointing along the line away from its end nearest the car
+    along: Optional[np.ndarray] = None   # (N,) the tangent's direction along the line is known
 
     @staticmethod
     def empty() -> "Points":
-        return Points(np.zeros((0, 2)), np.zeros(0, np.int8), np.zeros((0, 2)))
+        return Points(np.zeros((0, 2)), np.zeros(0, np.int8), np.zeros((0, 2)), np.zeros(0, bool))
 
 
-def _guide_slope(guide: Optional[Path], forward_cm: float) -> float:
-    """d lateral / d forward of the guide (0 without one)."""
-    if guide is None or len(guide.coeffs) < 2:
-        return 0.0
-    return float(np.polyval(np.polyder(guide.coeffs), forward_cm))
+ORIENT_NEAR_CM = 1.5     # a line point's way along its chain is taken from its neighbors this near
+SLOPE_MAX = 3.0          # a guide slope (d lateral / d forward) is kept within this (72 degrees)
+
+
+def _guide_slopes(guide: Optional[Path], xy: np.ndarray) -> np.ndarray:
+    """d lateral / d forward of the guide at its point nearest each of xy (0 without one)."""
+    xy = np.asarray(xy, float).reshape(-1, 2)
+    if guide is None:
+        return np.zeros(len(xy))
+    return np.clip(np.tan(guide.heading_at(guide.nearest_s(xy))), -SLOPE_MAX, SLOPE_MAX)
+
+
+def _guide_offset(guide: Optional[Path], xy: np.ndarray) -> np.ndarray:
+    """Signed cm across the road from the guide (+ = right); the lateral cm without one."""
+    xy = np.asarray(xy, float).reshape(-1, 2)
+    return guide.offset(xy) if guide is not None else xy[:, 0]
 
 
 def _dash_mask(mask: np.ndarray, valid: np.ndarray, width_px: float, params: Params, birdseye,
@@ -94,7 +107,8 @@ def _dash_mask(mask: np.ndarray, valid: np.ndarray, width_px: float, params: Par
             continue
         evals, evecs = np.linalg.eigh(np.cov(pts.T))
         axis = evecs[:, np.argmax(evals)]                # (dx, drow)
-        road = np.array([-_guide_slope(guide, birdseye.row_to_forward_cm(y + h / 2)), 1.0])
+        mid = bev_to_cm(birdseye, pts.mean(axis=0, keepdims=True))
+        road = np.array([-_guide_slopes(guide, mid)[0], 1.0])
         cos = abs(axis @ road) / np.linalg.norm(road)
         if math.degrees(math.acos(min(1.0, cos))) > p.dash_max_angle_deg:
             continue
@@ -119,7 +133,7 @@ def _near_end_offset(line: np.ndarray, birdseye, guide: Optional[Path]) -> float
     ys, xs = np.nonzero(line)
     near = ys >= ys.max() - NEAR_END_CM * birdseye.px_per_cm
     x, forward = bev_to_cm(birdseye, np.array([[xs[near].mean(), ys[near].mean()]]))[0]
-    return float(x - (guide.lateral(forward) if guide is not None else 0.0))
+    return float(_guide_offset(guide, np.array([[x, forward]]))[0])
 
 
 def _cells(mask: np.ndarray, cell_px: float) -> Tuple[np.ndarray, np.ndarray]:
@@ -167,6 +181,36 @@ def _to_car(birdseye, centers_px: np.ndarray, axis_px: np.ndarray) -> Tuple[np.n
     return xy, t / np.linalg.norm(t, axis=1, keepdims=True)
 
 
+def _orient_along(xy: np.ndarray, tangent: np.ndarray) -> np.ndarray:
+    """The tangents of one line's points turned to point along it, away from its point nearest
+    the car: the points are chained nearest-neighbor from there, and each tangent follows the
+    chain."""
+    n = len(xy)
+    if n < 2:
+        return tangent
+    left = np.ones(n, bool)
+    cur = int(np.argmin(np.hypot(xy[:, 0], xy[:, 1])))
+    order = [cur]
+    left[cur] = False
+    for _ in range(n - 1):
+        d = np.sum((xy - xy[cur]) ** 2, axis=1)
+        d[~left] = np.inf
+        cur = int(np.argmin(d))
+        order.append(cur)
+        left[cur] = False
+    rank = np.empty(n)
+    rank[np.array(order)] = np.arange(n)
+    # the way along the chain at each point: its neighbors later in the chain minus those
+    # earlier (a skipped point visited later does not turn it around)
+    diff = xy[None, :, :] - xy[:, None, :]
+    near = np.sum(diff * diff, axis=2) <= ORIENT_NEAR_CM ** 2
+    later = np.sign(rank[None, :] - rank[:, None]) * near
+    way = np.sum(later[..., None] * diff, axis=1)
+    sign = np.sign(np.sum(tangent * way, axis=1))
+    sign[sign == 0] = 1.0
+    return tangent * sign[:, None]
+
+
 def place_groups(across: np.ndarray) -> List[np.ndarray]:
     """The points' indices split into lines, left to right, by where they lie across the road
     (cm; the lines' slant taken out): sorted, a gap of PLACE_GAP_CM starts a new line. Lines
@@ -179,12 +223,7 @@ def place_groups(across: np.ndarray) -> List[np.ndarray]:
 def _across(xy: np.ndarray, tangent: np.ndarray, guide: Optional[Path]) -> np.ndarray:
     """Each point's place across the road: lateral cm from the guide, less the lines' common
     slant from it (the median of the points' directions)."""
-    if guide is not None:
-        off = xy[:, 0] - guide.lateral(xy[:, 1])
-        guide_slope = (np.polyval(np.polyder(guide.coeffs), xy[:, 1]) if len(guide.coeffs) >= 2
-                       else np.zeros(len(xy)))
-    else:
-        off, guide_slope = xy[:, 0], np.zeros(len(xy))
+    off, guide_slope = _guide_offset(guide, xy), _guide_slopes(guide, xy)
     along = tangent[:, 1] > 0.5
     slope = float(np.median(tangent[along, 0] / tangent[along, 1] - guide_slope[along])) if along.any() else 0.0
     return off - slope * xy[:, 1]
@@ -246,8 +285,8 @@ def _drop_areas(mask: np.ndarray, px_per_cm: float) -> np.ndarray:
 
 
 def find_points(bev: np.ndarray, valid: np.ndarray, params: Params, sp: SimpleParams, birdseye,
-                guide: Optional[Path]) -> Points:
-    mask = _drop_areas(line_mask(bev, valid, params), birdseye.px_per_cm)
+                guide: Optional[Path], surface: Optional[np.ndarray] = None) -> Points:
+    mask = _drop_areas(line_mask(bev, valid, params, surface), birdseye.px_per_cm)
     width_px = sp.road_width_cm * birdseye.px_per_cm
     dashes = _dash_mask(mask, valid, width_px, params, birdseye, guide)
     edges = _long_lines(mask & ~dashes, params.edge_min_len_frac * width_px,
@@ -262,23 +301,35 @@ def find_points(bev: np.ndarray, valid: np.ndarray, params: Params, sp: SimplePa
         centers, axis = _cells(line, cell_px)
         if len(centers):
             xy, t = _to_car(birdseye, centers, axis)
-            parts.append((xy, np.full(len(xy), LEFT if offset < 0 else RIGHT, np.int8), t,
-                          np.full(len(xy), np.inf)))
+            parts.append((xy, np.full(len(xy), LEFT if offset < 0 else RIGHT, np.int8), _orient_along(xy, t),
+                          np.full(len(xy), np.inf), np.ones(len(xy), bool)))
     centers, axis = _cells(dashes, cell_px)
     if len(centers):
         xy, t = _to_car(birdseye, centers, axis)
-        offset = xy[:, 0] - (guide.lateral(xy[:, 1]) if guide is not None else 0.0)
+        offset = _guide_offset(guide, xy)
         keep = np.abs(offset) <= MAX_SIDE_FRAC * sp.road_width_cm    # an edge in pieces is as far as an edge
         parts.append((xy[keep], np.full(int(keep.sum()), DASH, np.int8), t[keep],
-                      _piece_cm(dashes, centers[keep], birdseye)))
+                      _piece_cm(dashes, centers[keep], birdseye), np.zeros(int(keep.sum()), bool)))
     if not parts:
         return Points.empty()
     xy, t = np.vstack([q[0] for q in parts]), np.vstack([q[2] for q in parts])
     kind = _by_place(xy, np.concatenate([q[1] for q in parts]), t,
                      np.concatenate([q[3] for q in parts]), guide, sp.road_width_cm)
-    offset = xy[:, 0] - (guide.lateral(xy[:, 1]) if guide is not None else 0.0)
+    offset = _guide_offset(guide, xy)
     keep = (kind != DASH) | (np.abs(offset) <= sp.road_width_cm / 2)   # a dash is in the road
-    return Points(xy[keep], kind[keep], t[keep])
+    along = np.concatenate([q[4] for q in parts])
+    return Points(xy[keep], kind[keep], t[keep], along[keep])
+
+
+def oriented_estimates(points: Points, sp: SimpleParams) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(forward, backward, weight): each point's center estimate with its tangent as stored and
+    with the tangent turned around. The walk picks one per point by its own heading. A point
+    whose direction along its line is known (an edge, ordered from its near end) keeps its own:
+    an edge across the view past a corner still knows its inner side, where the walk's heading,
+    nearly square to it, would be a coin toss."""
+    xy, weight = center_estimates(points, sp)
+    along = points.along if points.along is not None else np.zeros(len(xy), bool)
+    return xy, np.where(along[:, None], xy, 2 * points.xy - xy), weight
 
 
 def center_estimates(points: Points, sp: SimpleParams) -> Tuple[np.ndarray, np.ndarray]:

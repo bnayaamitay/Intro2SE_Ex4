@@ -2,10 +2,12 @@
 The simple driver: one camera frame in, one command out, through four stages.
 
 1. lines: typed points on the left edge, the right edge and the dashes (points.py);
-2. one path: each point's estimate of the road's center, one weighted fit (path.py), with
-   the road width measured where both edges show (width.py);
+2. one path: a chain of center points walked along the road from the car through each
+   line's estimate of the center (path.py), with the road width measured where both edges
+   show (width.py);
 3. one memory: the path carried between frames, moved by our own commands (memory.py);
-4. control: pure pursuit on the path, the speed from its curvature (control.py).
+4. control: pure pursuit on the path (the red point), the speed from its curvature up to
+   the far point (blue) (control.py).
 When the path is lost and we drove here, the recovery ladder (driver/recovery.py) runs.
 
 Same interface as driver.driver.Driver: step(frame, t) -> DriveResult and forget_motion(cmd).
@@ -25,17 +27,19 @@ from driver.birdseye import BirdsEye
 from driver.controller import steer_to_wheel, travel_cm_s
 from driver.driver import DriveResult
 from driver.lane import Confidence, LaneEstimate
+from driver.lines import surface_color
 from driver.params import Calibration, Params
 from driver.recovery import RecoveryLadder
 from driver.road_view import RoadView
-from driver.simple.control import pursuit_curvature, speed_pct, target_point
+from driver.simple.control import far_point, far_s, pursuit_curvature, speed_pct, target_point
 from driver.simple.memory import PathMemory, move_points
 from driver.simple.params import SimpleParams
-from driver.simple.path import Path, cm_to_bev, fit_path
-from driver.simple.points import DASH, LEFT, RIGHT, Points, center_estimates, find_points
+from driver.simple.path import Path, cm_to_bev, walk_path
+from driver.simple.points import DASH, LEFT, RIGHT, Points, center_estimates, find_points, oriented_estimates
 from driver.simple.width import RoadWidth, measure_width
 
 KIND_NAMES = ((LEFT, "left"), (RIGHT, "right"), (DASH, "dash"))
+SURFACE_RATE = 0.2      # how fast the kept road color follows the view's sample
 SIDE_MIN_CM = 1.0       # the last path's far end this far to one side tells the road's side
 
 
@@ -53,6 +57,7 @@ class SimpleDriver:
         self._last_path: Optional[Path] = None
         self._last_forward_wheel = float(WHEEL_CENTER)
         self.last_points = Points.empty()
+        self._surface: Optional[np.ndarray] = None       # the road color, kept between frames
 
     def set_calibration(self, calibration: Calibration) -> None:
         """A new camera calibration (the lens, the mount): the bird's-eye view is rebuilt, and
@@ -87,21 +92,33 @@ class SimpleDriver:
 
         sp = self._sp_now()                     # this frame works with the width kept so far
         self.memory.advance(self.last, dt)                                    # stage 3
-        points = find_points(bev, valid, self.params, sp, self.birdseye, self.memory.guide())   # 1
+        points = find_points(bev, valid, self.params, sp, self.birdseye, self.memory.guide(),   # 1
+                             self._road_color(bev, valid))
         self.last_points = points                                             # for tests and tools
         self.width.update(measure_width(points, sp))                          # counts from the next frame
         est, weight = center_estimates(points, sp)                            # stage 2
-        cxy, cweight, cseen = self.memory.carried()
-        path = fit_path(np.vstack([est, cxy]), np.concatenate([weight, cweight]),
-                        np.concatenate([np.ones(len(est), bool), cseen]), sp)
+        cxy, cweight, _ = self.memory.carried()
+        path = walk_path(points, cxy, cweight, sp)
         self.memory.store(path)
-        seen = path is not None and path.seen0 is not None
+        seen = path is not None and path.seen_any
 
         cmd, state, target = self._command(path, seen, t)                     # stage 4 / ladder
         self.last = cmd
         if path is not None:
             self._last_path = path
         return self._result(cmd, state, path, points, est, target, bev, w, h, sp)
+
+    def _road_color(self, bev: np.ndarray, valid: np.ndarray) -> np.ndarray:
+        """The road color, kept between frames: this view's sample counts only when it is near
+        the kept one (within half the line threshold), and then moves it a little. Past a
+        corner at the mat's edge the sample patch shows the floor (sim real_mat, 2026-12-20):
+        taken as the road, the whole mat looked like line and no line was found."""
+        seen = surface_color(bev, valid, self.params)
+        kept = self._surface
+        if kept is None or np.abs(seen - kept).mean() <= self.params.line_diff_threshold / 2:
+            kept = seen if kept is None else (1 - SURFACE_RATE) * kept + SURFACE_RATE * seen
+        self._surface = kept
+        return kept
 
     def _sp_now(self) -> SimpleParams:
         return dataclasses.replace(self.sp, road_width_cm=self.width.value)
@@ -111,7 +128,7 @@ class SimpleDriver:
 
     def _road_side(self) -> int:
         if self._last_path is not None:
-            far = float(self._last_path.lateral(self._last_path.y1))
+            far = float(self._last_path.xy[-1, 0])
             if abs(far) >= SIDE_MIN_CM:
                 return 1 if far > 0 else -1
         if abs(self._last_forward_wheel - WHEEL_CENTER) >= 0.5:
@@ -159,13 +176,12 @@ class SimpleDriver:
         seen = np.zeros(0, bool)
         if path is not None:
             s = path.samples()
-            s = s[s[:, 1] >= self.birdseye.near_cm]                 # in the bird's-eye view
-            slope = np.polyval(np.polyder(path.coeffs), s[:, 1]) if len(path.coeffs) > 1 else np.zeros(len(s))
-            normal = np.stack([np.ones(len(s)), -slope], axis=1) / np.hypot(1.0, slope)[:, None]   # to the right
+            tangent = np.gradient(s, axis=0) if len(s) > 1 else np.array([[0.0, 1.0]])
+            tangent /= np.maximum(np.linalg.norm(tangent, axis=1, keepdims=True), 1e-9)
+            normal = np.stack([tangent[:, 1], -tangent[:, 0]], axis=1)    # to the right
             half = normal * sp.road_width_cm / 2
-            left, right = s - half, s + half
-            seen = np.zeros(len(s), bool) if path.seen0 is None else \
-                (s[:, 1] >= path.seen0 - 1e-9) & (s[:, 1] <= path.seen1 + 1e-9)
+            show = s[:, 1] >= self.birdseye.near_cm                       # in the bird's-eye view
+            left, right, seen = (s - half)[show], (s + half)[show], path.seen[show]
         pts = {name: points.xy[points.kind == kind] for kind, name in KIND_NAMES}
         bev = RoadView(cm_to_bev(self.birdseye, left) if len(left) else none,
                        cm_to_bev(self.birdseye, right) if len(right) else none, seen,
@@ -176,9 +192,10 @@ class SimpleDriver:
 
     def _confidence(self, path: Optional[Path], points: Points, est: np.ndarray, sp: SimpleParams) -> Confidence:
         """From this frame's points that agree with the path (the old drivers' names)."""
-        if path is None or path.seen0 is None or len(est) == 0:
+        if path is None or not path.seen_any or len(est) == 0:
             return Confidence.LOST
-        used = np.abs(path.lateral(est[:, 1]) - est[:, 0]) <= sp.outlier_cm
+        fwd, back, _ = oriented_estimates(points, sp)                   # either inner side
+        used = np.minimum(np.abs(path.offset(fwd)), np.abs(path.offset(back))) <= sp.outlier_cm
         kinds = set(points.kind[used].tolist())
         if {LEFT, RIGHT} <= kinds:
             return Confidence.BOTH_EDGES
@@ -191,14 +208,16 @@ class SimpleDriver:
         image, bev_view = self._views(path, points, state, w, h, sp)
         confidence = self._confidence(path, points, est, sp)
         center_image = center_bev = np.zeros((0, 2))
-        target_image = target_cm = offset = None
+        target_image = target_cm = offset = far_image = None
         curvature = 0.0
         if path is not None:
             s = path.samples()
             s = s[s[:, 1] >= self.birdseye.near_cm]
             center_bev = cm_to_bev(self.birdseye, s) if len(s) else center_bev
             center_image = self._inside(self._to_frame(s, w, h), w, h)
-            curvature = path.max_abs_curvature(0.0, self.sp.preview_cm)
+            curvature = path.max_abs_curvature(0.0, far_s(path, self.sp.far_cm))
+            far = self._inside(self._to_frame(far_point(path, self.sp.far_cm)[None], w, h), w, h)
+            far_image = (float(far[0, 0]), float(far[0, 1])) if len(far) else None
         if target is not None:
             k, target_cm = target
             drawn = path.samples()[k:k + 1]                      # the same point, not moved ahead
@@ -206,7 +225,8 @@ class SimpleDriver:
             target_image = (float(inside[0, 0]), float(inside[0, 1])) if len(inside) else None
             offset = target_cm[0] / (self.params.bev_width_cm / 2)
         lane = LaneEstimate(center_bev, confidence, offset, target_cm, curvature, sp.road_width_cm)
-        return DriveResult(cmd, center_image, offset, confidence, bev, lane, target_image, image, bev_view)
+        return DriveResult(cmd, center_image, offset, confidence, bev, lane, target_image, image, bev_view,
+                           far_image)
 
     @staticmethod
     def _inside(px: np.ndarray, w: int, h: int) -> np.ndarray:

@@ -12,6 +12,7 @@ from driver.lane import Confidence
 from driver.params import Params
 from driver.simple.driver import SimpleDriver
 from driver.simple.params import SimpleParams
+from driver.simple.points import LEFT
 from tests.synth import STYLES, make_bev, render_frame
 
 P = Params()
@@ -153,7 +154,8 @@ def test_a_turn_after_a_straight_steers_into_it(r):
     """The memory still holds the straight road before the turn."""
     from driver.simple.path import Path
     d = SimpleDriver(P, "car")
-    d.memory.store(Path(np.array([0.0, 0.0]), 6.5, 30.0, 6.5, 30.0))
+    ys = np.arange(6.5, 30.0 + 1e-9, 0.5)
+    d.memory.store(Path(np.stack([np.zeros(len(ys)), ys], axis=1), np.ones(len(ys), bool)))
     cmd = d.step(_arc_frame(r), 0.0).command
     assert cmd.wheel == pytest.approx(_wheel_for_radius(r), abs=15)
 
@@ -182,7 +184,7 @@ def test_a_learned_width_centers_one_edge():
     d = SimpleDriver(P, "car")
     drive(d, frame(width_cm=16.0, dashes=False), n=30)
     d.step(frame(width_cm=16.0, edges=("left",), dashes=False), 30 * DT)
-    assert abs(d._last_path.lateral(12.0)) <= 1.0
+    assert abs(d._last_path.offset(np.array([[0.0, 12.0]]))[0]) <= 1.0
 
 
 def test_width_stays_without_both_edges():
@@ -227,3 +229,38 @@ def test_a_new_calibration_forgets_the_measured_width():
     assert d.width.value == pytest.approx(9.0)
     d.set_calibration(Params().calibration("car"))       # widths seen through the old view
     assert d.width.value == pytest.approx(d.sp.road_width_cm)
+
+
+# --- the path along the road and the far point -----------------------------------------------
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_a_corner_ahead_turns_toward_it_and_shows_the_far_point(side):
+    from driver.overlay import FAR_DOT, draw_center
+    from tests.synth import corner_chain, make_bev_chain
+    chain = corner_chain(radius_cm=7.0, angle_deg=90.0, side=side, start_cm=12.0)
+    img = render_frame(make_bev_chain(P, chain, style="dark"), BE)
+    r = SimpleDriver(P, "car").step(img, 0.0)
+    assert np.sign(r.command.wheel - 50) == side
+    assert r.command.speed < SimpleParams().max_speed         # the far point sees the corner
+    assert r.far_image is not None
+    drawn = draw_center(img, r)
+    x, y = (int(round(v)) for v in r.far_image)
+    assert tuple(drawn[y, x]) == FAR_DOT
+
+
+def test_the_road_color_holds_when_the_view_bottom_shows_the_floor():
+    """Past a corner at the mat's edge the bottom middle of the view, where the road color is
+    taken, shows the floor (sim real_mat, 2026-12-20): the whole mat then differed from that
+    'road' and no line was found there. The color kept from earlier frames still finds the
+    left edge along its whole length."""
+    bev = make_bev(P, style="white", width_cm=12.0, line_cm=0.6, outside="surface", center_cm=lambda f: -4.0)
+    floor = bev.copy()
+    rows = int(round(BE.height_px * P.surface_patch_frac)) + 4
+    floor[-rows:, BE.width_px * 3 // 8 - 2:] = (128, 128, 128)       # floor over the color patch, near
+    d = SimpleDriver(P, "car")
+    drive(d, render_frame(bev, BE), n=5)
+    d.step(render_frame(floor, BE), 5 * DT)
+    fresh = SimpleDriver(P, "car")
+    fresh.step(render_frame(floor, BE), 0.0)
+    kept_left = (d.last_points.kind == LEFT).sum()
+    assert kept_left > 2 * (fresh.last_points.kind == LEFT).sum()      # a fresh driver sees little of it

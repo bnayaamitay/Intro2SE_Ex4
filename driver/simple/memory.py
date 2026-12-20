@@ -20,10 +20,9 @@ from core.controls import Command
 from driver.controller import travel_cm_s
 from driver.params import Params
 from driver.simple.params import SimpleParams
-from driver.simple.path import Path, fit_path
+from driver.simple.path import Path, walk_path
 
 STRAIGHT_DEG = 0.1      # front wheels within this angle drive straight
-SAMPLE_CM = 0.5
 
 
 def move_points(xy: np.ndarray, wheel: float, distance_cm: float, params: Params) -> np.ndarray:
@@ -73,16 +72,23 @@ class PathMemory:
         return self.xy.copy(), weight, np.zeros(len(self.xy), bool)
 
     def guide(self) -> Optional[Path]:
-        """The carried path alone (None when there is too little of it)."""
-        xy, weight, seen = self.carried()
-        return fit_path(xy, weight, seen, self.sp)
+        """The carried path alone, walked from the car (None when there is too little of it)."""
+        from driver.simple.points import Points             # points.py imports path.py, as we do
+        xy, weight, _ = self.carried()
+        return walk_path(Points.empty(), xy, weight, self.sp)
 
     def store(self, path: Optional[Path]) -> None:
-        """Keep the path where this frame saw it (age 0), and the old samples elsewhere."""
-        if path is None or path.seen0 is None:
+        """Keep the path where this frame saw it (age 0), and the old samples elsewhere: a
+        carried sample within half a road width of a newly seen point gives way to it. (Within
+        1 cm only, copies of the path from past frames, 1-3 cm apart after the motion's error,
+        piled up in the sim and led the walk off the mat, 2026-12-20.)"""
+        if path is None or not path.seen_any:
             return
-        ys = np.arange(path.seen0, path.seen1 + 1e-9, SAMPLE_CM)
-        new = np.stack([path.lateral(ys), ys], axis=1)
-        outside = (self.xy[:, 1] < path.seen0) | (self.xy[:, 1] > path.seen1)
+        new = path.xy[path.seen]
+        if len(self.xy):
+            d2 = (self.xy[:, None, 0] - new[None, :, 0]) ** 2 + (self.xy[:, None, 1] - new[None, :, 1]) ** 2
+            outside = d2.min(axis=1) > (self.sp.road_width_cm / 2) ** 2
+        else:
+            outside = np.zeros(0, bool)
         self.xy = np.vstack([new, self.xy[outside]])
         self.age_cm = np.concatenate([np.zeros(len(new)), self.age_cm[outside]])

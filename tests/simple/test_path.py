@@ -1,4 +1,4 @@
-"""Stage 2: one path fitted through the center estimates."""
+"""Stage 2: one path along the road, a chain of center points built by walking from the car."""
 
 import math
 
@@ -8,87 +8,124 @@ import pytest
 from driver.birdseye import BirdsEye
 from driver.params import Params
 from driver.simple.params import SimpleParams
-from driver.simple.path import bev_to_cm, cm_to_bev, fit_path
+from driver.simple.path import Path, bev_to_cm, cm_to_bev, walk_path
+from driver.simple.points import LEFT, Points, find_points
+from tests.synth import corner_chain, make_bev_chain, straight_chain
 
+P = Params()
 SP = SimpleParams()
+BE = BirdsEye(P, P.calibration("car"))
+NONE = np.zeros((0, 2))
 
 
-def _fit(xy, seen=None, weight=None):
-    xy = np.asarray(xy, float)
-    n = len(xy)
-    weight = np.ones(n) if weight is None else weight
-    seen = np.ones(n, bool) if seen is None else seen
-    return fit_path(xy, weight, seen, SP)
+def _circle(r, a1=math.pi, n=200):
+    a = np.linspace(0, a1, n)
+    return np.stack([r - r * np.cos(a), 10 + r * np.sin(a)], axis=1)
 
 
-def _line(lateral, f0, f1, n=30):
-    ys = np.linspace(f0, f1, n)
-    return np.stack([np.full(n, lateral), ys], axis=1)
+# --- the chain ---------------------------------------------------------------------------------
+
+def test_a_chain_is_resampled_along_its_length():
+    path = Path.from_points(np.array([[0.0, 6.0], [0.0, 10.0], [3.0, 14.0]]), np.ones(3, bool))
+    assert path.length == pytest.approx(9.0, abs=0.01)
+    assert np.allclose(np.hypot(*np.diff(path.samples(), axis=0).T), path.length / (len(path.samples()) - 1))
+    assert path.point_at(4.0) == pytest.approx([0.0, 10.0], abs=0.01)
+    assert path.point_at(100.0) == pytest.approx([3.0, 14.0])
 
 
-def test_fit_a_straight_line():
-    path = _fit(_line(2.0, 8, 30))
-    assert path.lateral(20) == pytest.approx(2.0, abs=0.05)
-    assert path.curvature(20) == pytest.approx(0.0, abs=1e-3)
+def test_heading_and_curvature_of_a_circle():
+    path = Path.from_points(_circle(10.0), np.ones(200, bool))
+    assert path.heading_at(0.0) == pytest.approx(0.0, abs=0.05)              # forward
+    assert path.heading_at(10 * math.pi / 2) == pytest.approx(math.pi / 2, abs=0.05)   # right
+    assert path.curvature_at(10.0) == pytest.approx(0.1, rel=0.15)           # + = bends right
+    assert path.max_abs_curvature(0.0, 30.0) == pytest.approx(0.1, rel=0.15)
+    left = Path.from_points(_circle(10.0) * [-1, 1], np.ones(200, bool))
+    assert left.curvature_at(10.0) == pytest.approx(-0.1, rel=0.15)
 
 
-def test_fit_a_circle():
-    ys = np.linspace(8, 25, 30)
-    xs = 40 - np.sqrt(40 ** 2 - ys ** 2)
-    path = _fit(np.stack([xs, ys], axis=1))
-    assert path.curvature(15) == pytest.approx(1 / 40, rel=0.15)
-    # a quadratic in forward distance overstates a circle's curvature near the car (up to
-    # about 30 % here): the speed errs slow, never fast
-    assert 1 / 40 <= path.max_abs_curvature(0, 30) <= 1.35 / 40
+def test_offset_is_signed_by_the_paths_direction():
+    path = Path.from_points(_circle(9.0), np.ones(200, bool))           # a right U-turn
+    # right of the first leg; the leg that comes back runs toward the car, so its right is
+    # toward the U's inside
+    assert path.offset(np.array([[2.0, 10.0], [16.0, 10.5], [20.0, 10.5]])) == pytest.approx([2.0, 2.0, -2.0], abs=0.2)
 
 
-def test_outliers_are_dropped_once():
-    xy = np.vstack([_line(2.0, 8, 30), [[9.0, 12.0], [9.0, 18.0], [9.0, 24.0]]])
-    assert _fit(xy).lateral(20) == pytest.approx(2.0, abs=0.1)
-
-
-def test_short_span_fits_a_line():
-    ys = np.linspace(8, 12, 10)
-    path = _fit(np.stack([0.05 * ys ** 2, ys], axis=1))
-    assert len(path.coeffs) == 2
-
-
-def test_too_few_points_is_none():
-    assert _fit([[0.0, 8.0], [0.0, 20.0]]) is None
-
-
-def test_seen_range():
-    xy = np.vstack([_line(0.0, 8, 15, 10), _line(0.0, 16, 30, 10)])
-    seen = np.r_[np.ones(10, bool), np.zeros(10, bool)]
-    path = _fit(xy, seen)
-    assert path.seen0 == pytest.approx(8) and path.seen1 == pytest.approx(15)
-    assert path.y0 == pytest.approx(8) and path.y1 == pytest.approx(30)
-    assert _fit(xy, np.zeros(20, bool)).seen0 is None
-
-
-def test_samples_go_near_to_far():
-    path = _fit(_line(1.0, 8, 30))
-    s = path.samples(0.5)
-    assert s[0, 1] == pytest.approx(8) and s[-1, 1] == pytest.approx(30)
-    assert np.all(np.diff(s[:, 1]) > 0) and np.allclose(s[:, 0], 1.0, atol=0.05)
-
-
-def test_fit_keeps_the_near_part_of_a_hairpin():
-    """A right hairpin of radius 9 cm: straight to forward 12, then a half circle that comes
-    back toward the car. A path lateral = f(forward) cannot hold both legs: it must keep the
-    near one."""
-    straight = _line(0.0, 6, 12, 13)
-    a = np.linspace(0, math.pi, 40)
-    turn = np.stack([9 - 9 * np.cos(a), 12 + 9 * np.sin(a)], axis=1)
-    path = _fit(np.vstack([straight, turn]))
-    assert path is not None
-    assert path.lateral(10) == pytest.approx(0.0, abs=1.5)
+def test_seen_and_reach():
+    xy = np.stack([np.zeros(21), np.linspace(6, 26, 21)], axis=1)
+    path = Path.from_points(xy, np.r_[np.ones(10, bool), np.zeros(11, bool)])
+    assert path.seen_any and path.seen[0] and not path.seen[-1]
+    assert path.reach_cm == pytest.approx(26.0, abs=0.01)
+    assert not Path.from_points(xy, np.zeros(21, bool)).seen_any
 
 
 def test_cm_bev_round_trip():
-    p = Params()
-    be = BirdsEye(p, p.calibration("car"))
     xy = np.array([[0.0, 10.0], [-5.0, 20.0], [7.5, 33.0]])
-    assert np.allclose(bev_to_cm(be, cm_to_bev(be, xy)), xy)
-    px = cm_to_bev(be, np.array([[0.0, p.bev_near_cm]]))
-    assert px[0] == pytest.approx([be.width_px / 2, be.height_px])
+    assert np.allclose(bev_to_cm(BE, cm_to_bev(BE, xy)), xy)
+    px = cm_to_bev(BE, np.array([[0.0, P.bev_near_cm]]))
+    assert px[0] == pytest.approx([BE.width_px / 2, BE.height_px])
+
+
+# --- the walk ----------------------------------------------------------------------------------
+
+def _walk(chain, carried=NONE, carried_w=None, **kw):
+    bev = make_bev_chain(P, chain, **kw)
+    pts = find_points(bev, BE.valid.copy(), P, SP, BE, None)
+    w = np.ones(len(carried)) if carried_w is None else carried_w
+    return walk_path(pts, carried, w, SP), pts
+
+
+def _error(path, chain, along_cm):
+    """The largest distance of the path's points from the true center, over its first along_cm."""
+    s = path.samples()
+    s = s[: int(along_cm / 0.5) + 1]
+    d = np.hypot(s[:, None, 0] - chain[None, :, 0], s[:, None, 1] - chain[None, :, 1]).min(axis=1)
+    return float(d.max())
+
+
+def test_walk_a_straight_road():
+    chain = straight_chain(1.0)
+    path, _ = _walk(chain)
+    assert path.length >= 30
+    assert _error(path, chain, 30) <= 1.0
+    assert path.seen_any
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_walk_around_a_90_degree_corner(side):
+    chain = corner_chain(radius_cm=7.0, angle_deg=90.0, side=side, start_cm=14.0)
+    path, _ = _walk(chain)
+    assert path.length >= 22
+    assert _error(path, chain, 22) <= 1.5
+    assert abs(path.heading_at(path.length - 3.0) - side * math.pi / 2) <= math.radians(25)
+
+
+def test_walk_a_u_turn_without_joining_the_other_leg():
+    chain = corner_chain(radius_cm=9.0, angle_deg=180.0, side=1, start_cm=12.0)
+    path, _ = _walk(chain)
+    assert path.length >= 30                       # around the U, past its top
+    assert _error(path, chain, 30) <= 1.5
+    # it never jumps across to the leg that comes back (18 cm to the right)
+    first_leg = path.samples()[path.s < 6.0]
+    assert np.all(np.abs(first_leg[:, 0]) < 1.5)
+
+
+def test_a_sideways_edge_beyond_a_corner_points_to_the_road():
+    """Past a right corner the outer (left) edge runs across the view. Its estimates must land
+    on the road's side of it, which the walk's heading tells."""
+    chain = corner_chain(radius_cm=7.0, angle_deg=90.0, side=1, start_cm=14.0)
+    path, pts = _walk(chain)
+    across = (pts.kind == LEFT) & (np.abs(pts.tangent[:, 0]) > 0.9) & (pts.xy[:, 0] > 9.0)
+    assert across.any()
+    # the outer edge lies left of the road, so left of the path (offset < 0), half a road away
+    assert np.median(path.offset(pts.xy[across])) == pytest.approx(-SP.road_width_cm / 2, abs=1.5)
+
+
+def test_carried_points_alone_make_a_path():
+    carried = straight_chain(-2.0, 6.0, 30.0)
+    path = walk_path(Points.empty(), carried, np.ones(len(carried)), SP)
+    assert path is not None and not path.seen_any
+    assert _error(path, carried, 20) <= 0.5
+
+
+def test_nothing_gives_no_path():
+    assert walk_path(Points.empty(), NONE, np.zeros(0), SP) is None

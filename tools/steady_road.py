@@ -88,10 +88,10 @@ def measure(track: str, frames: int, sim_overrides: Dict, simple_overrides: Dict
         start = int(BEHIND_CM / STEP_CM)                   # not the samples behind the car
         for f in AHEAD_CM:
             ahead = np.flatnonzero(truth[start:, 1] >= f)  # the first crossing: not a hairpin's far branch
-            if path is None or path.y0 > f or path.y1 < f or not len(ahead):
+            if path is None or path.xy[:, 1].min() > f or path.xy[:, 1].max() < f or not len(ahead):
                 errs[f].append(math.nan)
-            else:
-                errs[f].append(float(path.lateral(f)) - truth[start + ahead[0], 0])
+            else:                                          # + = the path lies right of the truth
+                errs[f].append(-float(path.offset(truth[start + ahead[0]][None])[0]))
     out: Dict[str, float] = {}
     for f in AHEAD_CM:
         e = np.array(errs[f])

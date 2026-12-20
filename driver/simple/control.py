@@ -3,9 +3,9 @@ Stage 4: from the path to the wheel and the speed.
 
 Steering: pure pursuit toward the point of the path lookahead_cm from the camera
 (driver.controller.steer_to_wheel, with the measured full lock per side).
-Speed: the highest that keeps the sideways acceleration on the path ahead (up to
-preview_cm) below lateral_accel_cm_s2, and that takes at least reach_s to reach the end of
-the path; between min_speed and max_speed. The pursuit arc to the target counts as path
+Speed: the highest that keeps the sideways acceleration on the path up to the far point
+(far_cm along the road, drawn blue) below lateral_accel_cm_s2, and that takes at least
+reach_s to reach the end of the path; between min_speed and max_speed. The pursuit arc to the target counts as path
 ahead too: a short fit can be straight while the car still drives a tight arc.
 """
 
@@ -55,9 +55,19 @@ def pursuit_curvature(target_cm: Tuple[float, float], params: Params) -> float:
     return 0.0 if d2 <= 0 else abs(2.0 * x) / d2
 
 
+def far_s(path: Path, far_cm: float) -> float:
+    """Distance along the path from its start to the far point: far_cm along the road from
+    the camera, or the path's end."""
+    return float(min(max(far_cm - np.hypot(*path.xy[0]), 0.0), path.length))
+
+
+def far_point(path: Path, far_cm: float) -> np.ndarray:
+    return path.point_at(far_s(path, far_cm))
+
+
 def speed_pct(path: Path, sp: SimpleParams, arc_kappa: float = 0.0) -> float:
-    kappa = max(path.max_abs_curvature(0.0, sp.preview_cm), arc_kappa)
-    v = path.y1 / sp.reach_s
+    kappa = max(path.max_abs_curvature(0.0, far_s(path, sp.far_cm)), arc_kappa)
+    v = path.reach_cm / sp.reach_s
     if kappa > FLAT:
         v = min(v, math.sqrt(sp.lateral_accel_cm_s2 / kappa))
     return float(min(sp.max_speed, max(sp.min_speed, pct_for_speed(v))))

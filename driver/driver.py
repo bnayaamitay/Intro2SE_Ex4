@@ -32,6 +32,7 @@ class DriveResult:
     target_image: Optional[Tuple[float, float]] = None   # steering point in the frame's pixels
     road: Optional[RoadView] = None        # the road the driver believes in, the frame's pixels
     road_bev: Optional[RoadView] = None    # ... and in the bird's-eye view
+    far_image: Optional[Tuple[float, float]] = None      # the far point that sets the speed (simple driver)
 
 
 class Driver:

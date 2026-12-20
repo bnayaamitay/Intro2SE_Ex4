@@ -32,7 +32,7 @@ def _points(bev, sp=SP, guide=None):
 
 def _guide(center):
     ys = np.linspace(P.bev_near_cm, 40, 60)
-    return Path(np.polyfit(ys, [center(y) for y in ys], 2), float(ys[0]), float(ys[-1]))
+    return Path.from_points(np.stack([[center(y) for y in ys], ys], axis=1), np.ones(len(ys), bool))
 
 
 def _right_curve(f):
