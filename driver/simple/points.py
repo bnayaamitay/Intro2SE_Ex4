@@ -63,8 +63,10 @@ class Points:
         return Points(np.zeros((0, 2)), np.zeros(0, np.int8), np.zeros((0, 2)), np.zeros(0, bool))
 
 
-ORIENT_NEAR_CM = 1.5     # a line point's way along its chain is taken from its neighbors this near
-SLOPE_MAX = 3.0          # a guide slope (d lateral / d forward) is kept within this (72 degrees)
+ORIENT_NEAR_CM = 1.5     # a line point's way along its line is taken from its neighbors this near
+LINK_CM = 1.0            # line points this near are linked (they are 0.5 cm apart, in cells)
+SLOPE_MAX = 3.0          # a guide slope (d lateral / d forward) is kept within this (72 degrees):
+                         # a guide running across the view has no useful slope, and tan grows without bound
 
 
 def _guide_slopes(guide: Optional[Path], xy: np.ndarray) -> np.ndarray:
@@ -181,34 +183,51 @@ def _to_car(birdseye, centers_px: np.ndarray, axis_px: np.ndarray) -> Tuple[np.n
     return xy, t / np.linalg.norm(t, axis=1, keepdims=True)
 
 
-def _orient_along(xy: np.ndarray, tangent: np.ndarray) -> np.ndarray:
-    """The tangents of one line's points turned to point along it, away from its point nearest
-    the car: the points are chained nearest-neighbor from there, and each tangent follows the
-    chain."""
+def _hops(near: np.ndarray, start: int) -> np.ndarray:
+    """Hops from start through the neighbor graph near (N x N bool); inf where unreached."""
+    dist = np.full(len(near), np.inf)
+    dist[start] = 0
+    front = np.zeros(len(near), bool)
+    front[start] = True
+    k = 0
+    while front.any():
+        k += 1
+        front = near[front].any(axis=0) & np.isinf(dist)
+        dist[front] = k
+    return dist
+
+
+def _orient_along(xy: np.ndarray, tangent: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """(tangents, known): the tangents of one line's points turned to point along it, away from
+    its end nearer the car, and where that is known. The ends are the points farthest in hops
+    through neighboring points (the point nearest the car may be the middle of a line across
+    the view, and a greedy chain skips points and comes back to them: both turned half a line
+    around, review 2026-12-20). Points not linked to that end keep their tangent."""
     n = len(xy)
     if n < 2:
-        return tangent
-    left = np.ones(n, bool)
-    cur = int(np.argmin(np.hypot(xy[:, 0], xy[:, 1])))
-    order = [cur]
-    left[cur] = False
-    for _ in range(n - 1):
-        d = np.sum((xy - xy[cur]) ** 2, axis=1)
-        d[~left] = np.inf
-        cur = int(np.argmin(d))
-        order.append(cur)
-        left[cur] = False
-    rank = np.empty(n)
-    rank[np.array(order)] = np.arange(n)
-    # the way along the chain at each point: its neighbors later in the chain minus those
-    # earlier (a skipped point visited later does not turn it around)
+        return tangent, np.zeros(n, bool)
     diff = xy[None, :, :] - xy[:, None, :]
-    near = np.sum(diff * diff, axis=2) <= ORIENT_NEAR_CM ** 2
-    later = np.sign(rank[None, :] - rank[:, None]) * near
+    d2 = np.sum(diff * diff, axis=2)
+    near = d2 <= LINK_CM ** 2
+    np.fill_diagonal(near, False)
+    def far_end(start: int) -> Tuple[int, np.ndarray]:
+        hops = _hops(near, start)
+        top = np.flatnonzero(hops == np.max(np.where(np.isfinite(hops), hops, -1)))
+        return int(top[np.argmax(d2[start, top])]), hops     # of the farthest in hops, the farthest
+
+    e1, _ = far_end(int(np.argmin(np.hypot(xy[:, 0], xy[:, 1]))))
+    e2, h1 = far_end(e1)
+    rank = h1 if np.hypot(*xy[e1]) <= np.hypot(*xy[e2]) else _hops(near, e2)
+    known = np.isfinite(rank)
+    # the way along the line at each point: its neighbors farther along minus those nearer
+    close = d2 <= ORIENT_NEAR_CM ** 2
+    r = np.where(known, rank, 0.0)
+    later = np.sign(r[None, :] - r[:, None]) * close * (known[None, :] & known[:, None])
     way = np.sum(later[..., None] * diff, axis=1)
     sign = np.sign(np.sum(tangent * way, axis=1))
     sign[sign == 0] = 1.0
-    return tangent * sign[:, None]
+    sign[~known] = 1.0
+    return tangent * sign[:, None], known & (np.abs(np.sum(tangent * way, axis=1)) > 0)
 
 
 def place_groups(across: np.ndarray) -> List[np.ndarray]:
@@ -301,8 +320,9 @@ def find_points(bev: np.ndarray, valid: np.ndarray, params: Params, sp: SimplePa
         centers, axis = _cells(line, cell_px)
         if len(centers):
             xy, t = _to_car(birdseye, centers, axis)
-            parts.append((xy, np.full(len(xy), LEFT if offset < 0 else RIGHT, np.int8), _orient_along(xy, t),
-                          np.full(len(xy), np.inf), np.ones(len(xy), bool)))
+            t, known = _orient_along(xy, t)
+            parts.append((xy, np.full(len(xy), LEFT if offset < 0 else RIGHT, np.int8), t,
+                          np.full(len(xy), np.inf), known))
     centers, axis = _cells(dashes, cell_px)
     if len(centers):
         xy, t = _to_car(birdseye, centers, axis)

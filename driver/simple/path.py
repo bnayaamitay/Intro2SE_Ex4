@@ -28,7 +28,9 @@ CURVE_WINDOW_CM = 4.0   # the curvature is the heading change over this much roa
                         # small wiggles read as corners: board:2001 best lap 24 s -> 21 s, board:2000 first
                         # exit 12.6 s -> 27 s, 2026-12-20)
 START_BAND_CM = 3.0     # the walk starts at the estimates within this much of the nearest one
-START_AXIS_CM = 4.0     # carried points this near the start give the walk's first heading
+                        # (about one reach: one step's worth of points, not the road's next bend)
+START_AXIS_CM = 4.0     # carried points this near the start give the walk's first heading (a
+                        # gap's length: enough points for a direction, still the near part)
 
 
 @dataclass
@@ -36,12 +38,15 @@ class Path:
     xy: np.ndarray                  # (N, 2) center points near to far, SAMPLE_CM apart
     seen: np.ndarray                # (N,) the points this frame's lines support
     s: np.ndarray = field(init=False, repr=False)
+    _heading: np.ndarray = field(init=False, repr=False)
 
     def __post_init__(self):
         self.xy = np.asarray(self.xy, float).reshape(-1, 2)
         self.seen = np.asarray(self.seen, bool)
         seg = np.hypot(*np.diff(self.xy, axis=0).T) if len(self.xy) > 1 else np.zeros(0)
         self.s = np.concatenate([[0.0], np.cumsum(seg)])
+        d = np.gradient(self.xy, axis=0) if len(self.xy) > 1 else np.array([[0.0, 1.0]])
+        self._heading = np.unwrap(np.arctan2(d[:, 0], d[:, 1]))
 
     @classmethod
     def from_points(cls, xy: np.ndarray, seen: np.ndarray) -> "Path":
@@ -76,9 +81,7 @@ class Path:
 
     def heading_at(self, s) -> np.ndarray:
         """The road's direction (radians: 0 = forward, + = to the right) at s along it."""
-        d = np.gradient(self.xy, axis=0) if len(self.xy) > 1 else np.array([[0.0, 1.0]])
-        h = np.unwrap(np.arctan2(d[:, 0], d[:, 1]))
-        return np.interp(s, self.s, h)
+        return np.interp(s, self.s, self._heading)
 
     def curvature_at(self, s) -> np.ndarray:
         """Signed curvature (1/cm), + = bends right: the heading change over CURVE_WINDOW_CM."""
@@ -151,11 +154,17 @@ def walk_path(points, carried_xy: np.ndarray, carried_w: np.ndarray, sp: SimpleP
     pos = np.average(first[band], axis=0, weights=first_w[band] + 1e-9)
     heading = np.array([0.0, 1.0])
     if len(carried_xy):
-        near = carried_xy[np.hypot(*(carried_xy - pos).T) <= START_AXIS_CM]
-        if len(near) >= 3:
+        idx = np.flatnonzero(np.hypot(*(carried_xy - pos).T) <= START_AXIS_CM)
+        if len(idx) >= 3:
+            near = carried_xy[idx]
             evals, evecs = np.linalg.eigh(np.cov(near.T))
             axis = evecs[:, np.argmax(evals)]
-            heading = _unit(axis if axis[1] >= 0 else -axis)      # away from the car
+            # the memory keeps each path near to far: the way its points run is the road's way
+            # (a sideways road gives no "forward" to go by)
+            way = float(axis @ np.sum((near - near.mean(axis=0)) * (idx - idx.mean())[:, None], axis=0))
+            if abs(way) < 1e-6:
+                way = axis[1]                                  # else away from the car
+            heading = _unit(axis if way >= 0 else -axis)
 
     max_turn = sp.step_cm / sp.min_radius_cm
     chain, seen = [pos.copy()], [False]
@@ -163,8 +172,12 @@ def walk_path(points, carried_xy: np.ndarray, carried_w: np.ndarray, sp: SimpleP
     for _ in range(int(sp.max_length_cm / sp.step_cm)):
         ahead = pos + heading * sp.step_cm
         est = np.where(((tangent @ heading) >= 0)[:, None], est_f, est_b) if len(est_f) else est_f
-        near_l = np.hypot(*(est - ahead).T) <= sp.reach_cm if len(est) else np.zeros(0, bool)
-        near_c = np.hypot(*(carried_xy - ahead).T) <= sp.reach_cm if len(carried_xy) else np.zeros(0, bool)
+        # only what lies ahead of the walk: past the last estimates their mean falls behind
+        # it, and turning toward that curled the end of every stretch (review, 2026-12-20)
+        near_l = ((np.hypot(*(est - ahead).T) <= sp.reach_cm) & ((est - pos) @ heading > 0)
+                  if len(est) else np.zeros(0, bool))
+        near_c = ((np.hypot(*(carried_xy - ahead).T) <= sp.reach_cm) & ((carried_xy - pos) @ heading > 0)
+                  if len(carried_xy) else np.zeros(0, bool))
         if near_l.any() or near_c.any():
             target = np.average(np.vstack([est[near_l], carried_xy[near_c]]), axis=0,
                                 weights=np.concatenate([line_w[near_l], carried_w[near_c]]) + 1e-9)
@@ -177,6 +190,7 @@ def walk_path(points, carried_xy: np.ndarray, carried_w: np.ndarray, sp: SimpleP
         else:
             gap += sp.step_cm
             if gap >= sp.gap_cm:
+                gap -= sp.step_cm                              # this step was not taken
                 break
         pos = pos + heading * sp.step_cm
         chain.append(pos.copy())
@@ -185,7 +199,7 @@ def walk_path(points, carried_xy: np.ndarray, carried_w: np.ndarray, sp: SimpleP
     chain, seen = np.array(chain[:max(keep, 1)]), np.array(seen[:max(keep, 1)])
     if len(chain) >= 3:                                        # 3-point moving average
         chain[1:-1] = (chain[:-2] + chain[1:-1] + chain[2:]) / 3
-    if len(chain) < 2 or np.hypot(*(chain[-1] - chain[0])) < MIN_LENGTH_CM:
+    if len(chain) < 2 or np.sum(np.hypot(*np.diff(chain, axis=0).T)) < MIN_LENGTH_CM:
         return None
     return Path.from_points(chain, seen)
 

@@ -129,3 +129,21 @@ def test_carried_points_alone_make_a_path():
 
 def test_nothing_gives_no_path():
     assert walk_path(Points.empty(), NONE, np.zeros(0), SP) is None
+
+
+def test_a_walked_straight_path_stays_straight_to_its_end():
+    """Past the last estimates their mean falls behind the walk: it must not curl there (a
+    hook of curvature 0.04 at the end halved the speed of a short straight path)."""
+    from driver.simple.control import speed_pct
+    carried = straight_chain(0.0, 3.0, 23.0)
+    path = walk_path(Points.empty(), carried, np.ones(len(carried)), SP)
+    assert path.max_abs_curvature(0.0, path.length) < 0.01
+    assert abs(path.xy[-1, 0]) < 0.3
+    true = Path.from_points(carried, np.ones(len(carried), bool))
+    assert speed_pct(path, SP) == pytest.approx(speed_pct(true, SP), abs=1.0)
+
+
+def test_the_gap_trim_keeps_the_last_supported_point():
+    carried = straight_chain(0.0, 6.0, 20.0)
+    path = walk_path(Points.empty(), carried, np.ones(len(carried)), SP)
+    assert path.xy[-1, 1] >= 19.0

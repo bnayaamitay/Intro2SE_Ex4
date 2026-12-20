@@ -39,7 +39,9 @@ from driver.simple.points import DASH, LEFT, RIGHT, Points, center_estimates, fi
 from driver.simple.width import RoadWidth, measure_width
 
 KIND_NAMES = ((LEFT, "left"), (RIGHT, "right"), (DASH, "dash"))
-SURFACE_RATE = 0.2      # how fast the kept road color follows the view's sample
+SURFACE_RATE = 0.2      # how fast the kept road color follows the view's sample (about 5 frames)
+SURFACE_SWITCH_FRAMES = 13   # a far sample this many frames in a row (about 1 s) is a new surface,
+                             # not a glance at the floor past a corner (a few frames)
 SIDE_MIN_CM = 1.0       # the last path's far end this far to one side tells the road's side
 
 
@@ -58,12 +60,14 @@ class SimpleDriver:
         self._last_forward_wheel = float(WHEEL_CENTER)
         self.last_points = Points.empty()
         self._surface: Optional[np.ndarray] = None       # the road color, kept between frames
+        self._surface_misses = 0                          # frames in a row whose sample was far from it
 
     def set_calibration(self, calibration: Calibration) -> None:
         """A new camera calibration (the lens, the mount): the bird's-eye view is rebuilt, and
         the widths measured through the old one are forgotten."""
         self.birdseye = BirdsEye(self.params, calibration)
         self.width.reset()
+        self._surface, self._surface_misses = None, 0     # the view moved: take its color afresh
 
     def forget_motion(self, running: Command) -> None:
         """Someone else drove the car: the memory and the history are not its path any more."""
@@ -71,6 +75,7 @@ class SimpleDriver:
         self.ladder.clear_history()
         self.ladder.end()
         self._last_path, self._last_forward_wheel = None, float(WHEEL_CENTER)
+        self._surface, self._surface_misses = None, 0     # it may stand on another surface now
         self.last = Command(wheel=running.wheel, speed=max(0.0, running.speed))
 
     def ran(self, cmd: Command) -> None:
@@ -112,11 +117,16 @@ class SimpleDriver:
         """The road color, kept between frames: this view's sample counts only when it is near
         the kept one (within half the line threshold), and then moves it a little. Past a
         corner at the mat's edge the sample patch shows the floor (sim real_mat, 2026-12-20):
-        taken as the road, the whole mat looked like line and no line was found."""
+        taken as the road, the whole mat looked like line and no line was found. A far sample
+        that lasts SURFACE_SWITCH_FRAMES is a new surface and is taken."""
         seen = surface_color(bev, valid, self.params)
         kept = self._surface
-        if kept is None or np.abs(seen - kept).mean() <= self.params.line_diff_threshold / 2:
-            kept = seen if kept is None else (1 - SURFACE_RATE) * kept + SURFACE_RATE * seen
+        if kept is None or self._surface_misses >= SURFACE_SWITCH_FRAMES:
+            kept, self._surface_misses = seen, 0
+        elif np.abs(seen - kept).mean() <= self.params.line_diff_threshold / 2:
+            kept, self._surface_misses = (1 - SURFACE_RATE) * kept + SURFACE_RATE * seen, 0
+        else:
+            self._surface_misses += 1
         self._surface = kept
         return kept
 

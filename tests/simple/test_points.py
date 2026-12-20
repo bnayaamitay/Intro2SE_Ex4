@@ -161,3 +161,15 @@ def test_a_wide_patch_beside_the_road_gives_no_points():
     pts = find_points(bev, BE.valid.copy(), P, SP, BE, None)   # the view narrows near the car
     assert len(pts.xy) > 5
     assert np.all(pts.xy[:, 0] > -8.0)
+
+
+def test_a_line_across_the_view_is_oriented_one_way_along_it():
+    """Its point nearest the car is in its middle: chained from there, its two halves pointed
+    opposite ways and one half's estimates went a road width to the wrong side."""
+    from driver.simple.points import _orient_along
+    xs = np.arange(-15.0, 15.01, 0.5)
+    xy = np.stack([xs, np.full(len(xs), 25.0)], axis=1)
+    t = np.tile([1.0, 0.0], (len(xs), 1)) * np.where(np.arange(len(xs)) % 3 == 0, -1.0, 1.0)[:, None]
+    out, known = _orient_along(xy, t)
+    assert known.all()
+    assert np.all(out[:, 0] > 0) or np.all(out[:, 0] < 0)
