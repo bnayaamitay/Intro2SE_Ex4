@@ -53,6 +53,28 @@ KEYS: Dict[int, Action] = {
 # "." = 5 % (since 0xFF the car already moves at 10 %, ~15 cm/s on 2026-12-16)
 SPEED_KEYS: Dict[int, float] = {getattr(pygame, f"K_{d}"): (d or 10) * 10.0 for d in range(10)}
 SPEED_KEYS.update({pygame.K_PERIOD: 5.0, pygame.K_KP_PERIOD: 5.0})
+DIGIT_KEYS: Dict[int, int] = {getattr(pygame, f"K_{d}"): d for d in range(10)}
+TYPE_GAP_S = 1.0    # a second digit this soon after the first makes a two-digit speed
+
+
+class SpeedTyping:
+    """Digit keys as a speed field: one digit locks 10-90 % (0 = 100 %) at once, as before, and
+    a second digit within TYPE_GAP_S makes it a two-digit speed: 1 5 = 15 %, 0 7 = 7 % (to
+    measure the speeds between the tens, 2026-12-20)."""
+
+    def __init__(self) -> None:
+        self._first: Optional[Tuple[int, float]] = None     # (digit, time) waiting for a second
+
+    def key(self, digit: int, t: float) -> Optional[float]:
+        """The speed to lock, or None when the second digit keeps the first's speed (1 0 = 10 %:
+        locking 10 again would unlock it)."""
+        if self._first is not None and t - self._first[1] <= TYPE_GAP_S:
+            first = self._first[0]
+            self._first = None
+            pct = float(first * 10 + digit)
+            return None if pct == (first or 10) * 10.0 else pct
+        self._first = (digit, t)
+        return (digit or 10) * 10.0
 # the car: move the steering byte for straight one byte left / right (CarSession.trim_straight)
 TRIM_KEYS: Dict[int, int] = {pygame.K_LEFTBRACKET: -1, pygame.K_RIGHTBRACKET: +1}
 
@@ -389,6 +411,9 @@ def render(screen: pygame.Surface, session: Session, layout: Layout) -> None:
         _draw_menu(screen, session, layout)
 
 
+_speed_typing = SpeedTyping()
+
+
 def _race_frame(screen: pygame.Surface, session, layout: Layout, events, stage: pygame.Rect, dt: float) -> None:
     """One frame of the race: the events become session actions, then a tick and a draw.
     The race fills stage (16:9) and the rest of the window is plain bars; clicks and
@@ -399,7 +424,11 @@ def _race_frame(screen: pygame.Surface, session, layout: Layout, events, stage: 
             action = Action.QUIT
         elif event.type == pygame.KEYDOWN:
             action = KEYS.get(event.key)
-            if event.key in SPEED_KEYS and hasattr(session, "lock_speed"):
+            if event.key in DIGIT_KEYS and hasattr(session, "lock_speed"):
+                pct = _speed_typing.key(DIGIT_KEYS[event.key], pygame.time.get_ticks() / 1000)
+                if pct is not None:
+                    session.lock_speed(pct)
+            elif event.key in SPEED_KEYS and hasattr(session, "lock_speed"):
                 session.lock_speed(SPEED_KEYS[event.key])
             if event.key in TRIM_KEYS and hasattr(session, "trim_straight"):
                 session.trim_straight(TRIM_KEYS[event.key])

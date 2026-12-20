@@ -322,3 +322,17 @@ def test_top_chip_shows_the_drivers_state():
     assert _top_texts(s)[-1] == s.last.result.confidence.name      # the old driver: its confidence
     s.last = replace(s.last, result=replace(s.last.result, road=RoadView.empty("MEMORY")))
     assert _top_texts(s)[-1] == "MEMORY"
+
+
+def test_two_digits_typed_quickly_lock_that_speed():
+    from sim.broadcast import SpeedTyping
+    k = SpeedTyping()
+    assert k.key(1, 10.0) == 10.0               # one digit: 10 % at once, as before
+    assert k.key(5, 10.4) == 15.0               # a second within a second: 15 %
+    assert k.key(0, 20.0) == 100.0
+    assert k.key(7, 20.5) == 7.0                # 0 then 7: 7 %
+    assert k.key(3, 22.0) == 30.0               # after a pause: a new number
+    assert k.key(2, 22.3) == 32.0
+    assert k.key(4, 22.6) == 40.0               # a third digit starts again
+    assert k.key(1, 30.0) == 10.0
+    assert k.key(0, 30.3) is None               # 1 0 = 10 %: kept, not locked again (that unlocks)
