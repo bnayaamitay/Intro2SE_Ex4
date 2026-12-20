@@ -109,20 +109,29 @@ class Path:
         to the nearest segment; beyond the path's ends its first and last segments go on
         straight (a line seen past the end of the carried path is still beside it)."""
         xy = np.asarray(xy, float).reshape(-1, 2)
-        if len(self.xy) < 2:
+        n = len(self.xy)
+        if n < 2:
             return xy[:, 0] - self.xy[0, 0]
-        a, b = self.xy[:-1], self.xy[1:]
-        ab = b - a
-        l2 = np.maximum(np.sum(ab * ab, axis=1), 1e-12)
-        ap = xy[:, None, :] - a[None]
-        lo = np.zeros(len(ab)); lo[0] = -np.inf
-        hi = np.ones(len(ab)); hi[-1] = np.inf
-        t = np.clip(np.sum(ap * ab[None], axis=2) / l2[None], lo[None], hi[None])
-        d = ap - t[..., None] * ab[None]
-        k = np.argmin(np.sum(d * d, axis=2), axis=1)
-        i = np.arange(len(xy))
-        cross = ab[k, 1] * ap[i, k, 0] - ab[k, 0] * ap[i, k, 1]     # + = right of a -> b
-        return np.sign(cross) * np.hypot(d[i, k, 0], d[i, k, 1])
+        # the nearest path point, then the two segments that meet there (one M x N table of
+        # distances, not M x N x 2 per segment: offset ran ~8 times a frame, 2026-12-20)
+        d2 = (xy[:, 0, None] - self.xy[None, :, 0]) ** 2 + (xy[:, 1, None] - self.xy[None, :, 1]) ** 2
+        k = np.argmin(d2, axis=1)
+        best_d = np.full(len(xy), np.inf)
+        best = np.zeros(len(xy))
+        for seg in (np.clip(k - 1, 0, n - 2), np.clip(k, 0, n - 2)):
+            a, b = self.xy[seg], self.xy[seg + 1]
+            ab, ap = b - a, xy - a
+            t = np.sum(ap * ab, axis=1) / np.maximum(np.sum(ab * ab, axis=1), 1e-12)
+            lo = np.where(seg == 0, -np.inf, 0.0)             # beyond the ends the path goes on straight
+            hi = np.where(seg == n - 2, np.inf, 1.0)
+            t = np.clip(t, lo, hi)
+            dx, dy = ap[:, 0] - t * ab[:, 0], ap[:, 1] - t * ab[:, 1]
+            dist = np.hypot(dx, dy)
+            cross = ab[:, 1] * ap[:, 0] - ab[:, 0] * ap[:, 1]   # + = right of a -> b
+            better = dist < best_d
+            best_d = np.where(better, dist, best_d)
+            best = np.where(better, np.sign(cross) * dist, best)
+        return best
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
@@ -167,34 +176,53 @@ def walk_path(points, carried_xy: np.ndarray, carried_w: np.ndarray, sp: SimpleP
             heading = _unit(axis if way >= 0 else -axis)
 
     max_turn = sp.step_cm / sp.min_radius_cm
-    chain, seen = [pos.copy()], [False]
+    step, reach2 = sp.step_cm, sp.reach_cm ** 2
+    # every estimate and carried point in one array (a carried point has no tangent: it never
+    # turns around); the per-step work is then a few array operations (2026-12-20: the walk ran
+    # twice a frame and took 7 of the frame's 29 ms)
+    n_l = len(est_f)
+    xs_f = np.concatenate([est_f[:, 0], carried_xy[:, 0]])
+    ys_f = np.concatenate([est_f[:, 1], carried_xy[:, 1]])
+    xs_b = np.concatenate([est_b[:, 0], carried_xy[:, 0]])
+    ys_b = np.concatenate([est_b[:, 1], carried_xy[:, 1]])
+    w_all = np.concatenate([line_w, carried_w]) + 1e-9
+    turns = np.flatnonzero((xs_f != xs_b) | (ys_f != ys_b))      # points whose estimate flips
+    tx, ty = tangent[turns, 0], tangent[turns, 1]
+    xs, ys = xs_f.copy(), ys_f.copy()
+    hx, hy = float(heading[0]), float(heading[1])
+    px, py = float(pos[0]), float(pos[1])
+    chain, seen = [(px, py)], [False]
     gap = 0.0
-    for _ in range(int(sp.max_length_cm / sp.step_cm)):
-        ahead = pos + heading * sp.step_cm
-        est = np.where(((tangent @ heading) >= 0)[:, None], est_f, est_b) if len(est_f) else est_f
+    for _ in range(int(sp.max_length_cm / step)):
+        if len(turns):
+            back = tx * hx + ty * hy < 0
+            xs[turns] = np.where(back, xs_b[turns], xs_f[turns])
+            ys[turns] = np.where(back, ys_b[turns], ys_f[turns])
+        rx, ry = xs - px, ys - py
+        ax, ay = rx - hx * step, ry - hy * step
         # only what lies ahead of the walk: past the last estimates their mean falls behind
         # it, and turning toward that curled the end of every stretch (review, 2026-12-20)
-        near_l = ((np.hypot(*(est - ahead).T) <= sp.reach_cm) & ((est - pos) @ heading > 0)
-                  if len(est) else np.zeros(0, bool))
-        near_c = ((np.hypot(*(carried_xy - ahead).T) <= sp.reach_cm) & ((carried_xy - pos) @ heading > 0)
-                  if len(carried_xy) else np.zeros(0, bool))
-        if near_l.any() or near_c.any():
-            target = np.average(np.vstack([est[near_l], carried_xy[near_c]]), axis=0,
-                                weights=np.concatenate([line_w[near_l], carried_w[near_c]]) + 1e-9)
-            want = _unit(target - pos)
-            turn = math.atan2(heading[0] * want[1] - heading[1] * want[0], heading @ want)
+        near = (ax * ax + ay * ay <= reach2) & (rx * hx + ry * hy > 0)
+        idx = np.flatnonzero(near)
+        if len(idx):
+            w = w_all[idx]
+            wx = float(np.dot(w, rx[idx])) / float(w.sum())
+            wy = float(np.dot(w, ry[idx])) / float(w.sum())
+            turn = math.atan2(hx * wy - hy * wx, hx * wx + hy * wy)
             turn = max(-max_turn, min(max_turn, turn))
             c, s_ = math.cos(turn), math.sin(turn)
-            heading = _unit(np.array([c * heading[0] - s_ * heading[1], s_ * heading[0] + c * heading[1]]))
+            hx, hy = c * hx - s_ * hy, s_ * hx + c * hy
+            norm = math.hypot(hx, hy)
+            hx, hy = hx / norm, hy / norm
             gap = 0.0
         else:
-            gap += sp.step_cm
+            gap += step
             if gap >= sp.gap_cm:
-                gap -= sp.step_cm                              # this step was not taken
+                gap -= step                                    # this step was not taken
                 break
-        pos = pos + heading * sp.step_cm
-        chain.append(pos.copy())
-        seen.append(bool(near_l.any()))
+        px, py = px + hx * step, py + hy * step
+        chain.append((px, py))
+        seen.append(bool(len(idx)) and bool(idx[0] < n_l))
     keep = len(chain) - int(round(gap / sp.step_cm))          # the unsupported tail goes
     chain, seen = np.array(chain[:max(keep, 1)]), np.array(seen[:max(keep, 1)])
     if len(chain) >= 3:                                        # 3-point moving average

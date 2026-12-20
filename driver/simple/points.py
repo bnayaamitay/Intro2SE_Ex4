@@ -206,8 +206,7 @@ def _orient_along(xy: np.ndarray, tangent: np.ndarray) -> Tuple[np.ndarray, np.n
     n = len(xy)
     if n < 2:
         return tangent, np.zeros(n, bool)
-    diff = xy[None, :, :] - xy[:, None, :]
-    d2 = np.sum(diff * diff, axis=2)
+    d2 = (xy[:, 0, None] - xy[None, :, 0]) ** 2 + (xy[:, 1, None] - xy[None, :, 1]) ** 2
     near = d2 <= LINK_CM ** 2
     np.fill_diagonal(near, False)
     def far_end(start: int) -> Tuple[int, np.ndarray]:
@@ -223,7 +222,7 @@ def _orient_along(xy: np.ndarray, tangent: np.ndarray) -> Tuple[np.ndarray, np.n
     close = d2 <= ORIENT_NEAR_CM ** 2
     r = np.where(known, rank, 0.0)
     later = np.sign(r[None, :] - r[:, None]) * close * (known[None, :] & known[:, None])
-    way = np.sum(later[..., None] * diff, axis=1)
+    way = later @ xy - later.sum(axis=1)[:, None] * xy           # sum of later[i, j] (xy_j - xy_i)
     sign = np.sign(np.sum(tangent * way, axis=1))
     sign[sign == 0] = 1.0
     sign[~known] = 1.0
@@ -251,10 +250,10 @@ def _across(xy: np.ndarray, tangent: np.ndarray, guide: Optional[Path]) -> np.nd
 def _by_place(xy: np.ndarray, kind: np.ndarray, tangent: np.ndarray, piece_cm: np.ndarray,
               guide: Optional[Path], width_cm: float) -> np.ndarray:
     """The kinds with dash-shaped points on an edge's line made edges (see the docstring)."""
-    groups = place_groups(_across(xy, tangent, guide))
+    across = _across(xy, tangent, guide)
+    groups = place_groups(across)
     if len(groups) < 2:
         return kind
-    across = _across(xy, tangent, guide)
     mid = [float(np.median(across[g])) for g in groups]
     half = lambda d: HALF_ROAD[0] * width_cm <= d <= HALF_ROAD[1] * width_cm
     full = lambda d: FULL_ROAD[0] * width_cm <= d <= FULL_ROAD[1] * width_cm
