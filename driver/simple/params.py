@@ -37,6 +37,6 @@ class SimpleParams:
     lateral_accel_cm_s2: float = 20.0  # sideways acceleration limit on the path ahead
     preview_cm: float = 25.0           # how far ahead the curvature counts for the speed
     reach_s: float = 0.5               # the car takes at least this long to reach the end of the path
-    min_speed: float = 5.0             # % while a path is followed: 2.6 cm/s, it crawls (core/car_specs.py
-                                       # SPEED_TABLE at 0xFF; the same throttle byte as the old 25 %)
+    min_speed: float = 5.0             # % while a path is followed: about 4 cm/s, it crawls (core/car_specs.py
+                                       # SPEED_TABLE: the motor breaks free only at 8 %, 20 cm/s)
     max_speed: float = 100.0           # % cap

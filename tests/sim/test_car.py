@@ -87,13 +87,13 @@ def run_car(c, cmd, seconds, dt=0.04):
 
 
 def test_speed_follows_the_table():
-    s = run_car(car(speed_delay_s=0.0), Command(wheel=50, speed=8.07), 10.0)
-    assert s.speed == pytest.approx(12.0, rel=0.02)
+    s = run_car(car(speed_delay_s=0.0), Command(wheel=50, speed=20), 10.0)
+    assert s.speed == pytest.approx(42.0, rel=0.02)
 
 
-def test_below_the_dead_zone_the_car_stands():
-    s = run_car(car(), Command(wheel=50, speed=3), 3.0)
-    assert s.x == 0.0
+def test_at_the_lowest_speeds_the_car_crawls():
+    s = run_car(car(speed_delay_s=0.0), Command(wheel=50, speed=2), 10.0)
+    assert s.speed == pytest.approx(1.5, rel=0.05)
 
 
 def test_speed_command_arrives_late():
@@ -121,8 +121,8 @@ def test_the_car_rolls_on_after_a_stop():
 
 
 def test_max_speed_scales_the_table():
-    s = run_car(car(speed_delay_s=0.0, max_speed_cm_s=2 * speed_cm_s(100)), Command(wheel=50, speed=8.07), 10.0)
-    assert s.speed == pytest.approx(24.0, rel=0.02)
+    s = run_car(car(speed_delay_s=0.0, max_speed_cm_s=2 * speed_cm_s(100)), Command(wheel=50, speed=20), 10.0)
+    assert s.speed == pytest.approx(84.0, rel=0.02)
 
 
 def test_old_speed_model_is_the_straight_line():

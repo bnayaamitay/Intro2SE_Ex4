@@ -1,9 +1,9 @@
 """
 The car's speed per speed command, measured from a recording: the dashes on the road are
 found in the bird's-eye view (which is in cm) and followed from frame to frame, and the
-distance they move is summed over the frames driven at each command. This is how
-core.car_specs.SPEED_TABLE was measured; a new measuring drive (straight runs at fixed
-commands) updates it.
+distance they move is summed over the frames driven at each command. The mat's dashes
+repeat every 4-6 cm, so above about 20 cm/s (13 fps) they alias and read low:
+core.car_specs.SPEED_TABLE is now measured on floor tiles (tools/tile_odometry.py).
 
     python -m tools.speed_from_video --video output/car_..._original.mp4 --csv output/car_....csv
 

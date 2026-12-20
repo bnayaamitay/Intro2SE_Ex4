@@ -32,7 +32,7 @@ MAX_STEER_LEFT_DEG = 13.9       # ... to the LEFT (byte 64): the car turns wider
 # Turn rate at full lock (either way, about the same; 2026-12-15): (speed %, degrees per second).
 # On a full-lock circle the car is slower than on a straight line at 40 and 50 %. Measured at
 # the old 0xA0 top as 30, 40 and 50 %: the same throttle bytes are 6.05, 8.07 and 10.08 % at
-# 0xFF (see SPEED_TABLE).
+# 0xFF (in SPEED_TABLE: about 6, 20 and 21 cm/s on a straight line).
 FULL_LOCK_RATE_DEG_S = ((6.05, 10.0), (8.07, 21.0), (10.08, 45.0))
 # Lens, in the driver's 640x360 frame, measured from a ruler lying straight ahead on the
 # floor (output/calibration, 2026-12-08): its edges meet at row 199 (the horizon), and its
@@ -48,19 +48,22 @@ VIDEO_FPS = 20.0                # live stream, 1280x720 (manual)
 CAMERA_DELAY_S = 0.105
 
 # Speed command % -> cm/s at full throttle 0xFF (core/controls.py: SPEED_MAX_BYTE), measured
-# on the real mat by tools/speed_from_video.py (dashes followed in the bird's-eye view over
-# straight frames at a locked speed). Two sources, matched by the throttle byte the car gets
-# (0x88 + % x 119/100 now; 0x88 + % x 24/100 with the old 0xA0 top, so old % x 24/119):
-# - 2026-12-16, at 0xFF (output/car_20261216_175454, _174821, _175602): 5 % = 2.6 cm/s over
-#   10 s (it crawls, and takes seconds to start), 10 % = 15.2 and 15.9 cm/s over 0.9 and 1.8 s.
-#   At 20 and 30 % the driver lost the road within a second: no reading.
-# - 2026-12-13, at 0xA0 (output/car_20261213_212856): old 18 % stood still (3.6 % now),
-#   30 % = 3.0 cm/s over 6.5 s (6.05 %), 40 % = 12 (8.07 %), 60 % = 25 (12.1 %, short runs),
-#   and 100 % = 50 (20.2 %) a guess along the measured points.
-# Nothing above 20.2 % is measured: the top holds there, so the simple driver asks no more
-# than 20.2 % until it is. Reverse is read from the same table by size (a guess).
-SPEED_TABLE = ((0.0, 0.0), (3.6, 0.0), (5.0, 2.6), (6.05, 3.0), (8.07, 12.0), (10.0, 15.5),
-               (12.1, 25.0), (20.2, 50.0))
+# 2026-12-18/20 on a floor of 45 cm tiles, at a speed locked from a standing start (Manual: the
+# digit keys, then W), straight runs with the wheel at 50:
+# - tools/tile_odometry.py on the car's own video: the time between grout lines passing a mark
+#   ahead, 45 cm a passing (output/car_20261218_* and car_20261220_*);
+# - a phone video from the side, held still (from 40 %): the car followed frame by frame and
+#   timed across the grout lines; it is trusted over the tool above 30 %, where the car's video
+#   misses passings (13 fps). Both agree within 2-7 % where both read: 20 % = 42 / 39,
+#   15 % = 30.6 / 31.5, 40 % = 62.8 / 64, 70 % = 77.4 / 77, 50 % = 69 / 74 (phone taken).
+# Below 8 % the car crawls (2 % was pushed by hand at times; 4 %, one tile); from 7 to 8 % the
+# motor breaks free (7 cm/s to 20 cm/s; both checked on the phone). Above 50 % it gains little:
+# 70 % may have run on a lower battery. 100 % = 91 cm/s on the phone, three runs of 85-93.
+# The old table (the mat's dashes, 2026-12-13/16) read too low: the dashes alias above 20 cm/s.
+# Reverse is read from the same table by size (a guess).
+SPEED_TABLE = ((0.0, 0.0), (2.0, 1.5), (4.0, 2.5), (6.0, 6.0), (7.0, 7.0), (8.0, 20.0), (10.0, 21.0),
+               (15.0, 31.5), (20.0, 42.0), (30.0, 53.0), (40.0, 64.0), (50.0, 74.0), (70.0, 77.0),
+               (100.0, 91.0))
 
 
 def speed_cm_s(pct: float) -> float:
