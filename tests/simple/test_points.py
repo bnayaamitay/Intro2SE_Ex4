@@ -149,3 +149,15 @@ def test_an_edge_in_pieces_beyond_half_a_road_from_the_guide_is_kept():
     left = pts.xy[pts.kind == LEFT, 0]
     assert len(left) > 5 and np.median(left) == pytest.approx(-7.0, abs=0.5)
     assert np.all(np.abs(pts.xy[pts.kind == DASH, 0]) < 2.0)
+
+
+def test_a_wide_patch_beside_the_road_gives_no_points():
+    # The floor beyond the mat's edge differs from the mat as much as a line does; it is
+    # many cm wide, a line about 1 cm. In the sim (real_mat, 2026-12-20) its strip at the
+    # side of the view gave 75-139 LEFT points a frame at the view's border.
+    bev = _road()
+    floor_from_px = int(BE.width_px / 2 + (-11.0) * BE.px_per_cm)
+    bev[:, :floor_from_px] = (128, 128, 128)
+    pts = find_points(bev, BE.valid.copy(), P, SP, BE, None)   # the view narrows near the car
+    assert len(pts.xy) > 5
+    assert np.all(pts.xy[:, 0] > -8.0)

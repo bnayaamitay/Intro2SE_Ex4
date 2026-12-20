@@ -39,6 +39,9 @@ MIN_SIDE_FRAC = 0.1      # an edge line's near end is at least this part of the 
                          # (a line right under the car has no side; in a turn as tight as the car's lock
                          # the outer edge passes ~2.5 cm from its axis at the bottom of the view)...
 MAX_SIDE_FRAC = 1.0      # ...and at most this part
+WIDE_CM = 2.5            # a blob part thicker than this is no line (lines are 0.6-1.5 cm) but an area,
+                         # like the floor beyond the mat's edge (sim real_mat, 2026-12-20: its strip
+                         # gave 75-139 false edge points a frame at the side of the view)
 NEAR_END_CM = 1.0        # an edge line's near end: its pixels within this distance of its nearest one
 LINE_LIKE = 2.0          # a point's neighborhood spreads at least this much more along the line than across
 PLACE_GAP_CM = 2.0       # points this far apart across the road belong to different lines
@@ -231,9 +234,20 @@ def _piece_cm(mask: np.ndarray, centers_px: np.ndarray, birdseye) -> np.ndarray:
     return out
 
 
+def _drop_areas(mask: np.ndarray, px_per_cm: float) -> np.ndarray:
+    """The mask without its parts thicker than WIDE_CM in every direction (and their rim): an
+    area that differs from the road is not a line, though lines that touch it stay."""
+    k = max(3, int(round(WIDE_CM * px_per_cm)) | 1)
+    wide = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
+    if not wide.any():
+        return mask
+    rim = cv2.dilate(wide, np.ones((5, 5), np.uint8)).astype(bool)
+    return mask & ~rim
+
+
 def find_points(bev: np.ndarray, valid: np.ndarray, params: Params, sp: SimpleParams, birdseye,
                 guide: Optional[Path]) -> Points:
-    mask = line_mask(bev, valid, params)
+    mask = _drop_areas(line_mask(bev, valid, params), birdseye.px_per_cm)
     width_px = sp.road_width_cm * birdseye.px_per_cm
     dashes = _dash_mask(mask, valid, width_px, params, birdseye, guide)
     edges = _long_lines(mask & ~dashes, params.edge_min_len_frac * width_px,
