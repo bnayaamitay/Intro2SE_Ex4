@@ -87,7 +87,7 @@ class Race:
         self.control = control
         rng = np.random.default_rng(seed)
         self.camera = Camera(self.sim, render_texture(track, self.sim.texture_px_per_cm, seed), rng)
-        x, y, h = track.pose_at(0.0)
+        x, y, h = track.pose_at(track.start_cm)
         self.car = Car(self.sim, CarState(x, y, h), rng)
         self.driver = make_driver(driver, self.params, DRIVER_CAMERA)
 

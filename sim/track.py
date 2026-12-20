@@ -76,6 +76,8 @@ class Track:
     control_points: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
     control_widths: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
     center_line: bool = True    # a dashed line in the middle of the road
+    start_cm: float = 0.0       # where a race starts, along the center line (a straight: the car
+                                # must see the road ahead from its first frame)
     paper_floor: Optional[str] = None   # set when put on another floor ("<name>@<floor>"): the
                                         # floor it was made with, so its paper is drawn the same
 
@@ -106,6 +108,7 @@ class Track:
         data = {"name": self.name, "style": self.style, "floor": self.floor,
                 "sheet_cm": list(self.sheet_cm), "line_cm": self.line_cm, "width_cm": width,
                 "center_line": self.center_line,
+                **({"start_cm": self.start_cm} if self.start_cm else {}),
                 "control_points": [[float(x), float(y)] for x, y in ctrl]}
         Path(path).write_text(json.dumps(data, indent=1), encoding="utf-8")
 
@@ -115,6 +118,7 @@ class Track:
         track = cls.from_control_points(d["name"], d["control_points"], d["width_cm"], d["style"],
                                         d["sheet_cm"], d["floor"], d.get("line_cm", 1.0))
         track.center_line = bool(d.get("center_line", True))
+        track.start_cm = float(d.get("start_cm", 0.0))
         return track
 
     def scaled(self, k: float) -> "Track":
@@ -125,7 +129,7 @@ class Track:
         cw = None if self.control_widths is None else self.control_widths * k
         return Track(self.name, self.points * k, self.widths * k, self.style,
                      (self.sheet_cm[0] * k, self.sheet_cm[1] * k), self.floor, self.line_cm * k, ctrl, cw,
-                     self.center_line)
+                     self.center_line, self.start_cm * k)
 
     # --- questions about the track --------------------------------------------
 

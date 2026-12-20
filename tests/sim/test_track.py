@@ -86,3 +86,13 @@ def test_load_track_finds_a_saved_title_and_a_file(tmp_path, monkeypatch):
     assert load_track(str(path)).name == "עקומה S"
     with pytest.raises(ValueError, match="saved"):
         load_track("no such title")
+
+
+def test_the_real_mat_race_starts_on_a_straight():
+    # its first control point is in a corner at the mat's edge: the car saw only the floor
+    # beyond and never moved (2026-12-20)
+    import math
+    t = load_track("real_mat")
+    h0 = t.pose_at(t.start_cm)[2]
+    turn = max(abs(math.remainder(t.pose_at(t.start_cm + d)[2] - h0, 2 * math.pi)) for d in range(0, 41, 2))
+    assert math.degrees(turn) < 5.0
