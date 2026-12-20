@@ -39,4 +39,9 @@ class SimpleParams:
     reach_s: float = 0.5               # the car takes at least this long to reach the end of the path
     min_speed: float = 5.0             # % while a path is followed: about 4 cm/s, it crawls (core/car_specs.py
                                        # SPEED_TABLE: the motor breaks free only at 8 %, 20 cm/s)
-    max_speed: float = 100.0           # % cap
+    max_speed: float = 30.0            # % cap: 53 cm/s. The camera sees about 50 cm ahead and the
+                                       # command lands about 0.18 s after the frame (16 cm at 91 cm/s),
+                                       # and the car has no brakes: on the mat replays (2026-12-20,
+                                       # car_20261216_19*) the driver asked 86-100 % for a tenth of the
+                                       # frames once the speed table reached 100 %. Raise it step by
+                                       # step (40, 50 %) once 30 % holds the real track.

@@ -50,10 +50,11 @@ def test_no_samples_no_target():
     assert target_point(np.zeros((0, 2)), SP.lookahead_cm) is None
 
 
-def test_straight_long_path_is_limited_by_its_reach():
-    # 40 cm in reach_s: 80 cm/s, about 76 % on the measured table (2026-12-20)
-    assert speed_pct(_line(40), SP) == pytest.approx(pct_for_speed(40 / SP.reach_s))
-    assert speed_pct(_line(40), SP) < car_specs.SPEED_TABLE[-1][0]
+def test_straight_long_path_is_the_cap():
+    # 40 cm in reach_s: 80 cm/s, about 76 % on the measured table (2026-12-20); the cap holds
+    assert pct_for_speed(40 / SP.reach_s) > SP.max_speed
+    assert speed_pct(_line(40), SP) == SP.max_speed
+    assert speed_pct(_line(40), SimpleParams(max_speed=100.0)) == pytest.approx(pct_for_speed(40 / SP.reach_s))
 
 
 def test_tight_curve_is_slow():
@@ -81,7 +82,7 @@ def test_the_steering_arc_limits_the_speed_on_a_straight_path():
     kappa = 1 / 12
     assert speed_pct(_line(40), SP, arc_kappa=kappa) == pytest.approx(
         max(SP.min_speed, pct_for_speed(math.sqrt(SP.lateral_accel_cm_s2 / kappa))))
-    assert speed_pct(_line(40), SP, arc_kappa=0.0) == pytest.approx(pct_for_speed(40 / SP.reach_s))
+    assert speed_pct(_line(40), SP, arc_kappa=0.0) == SP.max_speed
 
 
 def test_pursuit_curvature_is_the_arc_through_the_rear_axle():
