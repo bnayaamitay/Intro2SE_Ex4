@@ -263,6 +263,9 @@ class Params:
                                       # gives the far point, and in a corner turn the lane (a road across the view)
     path_max_turn_deg: float = 180.0  # ...walked no farther than this much turning in all: on run 142131 it
                                       # curled back 215 degrees against the car's turn (a hairpin is 180)
+    uturn_cue: bool = False           # on/off (with along_path): an island's tip ahead, a line that turns back,
+                                      # is a U-turn to its side, held until the turn (#50: the far point and
+                                      # the line across both failed before the real mat's second right U-turn)
     far_bend_min_cm: float = 2.0      # the far point this far to a side is a turn ahead (a little shift)...
     far_bend_full_cm: float = 6.0     # ...and this far is the full shift (a line across is always full)
     far_out_wheel: float = 15.0       # while moving out, the wheel stays this close to straight on the outer

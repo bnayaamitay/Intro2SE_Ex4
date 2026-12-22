@@ -21,6 +21,7 @@ Coordinates: (lateral cm, + right; forward cm from the camera's ground point).
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
@@ -48,6 +49,27 @@ PLACE_GAP_CM = 2.0       # points this far apart across the road belong to diffe
 PLACE_MIN_POINTS = 5     # a line has at least this many points
 HALF_ROAD = (0.3, 0.7)   # two lines this part of the road width apart: an edge and the dashes
 FULL_ROAD = (0.75, 1.25) # ...: the two edges
+# An island's tip (a U-turn ahead, #50). Run 204554 before the second right U-turn: the tip ~7 x 6 cm
+# in view at 9.5-19 cm ahead, its near leg ~0.45-0.5 road widths from the guide; the sign drawn
+# beyond the outer line ~1.0 road widths. A prototype over 4 runs found tips only before U-turns,
+# and blurred far lines (30-56 cm ahead) in isolated frames.
+TIP_MIN_LEN_FRAC = 0.5   # a tip holds at least this part of a road width of line...
+TIP_END_HOPS = 3         # ...an end's way is the mean of its points this few hops from it, which
+TIP_END_STEADY = 0.7     # point one way (that mean at least this long: a ring's two halves cancel)...
+TIP_TURN_COS = -0.7      # ...and the two ends point opposite ways (turned back by 135 degrees or more)
+TIP_OPEN_CM = 0.5        # ...its farthest point lies between its ends along the line and this far beyond
+                         # both (it opens toward the car; a U opening away has its farthest point at an end)
+TIP_WIDTH_FRAC = 1.0     # ...its legs lie at most a road width apart (wider: the U-turn's outer edge)
+TIP_SIDE_FRAC = (0.2, 0.7)  # ...its point nearest the guide lies this part of a road width from it
+TIP_MAX_CM = 30.0        # ...and its apex at most this far ahead
+
+
+@dataclass(frozen=True)
+class Tip:
+    """An island's tip ahead: one line that turns back on itself, opening toward the car. The
+    road goes around it: a U-turn to its side."""
+    side: int                       # +1: right of the guide, -1: left
+    apex: Tuple[float, float]       # its farthest point ahead, (lateral, forward) cm
 
 
 @dataclass
@@ -57,6 +79,7 @@ class Points:
     tangent: np.ndarray     # (N, 2) unit vectors along the line: forward part >= 0, or where
                             # along is True, pointing along the line away from its end nearest the car
     along: Optional[np.ndarray] = None   # (N,) the tangent's direction along the line is known
+    tips: Tuple[Tip, ...] = ()           # islands' tips in view (with uturn_cue)
 
     @staticmethod
     def empty() -> "Points":
@@ -199,15 +222,12 @@ def _hops(near: np.ndarray, start: int) -> np.ndarray:
     return dist
 
 
-def _orient_along(xy: np.ndarray, tangent: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-    """(tangents, known): the tangents of one line's points turned to point along it, away from
-    its end nearer the car, and where that is known. The ends are the points farthest in hops
-    through neighboring points (the point nearest the car may be the middle of a line across
-    the view, and a greedy chain skips points and comes back to them: both turned half a line
-    around, review 2026-12-20). Points not linked to that end keep their tangent."""
-    n = len(xy)
-    if n < 2:
-        return tangent, np.zeros(n, bool)
+def _rank_along(xy: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """(rank, d2): each point's place along one line, in hops through neighboring points from
+    the line's end nearer the car (inf where not linked to it), and the squared distances
+    between the points. The ends are the points farthest in hops (the point nearest the car may
+    be the middle of a line across the view, and a greedy chain skips points and comes back to
+    them: both turned half a line around, review 2026-12-20)."""
     d2 = (xy[:, 0, None] - xy[None, :, 0]) ** 2 + (xy[:, 1, None] - xy[None, :, 1]) ** 2
     near = d2 <= LINK_CM ** 2
     np.fill_diagonal(near, False)
@@ -218,7 +238,23 @@ def _orient_along(xy: np.ndarray, tangent: np.ndarray) -> Tuple[np.ndarray, np.n
 
     e1, _ = far_end(int(np.argmin(np.hypot(xy[:, 0], xy[:, 1]))))
     e2, h1 = far_end(e1)
-    rank = h1 if np.hypot(*xy[e1]) <= np.hypot(*xy[e2]) else _hops(near, e2)
+    return (h1 if np.hypot(*xy[e1]) <= np.hypot(*xy[e2]) else _hops(near, e2)), d2
+
+
+def _orient_along(xy: np.ndarray, tangent: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """(tangents, known): the tangents of one line's points turned to point along it, away from
+    its end nearer the car, and where that is known (see _rank_along). Points not linked to
+    that end keep their tangent."""
+    tangent, known, _ = _orient_ranked(xy, tangent)
+    return tangent, known
+
+
+def _orient_ranked(xy: np.ndarray, tangent: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """_orient_along, and the points' rank along the line."""
+    n = len(xy)
+    if n < 2:
+        return tangent, np.zeros(n, bool), np.full(n, np.inf)
+    rank, d2 = _rank_along(xy)
     known = np.isfinite(rank)
     # the way along the line at each point: its neighbors farther along minus those nearer
     close = d2 <= ORIENT_NEAR_CM ** 2
@@ -228,7 +264,56 @@ def _orient_along(xy: np.ndarray, tangent: np.ndarray) -> Tuple[np.ndarray, np.n
     sign = np.sign(np.sum(tangent * way, axis=1))
     sign[sign == 0] = 1.0
     sign[~known] = 1.0
-    return tangent * sign[:, None], known & (np.abs(np.sum(tangent * way, axis=1)) > 0)
+    return tangent * sign[:, None], known & (np.abs(np.sum(tangent * way, axis=1)) > 0), rank
+
+
+def _tip(xy: np.ndarray, tangent: np.ndarray, guide: Optional[Path], width_cm: float) -> Optional[Tip]:
+    """The line of these points (cm, tangents from _cells) as an island's tip, or None (see
+    the TIP_ constants)."""
+    tangent, known, rank = _orient_ranked(xy, tangent)
+    if known.sum() < TIP_MIN_LEN_FRAC * width_cm / CELL_CM:
+        return None
+    r = rank[known]
+    first = known & (rank <= r.min() + TIP_END_HOPS)
+    last = known & (rank >= r.max() - TIP_END_HOPS)
+    w1, w2 = tangent[first].mean(axis=0), tangent[last].mean(axis=0)
+    n1, n2 = float(np.hypot(*w1)), float(np.hypot(*w2))
+    if min(n1, n2) < TIP_END_STEADY or float(w1 @ w2) / (n1 * n2) > TIP_TURN_COS:
+        return None
+    a = int(np.argmax(xy[:, 1]))
+    apex = xy[a]
+    p1, p2 = xy[first].mean(axis=0), xy[last].mean(axis=0)
+    if (apex[1] > TIP_MAX_CM or not known[a] or not r.min() + TIP_END_HOPS < rank[a] < r.max() - TIP_END_HOPS
+            or apex[1] - max(p1[1], p2[1]) < TIP_OPEN_CM):
+        return None
+    gap = p2 - p1
+    if abs(w1[0] * gap[1] - w1[1] * gap[0]) / n1 > TIP_WIDTH_FRAC * width_cm:   # across the legs
+        return None
+    off = _guide_offset(guide, xy)
+    if not TIP_SIDE_FRAC[0] * width_cm <= float(np.min(np.abs(off))) <= TIP_SIDE_FRAC[1] * width_cm:
+        return None
+    return Tip(1 if float(np.median(off)) > 0 else -1, (float(apex[0]), float(apex[1])))
+
+
+def _tips(lines: np.ndarray, birdseye, guide: Optional[Path], width_cm: float) -> Tuple[Tip, ...]:
+    """The islands' tips among the lines of a mask (BEV px), each line tested whole: close to
+    the car a tip is a U too short to be an edge line (run 204554, 43.1 s)."""
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(lines.astype(np.uint8), connectivity=8)
+    cell_px = CELL_CM * birdseye.px_per_cm
+    out = []
+    for i in range(1, n):
+        x, y, w, h, _ = stats[i]
+        if max(w, h) < TIP_MIN_LEN_FRAC * width_cm * birdseye.px_per_cm / 2:
+            continue                                     # too small to hold that much line
+        line = np.zeros_like(lines, dtype=bool)
+        line[y:y + h, x:x + w] = labels[y:y + h, x:x + w] == i
+        centers, axis = _cells(line, cell_px)
+        if len(centers) < TIP_MIN_LEN_FRAC * width_cm / CELL_CM:
+            continue
+        tip = _tip(*_to_car(birdseye, centers, axis), guide, width_cm)
+        if tip is not None:
+            out.append(tip)
+    return tuple(out)
 
 
 def place_groups(across: np.ndarray) -> List[np.ndarray]:
@@ -316,7 +401,9 @@ def find_points(bev: np.ndarray, valid: np.ndarray, params: Params, sp: SimplePa
     any_from = params.dash_any_angle_from_cm if params.dash_any_angle_from_cm > 0 else math.inf
     dashes = _dash_mask(mask, valid, width_px, params, birdseye, guide, any_angle=turning,
                         any_from_cm=any_from)
-    edges = _long_lines(mask & ~dashes, params.edge_min_len_frac * width_px,
+    lines = mask & ~dashes
+    tips = _tips(lines, birdseye, guide, sp.road_width_cm) if params.uturn_cue else ()
+    edges = _long_lines(lines, params.edge_min_len_frac * width_px,
                         params.edge_min_span_frac * width_px)
     cell_px = CELL_CM * birdseye.px_per_cm
     parts = []
@@ -339,7 +426,7 @@ def find_points(bev: np.ndarray, valid: np.ndarray, params: Params, sp: SimplePa
         parts.append((xy[keep], np.full(int(keep.sum()), DASH, np.int8), t[keep],
                       _piece_cm(dashes, centers[keep], birdseye), np.zeros(int(keep.sum()), bool)))
     if not parts:
-        return Points.empty()
+        return dataclasses.replace(Points.empty(), tips=tips)
     xy, t = np.vstack([q[0] for q in parts]), np.vstack([q[2] for q in parts])
     kind = _by_place(xy, np.concatenate([q[1] for q in parts]), t,
                      np.concatenate([q[3] for q in parts]), guide, sp.road_width_cm)
@@ -347,7 +434,7 @@ def find_points(bev: np.ndarray, valid: np.ndarray, params: Params, sp: SimplePa
     in_road = np.where(turning | (xy[:, 1] >= any_from), MAX_SIDE_FRAC, 0.5) * sp.road_width_cm
     keep = (kind != DASH) | (np.abs(offset) <= in_road)   # a dash is in the road
     along = np.concatenate([q[4] for q in parts])
-    return Points(xy[keep], kind[keep], t[keep], along[keep])
+    return Points(xy[keep], kind[keep], t[keep], along[keep], tips)
 
 
 def oriented_estimates(points: Points, sp: SimpleParams) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
