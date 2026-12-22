@@ -68,15 +68,21 @@ def _circle_curvature(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> float:
     return float(-2 * cross / sides) if sides > 0 else 0.0
 
 
-def far_point(center_cm: np.ndarray, along_cm: float, dir_cm: float) -> Tuple[Optional[Tuple[float, float]], float]:
+def far_point(center_cm: np.ndarray, along_cm: float, dir_cm: float,
+              min_s: float = 0.0) -> Tuple[Optional[Tuple[float, float]], float]:
     """The point along_cm along a (lateral, forward) cm line from its near end (its far end if
     the line is shorter), and how far that point lies to the side (+ = right) of the line's near
-    direction: the chord from its first point to the point dir_cm along it. (None, 0) for fewer
-    than two points. A turn far ahead shows here before the near part of the line bends."""
+    direction: the chord from its first point to the point dir_cm along it. A turn far ahead
+    shows here before the near part of the line bends.
+    (None, 0) for fewer than two points, or a line shorter than min_s: the caller passes the
+    steering point's place on the line plus a gap, so the far point never sits on the steering
+    point (on the real mat a one-edge line is often only ~7 cm long, 2026-12-22 run 120538)."""
     c = np.asarray(center_cm, float).reshape(-1, 2)
     if len(c) < 2:
         return None, 0.0
     s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(c, axis=0).T))])
+    if s[-1] < min_s:
+        return None, 0.0
     def at(d: float) -> np.ndarray:
         d = min(d, s[-1])
         return np.array([np.interp(d, s, c[:, 0]), np.interp(d, s, c[:, 1])])
@@ -1026,7 +1032,10 @@ class LaneFinder:
         sample = np.arange(ys.max(), top - 1, -self.p.row_step_px, dtype=float)
         center_bev = np.vstack([np.stack([np.polyval(coeffs, sample), sample], axis=1), extra])
         target = self._target(coeffs, ys, h, w, extra)
-        far, side = far_point(self._to_cm(center_bev, h, w), p.far_point_cm, p.far_dir_cm)
+        center_cm = self._to_cm(center_bev, h, w)
+        steps = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(center_cm, axis=0).T))])
+        on_line = steps[int(np.argmin(np.hypot(*(center_cm - np.asarray(target)).T)))]
+        far, side = far_point(center_cm, p.far_point_cm, p.far_dir_cm, on_line + p.far_min_gap_cm)
         return LaneEstimate(
             center_bev=center_bev,
             confidence=Confidence(confidence),

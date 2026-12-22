@@ -97,7 +97,14 @@ class Driver:
         tangent /= np.maximum(np.hypot(tangent[:, 0], tangent[:, 1]), 1e-9)[:, None]
         right = np.stack([-tangent[:, 1], tangent[:, 0]], axis=1)   # forward is up (y falls): turn it right
         half = right * width_px / 2
-        return RoadView(c - half, c + half, np.ones(len(c), bool), {}, lane.confidence.name)
+        # kept between the view's near and far rows: a center line running sideways along the
+        # bottom (in a full-lock turn) puts one border behind the camera, and the projection
+        # flips such points up into the sky (2026-12-22 run 120538)
+        rows = (0.0, float(self.birdseye.height_px))
+        left, right_border = c - half, c + half
+        left[:, 1] = np.clip(left[:, 1], *rows)
+        right_border[:, 1] = np.clip(right_border[:, 1], *rows)
+        return RoadView(left, right_border, np.ones(len(c), bool), {}, lane.confidence.name)
 
     def _project(self, bev_px: np.ndarray, w: int, h: int) -> np.ndarray:
         """BEV pixels -> pixels of a w x h frame, all of them (the band may reach past the frame)."""

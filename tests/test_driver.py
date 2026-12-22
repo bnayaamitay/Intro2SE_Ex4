@@ -147,3 +147,15 @@ def test_far_image_lies_on_the_center_line_beyond_the_target(size):
 def test_no_far_image_when_the_lane_is_lost():
     r = drive(Driver(P), np.zeros((360, 640, 3), np.uint8))
     assert r.far_image is None
+
+def test_road_band_stays_in_front_of_the_camera():
+    # a center line running sideways along the bottom of the view (in a full-lock turn): its band
+    # must not reach behind the camera, where the projection flips it up into the sky
+    from dataclasses import replace
+    d = Driver(P)
+    est = d.lane_finder.find(*d.birdseye.warp(cv2.resize(frame(), (640, 360))))
+    hpx, wpx = d.birdseye.height_px, d.birdseye.width_px
+    sideways = np.stack([np.linspace(wpx * 0.3, wpx * 0.9, 30), np.full(30, hpx - 2.0)], axis=1)
+    band = d._road_bev(replace(est, center_bev=sideways))
+    for side in (band.left, band.right):
+        assert side[:, 1].max() <= hpx and side[:, 1].min() >= 0

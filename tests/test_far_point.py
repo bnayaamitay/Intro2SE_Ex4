@@ -179,3 +179,23 @@ def test_unknown_width_no_shift():
     c = Controller(ON)
     run(c, [lane(10.0, width=None)] * 20)
     assert c.wide_offset_cm == 0.0
+
+
+# --- the far point is never the steering point -------------------------------------------
+
+def test_line_ending_near_the_steering_point_has_no_far_point():
+    # the line is 13.5 cm long, and the far point must lie at least 15 cm along it (the steering
+    # point's place plus far_min_gap_cm): there is nothing to look at beyond the steering point
+    assert far_point(line(lambda f: 0.0, f1=20.0), 30.0, 8.0, min_s=15.0) == (None, 0.0)
+
+
+def test_line_reaching_past_the_steering_point_keeps_its_far_point():
+    pt, _ = far_point(line(lambda f: 0.0, f1=40.0), 30.0, 8.0, min_s=10.0)
+    assert pt == pytest.approx((0.0, 36.5), abs=0.3)
+
+
+def test_lane_finder_far_point_lies_beyond_the_target():
+    img = make_bev(P)
+    est = LaneFinder(P, PPC, P.bev_near_cm).find(img, np.ones(img.shape[:2], bool))
+    gap = math.hypot(est.far_point_cm[0] - est.target_cm[0], est.far_point_cm[1] - est.target_cm[1])
+    assert gap >= P.far_min_gap_cm

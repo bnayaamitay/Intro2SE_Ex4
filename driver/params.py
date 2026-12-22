@@ -228,6 +228,8 @@ class Params:
     far_point_cm: float = 30.0        # this far along the center line (cm); about where the real mat's
                                       # turns first show at the classic speeds (2026-12-22 recordings)
     far_dir_cm: float = 8.0           # the line's near direction: the chord to this far along it
+    far_min_gap_cm: float = 5.0       # no far point unless the line goes on at least this far past the
+                                      # steering point (else both are the line's end: nothing more to see)
     far_point: bool = False           # on/off: move to the outside of the road while a turn is ahead
     far_bend_min_cm: float = 2.0      # the far point this far to a side is a turn ahead (a little shift)...
     far_bend_full_cm: float = 6.0     # ...and this far is the full shift (a line across is always full)
@@ -290,7 +292,7 @@ _POSITIVE = {
     "dash_gap_cm", "dash_gap_piece_cm", "dash_chain_cm", "dash_chain_angle_deg", "one_edge_flip_rows", "corner_max_cm", "corner_max_angle_deg", "corner_side_toward_deg", "corner_turn_cm", "corner_side_keep_s",
     "corner_speed", "corner_slow_cm", "corner_done_deg", "corner_done_cm", "corner_done_frames", "corner_min_s", "corner_max_s", "corner_rest_s", "speed_max",
     "corner_out_from_cm", "corner_done_confidence",
-    "far_point_cm", "far_dir_cm", "far_bend_full_cm",
+    "far_point_cm", "far_dir_cm", "far_bend_full_cm", "far_min_gap_cm",
 }
 EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0
