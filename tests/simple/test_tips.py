@@ -46,6 +46,41 @@ def test_a_close_tip_cut_by_the_view_is_still_seen():
     assert [t.side for t in tips] == [1]
 
 
+def _erase(bev, corners_cm):
+    """Paint the road's color over a polygon (cm corners): a part of a line the view lost."""
+    poly = np.rint(cm_to_bev(BE, np.array(corners_cm, float))).astype(np.int32)
+    cv2.fillPoly(bev, [poly], STYLES["white"][0])
+    return bev
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_a_tip_whose_apex_the_view_lost_is_still_seen(side):
+    # run 223430, 42.3-42.8 s: the island's apex ~20 cm ahead, a line across the view too thin
+    # for the mask; its two legs ended 4.0-1.6 cm apart, and the tip showed only at 16 cm
+    cx, start = side * (ISLAND_CM / 2 + 6.0), 20.0
+    bev = _erase(make_bev_chain(P, _uturn(side, start)),
+                 [(cx - 1.5, start + 1.0), (cx + 1.5, start + 1.0), (cx + 1.5, start + 4.0), (cx - 1.5, start + 4.0)])
+    tips = _tips(bev)
+    assert [t.side for t in tips] == [side]
+    assert start < tips[0].apex[1] < start + ISLAND_CM / 2 + 1.0
+
+
+def test_an_edge_with_a_gap_is_no_tip():
+    # the two pieces of one edge: the lower one's far end meets the upper one's near end
+    bev = _erase(make_bev_chain(P, straight_chain()), [(4.0, 20.0), (8.0, 20.0), (8.0, 22.5), (4.0, 22.5)])
+    assert _tips(bev) == ()
+
+
+def test_two_short_slanted_lines_whose_ends_meet_are_no_tip():
+    # run 193052, 126.7 s, in the U-turn: two slanted pieces ~5 cm ahead each, their far ends 4 cm
+    # apart, made a false tip; the island's legs reach 11-12 cm ahead (run 223430)
+    bev = np.full((BE.height_px, BE.width_px, 3), STYLES["white"][0], np.uint8)
+    for a, b in (((3.0, 10.0), (11.7, 15.0)), ((6.0, 8.0), (14.7, 13.0))):
+        (xa, ya), (xb, yb) = np.rint(cm_to_bev(BE, np.array([a, b]))).astype(int)
+        cv2.line(bev, (int(xa), int(ya)), (int(xb), int(yb)), STYLES["white"][1], int(round(0.6 * BE.px_per_cm)))
+    assert _tips(bev) == ()
+
+
 def test_a_ring_beside_the_road_is_no_tip():
     # the road sign drawn on the real mat, beyond the outer line (run 204554): a closed ring
     bev = make_bev_chain(P, straight_chain())

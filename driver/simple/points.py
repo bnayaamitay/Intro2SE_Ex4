@@ -62,6 +62,12 @@ TIP_OPEN_CM = 0.5        # ...its farthest point lies between its ends along the
 TIP_WIDTH_FRAC = 1.0     # ...its legs lie at most a road width apart (wider: the U-turn's outer edge)
 TIP_SIDE_FRAC = (0.2, 0.7)  # ...its point nearest the guide lies this part of a road width from it
 TIP_MAX_CM = 30.0        # ...and its apex at most this far ahead
+TIP_JOIN_CM = 4.5        # two lines whose far ends come this close are one tip whose apex the view lost:
+                         # ~20 cm ahead a line across the view is too thin for the mask (run 223430,
+                         # 42.3-42.8 s: the legs' ends 4.0 -> 1.6 cm apart; the tip showed only at 16 cm)
+TIP_JOIN_END_CM = 2.0    # ...each end within this of its line's farthest point,
+TIP_JOIN_LEG_CM = 7.0    # ...each line this long ahead: the island's legs 11-12 cm (run 223430); two slanted
+                         # pieces 5 cm ahead, their ends 4 cm apart, made a false tip (run 193052, 126.7 s)
 
 
 @dataclass(frozen=True)
@@ -163,14 +169,16 @@ def _near_end_offset(line: np.ndarray, birdseye, guide: Optional[Path]) -> float
     return float(_guide_offset(guide, np.array([[x, forward]]))[0])
 
 
-def _cells(mask: np.ndarray, cell_px: float) -> Tuple[np.ndarray, np.ndarray]:
+def _cells(mask: np.ndarray, cell_px: float, origin: Tuple[int, int] = (0, 0)) -> Tuple[np.ndarray, np.ndarray]:
     """One point per cell with pixels (on the line's middle, BEV px) and the line's direction
     there (the main axis of the pixels in the 3 x 3 cells around it, (dx, drow), unit). Cells
-    whose neighborhood is not line-like (a line's end) give no point."""
+    whose neighborhood is not line-like (a line's end) give no point. origin: where the mask's
+    corner lies in the BEV (x, row), for a mask cut from it (the same cells, less work)."""
     ys, xs = np.nonzero(mask)
     if len(xs) == 0:
         return np.zeros((0, 2)), np.zeros((0, 2))
-    gh, gw = int(mask.shape[0] // cell_px) + 1, int(mask.shape[1] // cell_px) + 1
+    ys, xs = ys + origin[1], xs + origin[0]
+    gh, gw = int((mask.shape[0] + origin[1]) // cell_px) + 1, int((mask.shape[1] + origin[0]) // cell_px) + 1
     cy, cx = (ys // cell_px).astype(int), (xs // cell_px).astype(int)
     xs, ys = xs.astype(np.float64), ys.astype(np.float64)
     grids = []
@@ -297,23 +305,70 @@ def _tip(xy: np.ndarray, tangent: np.ndarray, guide: Optional[Path], width_cm: f
 
 def _tips(lines: np.ndarray, birdseye, guide: Optional[Path], width_cm: float) -> Tuple[Tip, ...]:
     """The islands' tips among the lines of a mask (BEV px), each line tested whole: close to
-    the car a tip is a U too short to be an edge line (run 204554, 43.1 s)."""
+    the car a tip is a U too short to be an edge line (run 204554, 43.1 s). With none, each two
+    lines whose far ends nearly meet are tested as one (_joined)."""
     n, labels, stats, _ = cv2.connectedComponentsWithStats(lines.astype(np.uint8), connectivity=8)
-    cell_px = CELL_CM * birdseye.px_per_cm
-    out = []
+    out, pieces = [], []
     for i in range(1, n):
         x, y, w, h, _ = stats[i]
         if max(w, h) < TIP_MIN_LEN_FRAC * width_cm * birdseye.px_per_cm / 2:
             continue                                     # too small to hold that much line
-        line = np.zeros_like(lines, dtype=bool)
-        line[y:y + h, x:x + w] = labels[y:y + h, x:x + w] == i
-        centers, axis = _cells(line, cell_px)
-        if len(centers) < TIP_MIN_LEN_FRAC * width_cm / CELL_CM:
-            continue
-        tip = _tip(*_to_car(birdseye, centers, axis), guide, width_cm)
+        piece = (labels[y:y + h, x:x + w] == i, (int(x), int(y)))
+        pieces.append(piece)
+        tip = _line_tip(*piece, birdseye, guide, width_cm)
         if tip is not None:
             out.append(tip)
+    if not out:
+        for piece in _joined(pieces, birdseye):
+            tip = _line_tip(*piece, birdseye, guide, width_cm)
+            if tip is not None:
+                out.append(tip)
     return tuple(out)
+
+
+def _line_tip(line: np.ndarray, origin: Tuple[int, int], birdseye, guide: Optional[Path],
+              width_cm: float) -> Optional[Tip]:
+    """One line (a mask cut from the BEV at origin (x, row)) as an island's tip, or None."""
+    centers, axis = _cells(line, CELL_CM * birdseye.px_per_cm, origin)
+    if len(centers) < TIP_MIN_LEN_FRAC * width_cm / CELL_CM:
+        return None
+    return _tip(*_to_car(birdseye, centers, axis), guide, width_cm)
+
+
+def _joined(pieces: List[Tuple[np.ndarray, Tuple[int, int]]], birdseye) -> List[Tuple[np.ndarray, Tuple[int, int]]]:
+    """Each two lines (masks cut from the BEV, with their origins) whose far ends (near each
+    line's farthest point) come within TIP_JOIN_CM, as one line with a bridge between those
+    ends: a U whose apex the view lost. Their tips are tested like any line's, so two lines that
+    do not turn back stay no tip."""
+    ppc = birdseye.px_per_cm
+    join_px, end_px = TIP_JOIN_CM * ppc, int(round(TIP_JOIN_END_CM * ppc))
+    legs = []
+    for line, (x, y) in pieces:
+        if line.shape[0] < TIP_JOIN_LEG_CM * ppc:        # forward = up the rows
+            continue
+        yx = np.argwhere(line[:end_px + 1]) + (y, x)     # the far end: the top rows
+        legs.append((line, (x, y), yx[::max(1, len(yx) // 150)]))
+    out = []
+    for a in range(len(legs)):
+        for b in range(a + 1, len(legs)):
+            (la, (xa0, ya0), ea), (lb, (xb0, yb0), eb) = legs[a], legs[b]
+            if max(xa0, xb0) - min(xa0 + la.shape[1], xb0 + lb.shape[1]) > join_px:
+                continue                                 # too far apart across
+            d2 = ((ea[:, None, :] - eb[None, :, :]) ** 2).sum(axis=2)
+            k = int(np.argmin(d2))
+            if d2.flat[k] > join_px ** 2:
+                continue
+            (ya, xa), (yb, xb) = ea[k // d2.shape[1]], eb[k % d2.shape[1]]
+            x0, y0 = min(xa0, xb0), min(ya0, yb0)
+            x1 = max(xa0 + la.shape[1], xb0 + lb.shape[1])
+            y1 = max(ya0 + la.shape[0], yb0 + lb.shape[0])
+            both = np.zeros((y1 - y0, x1 - x0), np.uint8)
+            both[ya0 - y0:ya0 - y0 + la.shape[0], xa0 - x0:xa0 - x0 + la.shape[1]] |= la.astype(np.uint8)
+            both[yb0 - y0:yb0 - y0 + lb.shape[0], xb0 - x0:xb0 - x0 + lb.shape[1]] |= lb.astype(np.uint8)
+            cv2.line(both, (int(xa - x0), int(ya - y0)), (int(xb - x0), int(yb - y0)), 1,
+                     max(1, int(round(0.5 * ppc))))
+            out.append((both.astype(bool), (x0, y0)))
+    return out
 
 
 def place_groups(across: np.ndarray) -> List[np.ndarray]:

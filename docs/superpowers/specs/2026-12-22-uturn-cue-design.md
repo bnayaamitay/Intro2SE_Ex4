@@ -145,3 +145,32 @@ A corner turn that begins with a tip of its side ahead is now marked as a U-turn
 ends it only after `uturn_done_one_edge_s` (10 s on the car). The right lock turns about 16
 degrees per second (90 degrees in 5.7 s), so the 173 degrees take 10-11 s. The first U-turn,
 which has no tip in view, ended at `corner_max_s` (12 s) and came out right.
+
+## A tip whose apex the view loses (run 223430)
+
+The second right U-turn comes 1.6 s after the second left corner. In run 223430 the car left
+that corner on its right, the U-turn's inner side. The tip showed only 0.8 s before the lock,
+too late to cross. The right lock's circle (about 11 cm) ends about 22 cm across from where it
+starts, so from the inner side the car left the mat at the U-turn's end.
+
+The island was in the line mask well before that, but in two pieces. About 20 cm ahead the
+apex, a line across the view, is too thin for the mask. Each leg alone is a straight line, and
+the two legs' far ends were 4.0 to 1.6 cm apart (42.3-42.8 s).
+
+When no line is a tip, each two lines whose far ends come within `TIP_JOIN_CM` (4.5 cm) are
+bridged and tested as one, with every check of a tip. Each must reach `TIP_JOIN_LEG_CM` (7 cm)
+ahead: the island's legs reach 11-12 cm. Without that rule, two short slanted pieces made a false
+tip in 193052 (126.7 s).
+
+**Results** (the seven runs, open loop):
+- Tips are seen earlier:
+  - 223430: 41.9 s at 21.9 cm (was 43.2 s at 16 cm). That is still in the second left turn,
+    so at its end the car crosses to the U-turn's outer side (shift -3.0 cm; it was +2.9 cm).
+  - 202003: 43.0 s (was 44.2 s).
+  - 204440: 42.8 s (was 44.3 s).
+  - 221846: 19.7 s (was 21.1 s).
+  - 221944: 48.7 s (was 50.3 s).
+- Some first U-turns now show their tip as well (202003, 223430).
+- There are no other tips in the seven runs.
+- Cost: the tips search now works on each line's box. It takes 2.65 ms per frame on average
+  (p95 5.6 ms); the step peaks at 32 ms (223430, 30-46 s).
