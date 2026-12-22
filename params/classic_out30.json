@@ -50,6 +50,7 @@
   "corner_exit_hold_s": 2.0,
   "path_after_corner_s": 2.0,
   "path_seeds_lane": true,
+  "jolt_after_corner_s": 2.0,
   "turn_dashes_any_angle": true,
   "dash_any_angle_from_cm": 15.0,
   "corner_side_from_far": true,
