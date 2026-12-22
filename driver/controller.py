@@ -513,7 +513,7 @@ class Controller:
             straight = (lane.confidence != Confidence.LOST and lane.confidence >= self._done_confidence(held) and line_far
                         and lane.heading_deg is not None and abs(lane.heading_deg) <= p.corner_done_deg
                         and lane.target_cm is not None
-                        and -self._done_out(held) <= self.corner_side * lane.target_cm[0] <= p.corner_done_cm)
+                        and -self._done_out(held, lane.confidence) <= self.corner_side * lane.target_cm[0] <= p.corner_done_cm)
             self._corner_done = self._corner_done + 1 if straight else 0
             if held > p.corner_max_s or (held >= p.corner_min_s and self._corner_done >= p.corner_done_frames):
                 self._corner_end_side = self.corner_side
@@ -555,10 +555,15 @@ class Controller:
             return min(p.corner_done_confidence, int(Confidence.ONE_EDGE))
         return p.corner_done_confidence
 
-    def _done_out(self, held: float) -> float:
-        """How far to the turn's outer side the road may be for the turn to end."""
+    def _done_out(self, held: float, confidence: Confidence) -> float:
+        """How far to the turn's outer side the road may be for the turn to end.
+        A lane sure enough only by corner_done_one_edge_s must be near straight ahead: at the
+        end of the right U-turn (run 155009, 61.5 s) the road still turned right (114 deg), then
+        one edge read off the mat's border put it 6.6 cm to the outer side, the turn ended on
+        that, and the car drove off the mat."""
         p = self.p
-        if p.corner_done_out_cm <= 0 or held < p.corner_done_out_s:
+        if (p.corner_done_out_cm <= 0 or held < p.corner_done_out_s
+                or confidence < p.corner_done_confidence):
             return p.corner_done_cm
         return p.corner_done_out_cm
 

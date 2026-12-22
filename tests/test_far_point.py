@@ -242,13 +242,24 @@ def test_steer_fixed_keeps_the_target_at_the_lookahead():
 
 # --- a corner turn ends on one edge once it has gone on long enough ----------------------
 
-def _corner_then_straight(p, conf, seconds):
+def _corner_then_straight(p, conf, seconds, x_cm=0.0):
     c = Controller(p)
     run(c, [lane(0.0, corner_cm=p.corner_turn_left_cm - 1.0, corner_side=-1, p=p)], t0=0.0)
     assert c.corner_since is not None
     n = int(seconds / 0.04)
-    run(c, [lane(0.0, conf=conf, p=p)] * n, t0=0.04)
+    run(c, [lane(0.0, x_cm=x_cm, conf=conf, p=p)] * n, t0=0.04)
     return c
+
+
+def test_one_edge_far_to_the_outer_side_does_not_end_the_turn():
+    # The end of the right U-turn (run 155009, 61.5 s): the road still turned right (heading
+    # 114 deg), then one edge read off the mat's border put the road 6.6 cm to the outer side,
+    # straight ahead; the turn ended on it and the car left the mat. A lane that sure only
+    # because of corner_done_one_edge_s must be near straight ahead, not to the outer side.
+    p = traced_params(corner=True, corner_turn_left_cm=16.0, corner_done_confidence=2, corner_done_one_edge_s=5.0,
+                      corner_done_out_cm=10.0, corner_done_out_s=5.0, corner_max_s=20.0)
+    assert _corner_then_straight(p, Confidence.ONE_EDGE, 7.0, x_cm=6.6).corner_since is not None
+    assert _corner_then_straight(p, Confidence.DASHES, 7.0, x_cm=6.6).corner_since is None
 
 
 def test_one_edge_does_not_end_the_turn_early():
