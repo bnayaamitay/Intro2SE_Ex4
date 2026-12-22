@@ -397,3 +397,15 @@ def test_an_old_far_side_does_not_count():
     run(c, [lane(0.0)] * 2, t0=0.5)
     run(c, [lane(0.0, corner_cm=p.corner_turn_cm - 1.0, corner_side=0)] * 2, t0=0.5 + p.corner_side_keep_s + 0.5)
     assert c.corner_since is None
+
+
+def test_a_line_that_shows_its_side_outweighs_the_far_point():
+    # Run 204440, 46.8-47.0 s: at the second right U-turn the line across showed its side, right,
+    # at 15-16 cm, yet the car turned left at full lock: the far point was confused (left), and
+    # frames of a line with no side had voted left; the votes outweighed the line's own side
+    p = traced_params(far_point=True, corner=True, corner_side_from_far=True, corner_side_votes=True)
+    c = Controller(p)
+    run(c, [lane(-10.0)] * 10, t0=0.0)                                              # far point: left
+    run(c, [lane(-10.0, corner_cm=p.corner_turn_cm + 5.0, corner_side=0)] * 6, t0=0.5)  # a line, no side yet
+    run(c, [lane(0.0, corner_cm=p.corner_turn_cm - 1.0, corner_side=1)] * 2, t0=0.8)    # now it shows: right
+    assert c.corner_since is not None and c.corner_side == 1
