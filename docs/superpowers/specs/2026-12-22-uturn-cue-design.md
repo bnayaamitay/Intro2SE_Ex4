@@ -1,0 +1,110 @@
+# Classic driver: a U-turn seen from its island's tip (#50)
+
+## Why
+
+On the real mat the second right U-turn comes about 30 cm after the second left corner. The car
+leaves the left corner on its outer side, which is the U-turn's inner side, so it reaches the
+U-turn in the middle of the road or to its right. With a right-lock radius of about 11-12 cm on a
+12.4 cm road, it needs to start at least 1.5 cm toward the outer side. It crosses the outer line
+and leaves the mat (runs `car_20261222_202003`, `204440`, `204554`).
+
+Neither early cue works there:
+
+- **The far point (blue dot) points to the wrong side** (run 204554). In the 3 s before the right
+  lock it names the right side in 21% of the frames and the left side in 47%. Three things cause it:
+  - a road sign drawn on the mat, beyond the outer line, is typed a left edge and pulls the path
+    toward it;
+  - close to the car, the island's tip is a U only about 7 x 6 cm, and the edge length test
+    measures its box, so it drops out;
+  - the car's own turn out of the left corner takes the tip out of view.
+- **The line across comes too late.** The U-turn's line across shows only at 15-19 cm: its far part
+  is too faint for the line mask.
+
+Patching the far point did not change the result: neither measuring a line along its length nor a
+tighter side limit for edges helped (21% stayed 21%, or fell to 4% or 11%).
+
+## The signature
+
+A U-turn goes around an island's tip. On the approach, the island's edge on the inner side turns
+back on itself. It forms one connected line, and its two ends both point back toward the car. Its
+farthest point, the tip, lies ahead.
+
+A prototype on the recordings found such a tip before the second U-turn in all three runs:
+- 204554: from 42.8 s, 2.4 s before the lock;
+- 204440: from 44.3 s;
+- 202003: from 44.0 s.
+
+The tip was 9.5-19 cm ahead and on the right. Elsewhere the prototype found only isolated frames,
+more than 30 cm ahead (blurred far lines), and a real tip in front of the car while it stood still.
+
+The sign drawing does not turn back. It is a closed ring, and ordered from its point nearest the
+car, both of its halves run forward.
+
+## What changes
+
+1. **Tips among the points** (`driver/simple/points.py`, with `uturn_cue` on). `find_points` also
+   tests each non-dash line, not only those long enough to be an edge. A line is an island's tip
+   when all of these hold:
+   - it holds at least half a road width of line;
+   - ordered along the line from its end nearer the car (as the edge tangents are), the
+     directions at its two ends are each consistent and are opposite, turned back by at least
+     135 degrees;
+   - its farthest point lies at least 1.5 cm beyond both ends, so the U opens toward the car;
+   - its two legs lie at most a road width apart, measured across them. A wider U is the outer
+     edge of the whole U-turn, not an island;
+   - its point nearest the guide lies 0.2-0.7 road widths from it. A drawing beyond the outer line,
+     or the next road over, lies farther;
+   - its farthest point is at most 30 cm ahead.
+
+   Its side (+1 right, -1 left) is the side of the guide it lies on. `Points` gains `tips`: for
+   each tip, its side and that farthest point (the apex).
+2. **A tip memory** (`TipMemory`, `driver/simple/memory.py`), kept by the path finder.
+   - Each frame the remembered apex moves by the car's own motion (the path memory's arc model).
+   - A sighting on the same side within 6 cm of the remembered apex updates it.
+   - A new tip becomes active once it is seen twice within 5 frames. One stray sighting does not
+     replace an active tip.
+   - The tip is dropped when its apex is less than 3 cm ahead (the car is beside it), after 50 cm
+     of driving without a new sighting, and on `forget` and `new_view`.
+3. **The lane** gains `uturn_side` (+1, -1, or 0 for none) and `uturn_cm` (the apex's forward cm).
+   The classic `Driver.step` fills them from the active tip. When the controller turns at full lock
+   to the tip's side, the U-turn has begun, and the driver clears the tip.
+4. **The controller** (with `uturn_cue` on):
+   - `_turn_ahead`: a tip ahead is a turn ahead, to its side, at full strength. A line across with
+     a known side still comes first; the tip comes before the far point. The early outside line
+     then takes the car toward the outer side, up to the room (3.6 cm on a 12.2 cm road). It holds
+     the car there until the corner turn, even after the tip has left the view.
+   - `_exit_keep`: at the end of a corner turn, a tip ahead on the other side sends the car across
+     to its outer side at once. This is the rule `_next_side` already applies to a far point seen
+     during the turn.
+   - `_corner`: when the line across shows no side, the tip's side counts before the far point's.
+5. **The overlay** draws the active tip as a magenta ring at its apex, so the user can see when
+   the driver has seen a U-turn coming.
+6. **Params:** `uturn_cue` (default off; on in `params/classic_out30.json`). The shape limits stay
+   as constants in `points.py` and `memory.py`, each with the measurement behind it.
+
+## Not changed
+
+- The far point and the path. The sign drawing stays on the mat, cannot be removed, and still
+  pulls the path. Before a U-turn the outside line no longer depends on the path's far end.
+- The first right U-turn: the car is already at full right lock from the corner before it and
+  leaves that corner on the U-turn's outer side, so no tip is needed there.
+
+## Checks
+
+- **Tests on synthetic roads:**
+  - a U-turn ahead, to the right and to the left, gives one tip with its side and apex;
+  - a tip so close that the view cuts its legs is still found;
+  - a ring beside the road, a straight road, a 90-degree corner, and a tip more than 30 cm ahead
+    give none;
+  - with the switch off there are no tips.
+- **Tests on the memory:** two sightings, the car's motion, being passed, the 50 cm limit, a stray
+  sighting.
+- **Tests on the controller:**
+  - the tip outweighs a far point on the other side;
+  - the crossing at a corner turn's end;
+  - the corner's side when the line shows none.
+- **Replays of the real runs:**
+  - tips are seen only before U-turns;
+  - before the second U-turn of 204554, 204440 and 202003, the outside shift (open loop, the car's
+    own commands) reaches the outer side before the lock.
+- **The related test suites, and one 60 s `real_mat` race** with the switch on.
