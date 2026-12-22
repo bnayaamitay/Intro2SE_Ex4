@@ -15,6 +15,7 @@ YELLOW = (0, 255, 255)
 GREEN = (80, 230, 80)
 DOT = (58, 54, 216)         # the steering point: red, in a white ring
 FAR_DOT = (220, 120, 30)    # the far point: blue, in a white ring
+TIP_RING = (255, 0, 255)    # an island's tip ahead (a U-turn coming): a magenta ring
 WHITE = (255, 255, 255)
 ROAD = (200, 160, 90)          # the road band: one calm blue, seen or from memory
 ROAD_ALPHA_NEAR = 0.35         # the band fades from this near the car...
@@ -135,6 +136,9 @@ def draw_center(frame: np.ndarray, result: DriveResult,
         r = max(3, round(h / 70))
         cv2.circle(out, center, r + max(1, round(h / 240)), WHITE, -1, cv2.LINE_AA)
         cv2.circle(out, center, r, FAR_DOT, -1, cv2.LINE_AA)
+    if result.uturn_image is not None:                        # an island's tip ahead: a magenta ring
+        center = tuple(int(round(v)) for v in np.asarray(result.uturn_image) * scale)
+        cv2.circle(out, center, max(5, round(h / 40)), TIP_RING, max(2, round(h / 180)), cv2.LINE_AA)
     return out
 
 

@@ -35,6 +35,7 @@ class DriveResult:
     road_bev: Optional[RoadView] = None    # ... and in the bird's-eye view
     far_image: Optional[Tuple[float, float]] = None      # the far point (the blue dot): sets the simple
                                                          # driver's speed; the classic one's early outside line
+    uturn_image: Optional[Tuple[float, float]] = None    # an island's tip ahead (a U-turn coming, uturn_cue)
 
 
 class Driver:
@@ -90,7 +91,13 @@ class Driver:
         lane = self.lane_finder.find(bev, valid)
         if path is not None:
             lane = self._with_path(lane, path, t)
+        tip = (self.path_finder.tips.active()
+               if self.params.uturn_cue and self.path_finder is not None else None)
+        if tip is not None:
+            lane = replace(lane, uturn_side=tip.side, uturn_cm=tip.apex[1])
         command = self.controller.step(lane, t)
+        if tip is not None and self.controller.in_corner and self.controller.corner_side == tip.side:
+            self.path_finder.tips.clear()                # the U-turn's own full lock: the tip did its work
 
         center = np.zeros((0, 2))
         if len(lane.center_bev):
@@ -101,7 +108,7 @@ class Driver:
         road = RoadView(self._project(road_bev.left, w, h), self._project(road_bev.right, w, h),
                         road_bev.seen, {}, road_bev.state)
         return DriveResult(command, center, lane.center_offset, lane.confidence, bev, lane, target,
-                           road, road_bev, far)
+                           road, road_bev, far, self._cm_to_frame(tip.apex, w, h) if tip is not None else None)
 
     def _with_path(self, lane: LaneEstimate, path, t: float = 0.0) -> LaneEstimate:
         """The lane with what the path along the road knows better. Always the far point: the

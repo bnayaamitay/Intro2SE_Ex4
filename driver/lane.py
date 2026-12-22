@@ -55,6 +55,8 @@ class LaneEstimate:
     corner_side: int = 0                      # the side the road goes on there: -1 left, +1 right, 0 unknown
     far_point_cm: Optional[Tuple[float, float]] = None   # far_point_cm along the center (the blue dot)
     far_side_cm: float = 0.0                  # how far it lies to the side of the line's near direction, + = right
+    uturn_side: int = 0                       # an island's tip ahead (uturn_cue): a U-turn to this side, 0 = none
+    uturn_cm: Optional[float] = None          # ...its apex's forward cm
 
 
 def _lost(road_width_cm: Optional[float]) -> LaneEstimate:
