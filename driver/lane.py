@@ -95,6 +95,26 @@ def far_point(center_cm: np.ndarray, along_cm: float, dir_cm: float,
     return (float(far[0]), float(far[1])), float((u[1] * v[0] - u[0] * v[1]) / n)
 
 
+def keep_side(coeffs: np.ndarray, prev_coeffs: np.ndarray, steer_row: float,
+              width_px: float) -> np.ndarray:
+    """One edge in view: a jump of the center of more than SIDE_FLIP_FRAC of a road width at
+    the steering point, where the center a road width back lies nearer the old one, is the edge
+    read as the other side's: put the center back on the old side (a new array); else coeffs.
+    Run 162323, 31.5 s: after a left corner the center jumped from 1.3 to 16.9 cm on a 12.4 cm
+    road while the road still went left, and the car followed it off the mat."""
+    jump = np.polyval(coeffs, steer_row) - np.polyval(prev_coeffs, steer_row)
+    if abs(jump) <= SIDE_FLIP_FRAC * width_px:
+        return coeffs
+    flipped = np.array(coeffs, float)
+    flipped[-1] -= math.copysign(width_px, jump)
+    if abs(np.polyval(flipped, steer_row) - np.polyval(prev_coeffs, steer_row)) >= abs(jump) / 2:
+        return coeffs
+    return flipped
+
+
+SIDE_FLIP_FRAC = 0.6
+
+
 def extend_to(points_cm: np.ndarray, ahead_cm: float, dir_cm: float = 3.0) -> Tuple[float, float]:
     """The first point of a (lateral, forward) cm line at least ahead_cm from the camera's ground
     point; if the line ends nearer, it goes on straight in the direction of its last dir_cm until
@@ -165,6 +185,7 @@ class LaneFinder:
         self.p = params
         self.ppc = px_per_cm
         self.near_cm = bev_near_cm
+        self.side_jumps_ok = False   # set by the driver: in a turn the road jumps in view for real
         self.reset()
 
     def reset(self) -> None:
@@ -1032,6 +1053,9 @@ class LaneFinder:
             self._learn_road_color(rows, bev, mask)
 
         # smooth over frames; a sharp jump is not followed (likely a wrong lock)
+        if (p.one_edge_keep_side and not self.side_jumps_ok and self.prev_coeffs is not None
+                and confidence == Confidence.ONE_EDGE and self.width_px):
+            coeffs = keep_side(coeffs, self.prev_coeffs, steer_row, self.width_px)
         if self.prev_coeffs is not None:
             jump = abs(np.polyval(coeffs, steer_row) - np.polyval(self.prev_coeffs, steer_row))
             jump_limit = p.max_jump_frac * (self.width_px or width)

@@ -3,6 +3,7 @@ a car at the mat's border sees one black line with the pink road on one side and
 on the other; by its place in the view alone the line was taken for the wrong edge, and the
 center went onto the floor (2026-12-22 run 120538)."""
 import numpy as np
+import pytest
 
 from driver.lane import Confidence, LaneFinder
 from tests.traced_world import traced_params
@@ -103,3 +104,32 @@ def test_unknown_road_color_changes_nothing():
     g = LaneFinder(traced_params(), PPC, p.bev_near_cm)
     old = run(g, one_line(p, 140, road_left=True))
     assert f.road_color is None or est.target_cm == old.target_cm
+
+
+# --- one edge: a jump of about a road width is the edge read on the wrong side ------------
+
+from driver.lane import keep_side  # noqa: E402
+
+
+def test_a_jump_of_a_road_width_is_put_back_on_the_old_side():
+    # Run 162323, 31.5 s: after a left corner one edge in view, and the center at the steering
+    # point jumped from 1.3 to 16.9 cm (12.4 cm road) while the road still went left: the edge
+    # was read as the other side's. Moved back by a road width it lies 3.2 cm from the old.
+    ppc, w = 8.0, 12.4 * 8.0
+    prev = np.array([0.0, 0.0, 200.0 + 1.3 * ppc])
+    new = np.array([0.0, 0.0, 200.0 + 16.9 * ppc])
+    out = keep_side(new, prev, steer_row=100.0, width_px=w)
+    assert np.polyval(out, 100.0) == pytest.approx(200.0 + 4.5 * ppc)
+
+
+def test_a_small_jump_is_left_alone():
+    prev = np.array([0.0, 0.0, 200.0])
+    new = np.array([0.0, 0.0, 216.0])
+    assert keep_side(new, prev, steer_row=100.0, width_px=99.2) is new
+
+
+def test_a_half_width_jump_is_left_alone():
+    # half a road width either way: neither side is nearer, nothing to say
+    prev = np.array([0.0, 0.0, 200.0])
+    new = np.array([0.0, 0.0, 250.0])
+    assert keep_side(new, prev, steer_row=100.0, width_px=99.2) is new

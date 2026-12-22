@@ -107,6 +107,8 @@ class Params:
     one_edge_dash_side: bool = False  # one edge line in view and dashes half a road beyond it (in at least
     one_edge_flip_rows: int = 3       # one_edge_flip_rows rows, more than on the near side): the road is
                                       # beyond the line (the car crossed it, deep in a tight turn)
+    one_edge_keep_side: bool = False  # one edge, the center jumped about a road width: the edge was read on
+                                      # the wrong side; keep the old side (lane.keep_side, #50)
     one_edge_color_side: bool = False  # one edge line in view: the side of it with the road's color (learned
                                       # between both edges) is the road; flips like one_edge_dash_side (#50)
     color_side_margin: float = 30.0   # a side counts when its color is this much closer (sum over B, G, R) to
