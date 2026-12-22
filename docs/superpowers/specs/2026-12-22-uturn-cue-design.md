@@ -188,3 +188,27 @@ U-turn's line across ahead, `corner_out_right_wheel` (15) kept it at 35. While a
 the shift lies on its outer side, both limits are now `uturn_out_wheel` (50 on the car: the
 road's own wheel is the only limit). Replayed, the wheel goes to 0-16 and then 23-28, where the
 car had 18-20 and then 35.
+
+## The same-side rest held the second left turn back (232852)
+
+`corner_rest_s` (2 s, counted from the previous same-side turn's end) blocks the car's own corner
+lines right after a turn. It also blocked the second left corner: in 17 of 26 laps of the
+recordings the L95 -> L90 gap was 2.0-2.3 s, never less, and in the replay of 232852 the L90
+turn waited 0.57 s (its line across came within reach at 16.3 cm and the turn began at 13.6 cm).
+A late L90 is a wide L90, and a wide L90 leaves the car on the inner side of the second U-turn
+(the phone put it 3.1-4.0 cm inside the center there). The car's own lines came at most 1.17 s
+after a turn (204554, after an early U-turn end); the next corner's line came 1.30 s or more
+after. classic_out30 now rests 1.2 s. Replayed, L90 begins 0.7 s (2.7 cm) earlier in 232852, and
+five more runs (231518, 223430, 221944, 204554, 161323) show no extra turn; three of their turns
+begin 2-6 cm earlier.
+
+## One throttle byte faster (run 001936)
+
+At corner_speed 7.06 % (byte 0x90, one above 6.05 %) the camera's yaw (the room above the horizon,
+phase correlation) put the full lock at 16.0-16.3 deg/s right and 11.9-14.1 deg/s left, against
+14.1-14.4 and 10.9-15.6 at 6.05 % in 232852: 1.13x, inside the 14-24 deg/s that one byte already
+spans from run to run. Turn timers scaled for 1.4x cut the first U-turn at 148 deg (corner_max_s
+9 s), and at the higher straight speed the steering swung 67 -> 11 -> 98 -> 0 within 4 s after an
+early end of the first left turn, until the road was lost. params/classic_out30_fast.json keeps
+the faster set with its timers set back for 1.13x. Time-based turn ends stay fragile while the
+rate varies this much; an end by the measured angle would not.
