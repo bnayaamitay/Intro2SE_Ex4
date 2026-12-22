@@ -60,5 +60,6 @@
   "along_path": true,
   "corner_side_votes": true,
   "uturn_cue": true,
-  "uturn_done_one_edge_s": 10.0
+  "uturn_done_one_edge_s": 10.0,
+  "uturn_out_wheel": 50.0
 }

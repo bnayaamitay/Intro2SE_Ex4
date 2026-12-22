@@ -271,6 +271,11 @@ class Params:
                                       # corner_done_one_edge_s). Runs 221846/221944 (2026-12-22): the second
                                       # right U-turn's lock ended on one edge at 5 s, ~90 deg round (phone);
                                       # it turns ~16 deg/s, so its 173 deg take 10-11 s
+    uturn_out_wheel: float = 0.0      # moving out toward a U-turn's outer side (a tip held), the wheel may pull
+                                      # this far from straight and from the road's own wheel (0 = far_out_wheel).
+                                      # Run 231518 (2026-12-22): out of the second left corner far_out_wheel held
+                                      # it at 20-35, the car got 1.7 of 3.4 cm out in 1.4 s, and the U-turn
+                                      # (~13.5 cm radius on the mat, phone) ended on the outer line
     far_bend_min_cm: float = 2.0      # the far point this far to a side is a turn ahead (a little shift)...
     far_bend_full_cm: float = 6.0     # ...and this far is the full shift (a line across is always full)
     far_out_wheel: float = 15.0       # while moving out, the wheel stays this close to straight on the outer

@@ -405,10 +405,17 @@ class Controller:
         return (self._exit_shift != 0.0 and self._corner_end_t is not None
                 and t - self._corner_end_t <= self.p.corner_exit_hold_s)
 
-    def _gentle_out(self, wheel: float, plain: float) -> float:
-        """While the shift pulls the wheel outward, it goes at most far_out_wheel from straight,
+    def _uturn_out(self, lane: LaneEstimate) -> bool:
+        """Moving out toward a U-turn's outer side (a tip held, the shift on that side), with
+        uturn_out_wheel set: little time to get there, so the wheel may pull harder."""
+        return (self.p.uturn_cue and self.p.uturn_out_wheel > 0 and lane.uturn_side != 0
+                and self.wide_offset_cm * lane.uturn_side < 0)
+
+    def _gentle_out(self, wheel: float, plain: float, out_wheel: float) -> float:
+        """While the shift pulls the wheel outward, it goes at most out_wheel (far_out_wheel, or
+        uturn_out_wheel toward a U-turn's outer side) from straight,
         unless the road alone asks for more (an S-bend before the turn).
-        It also goes at most far_out_wheel off the road's own wheel: when the road itself still
+        It also goes at most that far off the road's own wheel: when the road itself still
         turns toward the coming corner (the car is wide, or angled out of the last corner), the
         shift must not cancel that. Run 153217, 44 s, between two left corners: the road asked
         for 14, the shift made it 44, and the car came into the next corner 4 cm wide."""
@@ -416,7 +423,7 @@ class Controller:
             return wheel
         out = 1.0 if self.wide_offset_cm > 0 else -1.0
         road = out * (plain - WHEEL_CENTER)
-        limit = min(max(self.p.far_out_wheel, road), road + self.p.far_out_wheel)
+        limit = min(max(out_wheel, road), road + out_wheel)
         return WHEEL_CENTER + out * min(out * (wheel - WHEEL_CENTER), limit)
 
     # --- the steering point's distance ---------------------------------------------------
@@ -614,9 +621,10 @@ class Controller:
 
     def _done_confidence(self, held: float) -> int:
         """How sure the lane must be to end the turn: corner_done_confidence, but one edge
-        after corner_done_one_edge_s (when set; in a U-turn, uturn_done_one_edge_s). On the real mat the car circled at full lock
-        for 15-20 s three times, the road straight ahead with one edge in view, while the turn
-        waited for the dashes or both edges (2026-12-22 run 131048); good turns took 5-11 s."""
+        after corner_done_one_edge_s (when set; in a U-turn, uturn_done_one_edge_s). On the real
+        mat the car circled at full lock for 15-20 s three times, the road straight ahead with one
+        edge in view, while the turn waited for the dashes or both edges (2026-12-22 run 131048);
+        good turns took 5-11 s."""
         p = self.p
         one_edge_s = p.corner_done_one_edge_s
         if self._uturn_turn and p.uturn_done_one_edge_s > 0:
@@ -686,11 +694,15 @@ class Controller:
             self._wide_update(wanted)
             wheel = steer_to_wheel(self._wide_target(lane), self.p)
             if self.p.far_point:
-                wheel = self._gentle_out(wheel, plain)
+                out = self.p.uturn_out_wheel if self._uturn_out(lane) else self.p.far_out_wheel
+                wheel = self._gentle_out(wheel, plain, out)
         else:
             wheel = plain
         if right_ahead:
-            wheel = min(max(wheel, WHEEL_CENTER - self.p.corner_out_right_wheel), WHEEL_CENTER + self.p.corner_pre_right_wheel)
+            out_right = self.p.corner_out_right_wheel
+            if self._uturn_out(lane):
+                out_right = max(out_right, self.p.uturn_out_wheel)   # a right U-turn's line ahead
+            wheel = min(max(wheel, WHEEL_CENTER - out_right), WHEEL_CENTER + self.p.corner_pre_right_wheel)
         target = min(speed_for_curvature(lane.curvature, self.p), self._cap(lane.confidence), self.p.speed_max)
         if self.p.corner and lane.corner_cm is not None and lane.corner_cm <= self.p.corner_slow_cm:
             self._corner_near_t = t

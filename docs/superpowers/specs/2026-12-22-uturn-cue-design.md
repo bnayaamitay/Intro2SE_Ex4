@@ -174,3 +174,17 @@ tip in 193052 (126.7 s).
 - There are no other tips in the seven runs.
 - Cost: the tips search now works on each line's box. It takes 2.65 ms per frame on average
   (p95 5.6 ms); the step peaks at 32 ms (223430, 30-46 s).
+
+## Across to the U-turn's outer side, harder (run 231518)
+
+With the earlier tip, the car crossed at the second left corner's exit and moved 4.1 cm in the
+1.4 s before the lock: from 2.4 cm on the inner side to 1.7 cm on the outer side, of the 3.4 cm
+of room. From there the U-turn ended on the outer line. The phone puts the right lock's radius
+on the mat at about 13.5 cm, against 11 cm measured on 2026-12-15. After the lock the car stood
+off the mat. It read a seam in the floor and the mat's edge as a road, and drove along them.
+
+The crossing was held gentle: `far_out_wheel` (30) kept the wheel at 20, and then, with the
+U-turn's line across ahead, `corner_out_right_wheel` (15) kept it at 35. While a tip is held and
+the shift lies on its outer side, both limits are now `uturn_out_wheel` (50 on the car: the
+road's own wheel is the only limit). Replayed, the wheel goes to 0-16 and then 23-28, where the
+car had 18-20 and then 35.

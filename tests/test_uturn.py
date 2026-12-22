@@ -165,3 +165,47 @@ def test_a_corner_without_a_tip_keeps_corner_done_one_edge_s():
 def test_without_uturn_done_one_edge_s_a_u_turn_ends_as_any_turn():
     p = dataclasses.replace(LONG, uturn_done_one_edge_s=0.0)
     assert _right_turn_then_one_edge(p, 6.0).corner_since is None
+
+
+# --- across to a U-turn's outer side: the wheel may pull harder --------------------------------
+
+WIDE = dataclasses.replace(U, far_out_wheel=15.0, uturn_out_wheel=50.0)
+
+
+def _wheels(p, uturn_side, n=25):
+    """The road ahead bending right (its own wheel right of straight), a wide road: the shift
+    toward a right U-turn's outer side pulls left against it."""
+    c = Controller(p)
+    return [cmd.wheel for cmd, _ in run(c, [ulane(uturn_side, x_cm=3.0, width=20.0, p=p)] * n)]
+
+
+def test_across_to_a_u_turns_outer_side_the_wheel_pulls_harder():
+    # run 231518, 45.9-47.3 s: out of the second left corner toward the right U-turn, far_out_wheel
+    # held the wheel at 20-35; the car got 1.7 cm out of the 3.4 it had room for, and the U-turn
+    # from there ended on the outer line
+    harder = _wheels(WIDE, 1)
+    gentle = _wheels(dataclasses.replace(WIDE, uturn_out_wheel=0.0), 1)
+    assert min(harder) < min(gentle) - 5.0
+
+
+def test_without_a_tip_the_move_out_stays_gentle():
+    p = dataclasses.replace(WIDE, far_point=True)
+    c, plain = Controller(p), Controller(dataclasses.replace(p, uturn_out_wheel=0.0))
+    lanes = [ulane(0, 2 * p.far_bend_full_cm, x_cm=3.0, width=20.0, p=p)] * 25
+    assert [x[0] for x in run(c, lanes)] == [x[0] for x in run(plain, lanes)]
+
+
+def test_a_right_u_turn_line_ahead_does_not_hold_the_wheel_gentle():
+    # run 231518, 46.7-47.2 s: the U-turn's line across in view, corner_out_right_wheel held the
+    # wheel at 35 for the last half second before the lock
+    p = dataclasses.replace(WIDE, corner_out_right_wheel=15.0, corner_pre_right_wheel=10.0)
+    far = min(p.corner_out_from_cm, p.far_point_cm) - 1.0
+    assert far > p.corner_turn_cm
+
+    def wheels(q):
+        c = Controller(q)
+        return [cmd.wheel for cmd, _ in run(c, [ulane(1, corner_cm=far, corner_side=1, x_cm=3.0, width=20.0, p=q)] * 25)]
+
+    gentle = wheels(dataclasses.replace(p, uturn_out_wheel=0.0))
+    assert min(gentle) >= WHEEL_CENTER - 15.0 - 1e-6
+    assert min(wheels(p)) < WHEEL_CENTER - 15.0 - 5.0
