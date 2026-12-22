@@ -78,3 +78,67 @@ def test_a_far_tip_is_not_trusted():
 
 def test_no_tips_with_the_switch_off():
     assert _tips(make_bev_chain(P, _uturn(1, 20.0)), params=Params()) == ()
+
+
+# --- the memory ----------------------------------------------------------------------------
+
+from core.controls import Command                                       # noqa: E402
+from driver.controller import travel_cm_s                               # noqa: E402
+from driver.simple.memory import TipMemory                              # noqa: E402
+from driver.simple.points import Tip                                    # noqa: E402
+
+AHEAD = Tip(1, (4.0, 15.0))
+STRAIGHT = Command(50.0, 6.0)
+
+
+def _seen(times=2, tip=AHEAD):
+    m = TipMemory(P)
+    for _ in range(times):
+        m.advance(STRAIGHT, 0.0)
+        m.see([tip])
+    return m
+
+
+def test_a_tip_counts_once_seen_twice():
+    assert _seen(1).active() is None
+    tip = _seen(2).active()
+    assert tip.side == 1 and tip.apex == pytest.approx(AHEAD.apex)
+
+
+def test_the_tip_moves_with_the_car_and_is_kept_out_of_view():
+    m = _seen()
+    dt = 5.0 / travel_cm_s(STRAIGHT, P)                  # 5 cm straight on, no new sighting
+    m.advance(STRAIGHT, dt)
+    m.see([])
+    assert m.active().apex == pytest.approx((4.0, 10.0), abs=0.05)
+
+
+def test_the_tip_goes_once_the_car_is_beside_it():
+    m = _seen()
+    m.advance(STRAIGHT, 13.0 / travel_cm_s(STRAIGHT, P))   # the apex 2 cm ahead
+    assert m.active() is None
+
+
+def test_the_tip_goes_after_50_cm_without_a_sighting():
+    m = _seen(tip=Tip(1, (4.0, 29.0)))
+    back = Command(50.0, -6.0)                            # reversing keeps it ahead, the drive counts
+    m.advance(back, 51.0 / abs(travel_cm_s(back, P)))
+    assert m.active() is None
+
+
+def test_one_stray_sighting_does_not_replace_the_tip():
+    m = _seen()
+    m.advance(STRAIGHT, 0.0)
+    m.see([Tip(-1, (-6.0, 20.0))])
+    assert m.active().side == 1
+    for _ in range(6):                                    # the stray one is forgotten
+        m.advance(STRAIGHT, 0.0)
+        m.see([])
+    m.see([Tip(-1, (-6.0, 20.0))])
+    assert m.active().side == 1
+
+
+def test_clear_forgets_the_tip():
+    m = _seen()
+    m.clear()
+    assert m.active() is None

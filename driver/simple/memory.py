@@ -92,3 +92,67 @@ class PathMemory:
             outside = np.zeros(0, bool)
         self.xy = np.vstack([new, self.xy[outside]])
         self.age_cm = np.concatenate([np.zeros(len(new)), self.age_cm[outside]])
+
+
+# An island's tip (a U-turn ahead, #50). Run 204554: the tip was seen from 2.4 s before the right
+# lock, and the car's own turn took it out of view 1.2 s before the lock.
+TIP_SIGHTINGS = 2        # a tip counts once seen this many times...
+TIP_SIGHT_FRAMES = 5     # ...each within this many frames of the last
+TIP_MATCH_CM = 6.0       # a sighting this near the remembered apex, on its side, is the same tip
+TIP_PASSED_CM = 3.0      # the tip is dropped once its apex is less than this far ahead (the car is
+                         # beside it: the U-turn is under way)...
+TIP_KEEP_CM = 50.0       # ...or after this much driving without a sighting (the motion's error grows)
+
+
+class TipMemory:
+    """The last island's tip seen ahead, in the car's frame, moved by the car's own motion as
+    the path memory is: it is kept after the tip leaves the view. A new tip counts once seen
+    TIP_SIGHTINGS times; one stray sighting does not replace a tip that counts."""
+
+    def __init__(self, params: Params):
+        self.params = params
+        self.clear()
+
+    def clear(self) -> None:
+        self._tip: Optional[list] = None        # [side, apex (2,), cm driven since last seen]
+        self._new: Optional[list] = None        # [side, apex (2,), sightings, frames since last seen]
+
+    def advance(self, cmd: Command, dt: float) -> None:
+        """The car drove under cmd for dt seconds: the remembered apexes move."""
+        distance = travel_cm_s(cmd, self.params) * dt if dt > 0 else 0.0
+        if self._new is not None:
+            self._new[1] = move_points(self._new[1], cmd.wheel, distance, self.params)[0]
+            self._new[3] += 1
+            if self._new[3] > TIP_SIGHT_FRAMES:
+                self._new = None
+        if self._tip is not None:
+            self._tip[1] = move_points(self._tip[1], cmd.wheel, distance, self.params)[0]
+            self._tip[2] += abs(distance)
+            if self._tip[1][1] < TIP_PASSED_CM or self._tip[2] > TIP_KEEP_CM:
+                self._tip = None
+
+    def see(self, tips) -> None:
+        """This frame's tips (points.Tip): the nearest one is a sighting."""
+        if not tips:
+            return
+        tip = min(tips, key=lambda t: t.apex[1])
+        apex = np.asarray(tip.apex, float)
+        def same(kept) -> bool:
+            return kept is not None and kept[0] == tip.side and np.hypot(*(kept[1] - apex)) <= TIP_MATCH_CM
+        if same(self._tip):
+            self._tip[1], self._tip[2] = apex, 0.0
+        elif same(self._new):
+            self._new[1], self._new[2], self._new[3] = apex, self._new[2] + 1, 0
+            if self._new[2] >= TIP_SIGHTINGS:
+                self._tip, self._new = [tip.side, apex, 0.0], None
+        else:
+            self._new = [tip.side, apex, 1, 0]
+            if TIP_SIGHTINGS <= 1:
+                self._tip, self._new = [tip.side, apex, 0.0], None
+
+    def active(self):
+        """The tip that counts (points.Tip, its apex where it is now), or None."""
+        from driver.simple.points import Tip                # points.py imports path.py, as we do
+        if self._tip is None:
+            return None
+        return Tip(int(self._tip[0]), (float(self._tip[1][0]), float(self._tip[1][1])))

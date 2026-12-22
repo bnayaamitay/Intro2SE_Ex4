@@ -22,7 +22,7 @@ import numpy as np
 from core.controls import Command
 from driver.lines import surface_color
 from driver.params import Params
-from driver.simple.memory import PathMemory
+from driver.simple.memory import PathMemory, TipMemory
 from driver.simple.params import SimpleParams
 from driver.simple.path import Path, walk_path
 from driver.simple.points import Points, center_estimates, find_points
@@ -37,6 +37,7 @@ class PathFinder:
     def __init__(self, params: Params, sp: SimpleParams):
         self.params, self.sp = params, sp
         self.memory = PathMemory(sp, params)
+        self.tips = TipMemory(params)                 # an island's tip ahead (with uturn_cue)
         self.width = RoadWidth(sp)
         self.last_points = Points.empty()
         self.last_estimates = (np.zeros((0, 2)), np.zeros(0))
@@ -48,11 +49,13 @@ class PathFinder:
         one and the kept color are forgotten."""
         self.width.reset()
         self.surface, self._surface_misses = None, 0
+        self.tips.clear()
 
     def forget(self) -> None:
         """Someone else drove the car: the memory is not its path any more, and it may stand on
         another surface."""
         self.memory.clear()
+        self.tips.clear()
         self.surface, self._surface_misses = None, 0
 
     def sp_now(self) -> SimpleParams:
@@ -65,9 +68,11 @@ class PathFinder:
         since the last frame) for dt seconds."""
         sp = self.sp_now()                      # this frame works with the width kept so far
         self.memory.advance(ran, dt)
+        self.tips.advance(ran, dt)
         points = find_points(bev, valid, self.params, sp, birdseye, self.memory.guide(),
                              self.road_color(bev, valid), turning)
         self.last_points = points
+        self.tips.see(points.tips)
         self.width.update(measure_width(points, sp))                          # counts from the next frame
         self.last_estimates = center_estimates(points, sp)
         cxy, cweight, _ = self.memory.carried()
