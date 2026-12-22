@@ -362,6 +362,10 @@ class Controller:
         if (p.corner and lane.corner_cm is not None and lane.corner_cm <= p.far_point_cm
                 and self._seen_side != 0 and t - self._seen_side_t <= p.corner_side_keep_s):
             return self._seen_side, 1.0
+        if p.uturn_cue and lane.uturn_side != 0:
+            # an island's tip ahead: a U-turn to its side, held until the turn (#50: before the
+            # real mat's second right U-turn the far point lay to the left in 47% of the frames)
+            return lane.uturn_side, 1.0
         d = lane.far_side_cm
         if lane.far_point_cm is None or abs(d) < p.far_bend_min_cm:
             return 0, 0.0
@@ -389,6 +393,8 @@ class Controller:
             # 165146, 36.3 s: out of the second left on the right, kept there, the right U-turn
             # just after it began from its inner side)
             return -self._next_side * room
+        if self.p.uturn_cue and lane.uturn_side == -self.corner_side:
+            return -lane.uturn_side * room              # a U-turn the other way ahead: the same
         keep = -lane.target_cm[0]
         if keep * self.corner_side >= 0:
             return 0.0                                  # came out on the inner side
@@ -535,6 +541,9 @@ class Controller:
             if lane.corner_cm is not None and lane.corner_side != 0:
                 self._seen_side, self._seen_side_t = self._vote_side(lane.corner_side, t), t
                 self._line_side_t = t
+            elif (lane.corner_cm is not None and p.uturn_cue and lane.uturn_side != 0
+                  and t - self._line_side_t > p.corner_side_keep_s):
+                self._seen_side, self._seen_side_t = lane.uturn_side, t   # no side from the line: the tip's
             elif (lane.corner_cm is not None and p.corner_side_from_far and self._far_side != 0
                   and t - self._far_side_t <= p.corner_side_keep_s
                   and t - self._line_side_t > p.corner_side_keep_s):

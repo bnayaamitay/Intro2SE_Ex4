@@ -63,3 +63,70 @@ def test_the_tip_goes_once_the_car_turns_to_its_side():
     d.controller.corner_since, d.controller.corner_side = 0.0, 1    # the U-turn's full lock runs
     d.step(img, 4 * DT)
     assert d.path_finder.tips.active() is None
+
+
+# --- the controller ------------------------------------------------------------------------
+
+from driver.controller import WHEEL_CENTER, Controller                      # noqa: E402
+from tests.test_far_point import ROOM, lane, run                             # noqa: E402
+from tests.traced_world import traced_params                                 # noqa: E402
+
+U = traced_params(far_point=True, corner=True, uturn_cue=True, corner_turn_left_cm=16.0,
+                  corner_min_s=1.0, corner_exit_hold_s=2.0)
+
+
+def ulane(uturn_side, side_cm=0.0, p=U, **kw):
+    """A lane with the far point side_cm to the side and an island's tip ahead to uturn_side."""
+    return dataclasses.replace(lane(side_cm, p=p, **kw), uturn_side=uturn_side,
+                               uturn_cm=15.0 if uturn_side else None)
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_a_tip_ahead_moves_out_to_the_u_turns_outer_side(side):
+    c = Controller(U)
+    run(c, [ulane(side)] * 30)
+    assert c.wide_offset_cm == pytest.approx(-side * ROOM)
+
+
+def test_the_tip_outweighs_a_far_point_on_the_other_side():
+    # run 204554, 43.1-45.1 s: the far point flipped 16-25 cm to the left (a sign drawn beyond
+    # the outer line), the move out turned back, and the car met the right U-turn mid-road
+    c, off = Controller(U), Controller(dataclasses.replace(U, uturn_cue=False))
+    run(c, [ulane(1, -2 * U.far_bend_full_cm)] * 30)
+    run(off, [ulane(1, -2 * U.far_bend_full_cm, p=off.p)] * 30)
+    assert c.wide_offset_cm == pytest.approx(-ROOM)
+    assert off.wide_offset_cm == pytest.approx(ROOM)
+
+
+def test_a_line_across_with_its_own_side_comes_first():
+    c = Controller(U)
+    run(c, [ulane(1, corner_cm=U.far_point_cm - 1.0, corner_side=-1)] * 30)
+    assert c.corner_since is None and c.wide_offset_cm == pytest.approx(ROOM)
+
+
+def test_out_of_a_corner_toward_a_u_turn_the_other_way():
+    # the second left corner, then the right U-turn 30 cm on: the tip ahead sends the car across
+    # to the U-turn's outer side at the corner's exit (as a far point seen in the turn does)
+    c = Controller(U)
+    run(c, [lane(0.0, corner_cm=U.corner_turn_left_cm - 1.0, corner_side=-1, p=U)], t0=0.0)
+    run(c, [ulane(0, x_cm=-2.2)] * int(0.9 / 0.04), t0=0.04)
+    assert c.corner_since is not None
+    out = run(c, [ulane(1, x_cm=-2.2)] * int(1.5 / 0.04), t0=1.0)
+    assert c.corner_since is None
+    assert c.wide_offset_cm < -2.0
+    assert min(cmd.wheel for cmd, _ in out) < WHEEL_CENTER - 10
+
+
+def test_a_corner_with_no_side_takes_the_tips_side():
+    c = Controller(U)
+    run(c, [ulane(1)] * 10, t0=0.0)
+    run(c, [ulane(1, corner_cm=U.corner_turn_cm - 1.0, corner_side=0)] * 2, t0=0.5)
+    assert c.corner_since is not None and c.corner_side == 1
+
+
+def test_without_the_switch_a_tip_changes_nothing():
+    p = dataclasses.replace(U, uturn_cue=False)
+    a, b = Controller(p), Controller(p)
+    ra = run(a, [ulane(1, p=p)] * 20 + [ulane(1, corner_cm=p.corner_turn_cm - 1.0, corner_side=0, p=p)] * 2)
+    rb = run(b, [ulane(0, p=p)] * 20 + [ulane(0, corner_cm=p.corner_turn_cm - 1.0, corner_side=0, p=p)] * 2)
+    assert [x[0] for x in ra] == [x[0] for x in rb] and a.corner_since is None
