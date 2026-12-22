@@ -53,6 +53,8 @@ class LaneEstimate:
     corner_cm: Optional[float] = None         # a sharp corner: forward cm (from the lens) of the line across
                                               # the road ahead; None = no such line
     corner_side: int = 0                      # the side the road goes on there: -1 left, +1 right, 0 unknown
+    far_point_cm: Optional[Tuple[float, float]] = None   # far_point_cm along the center (the blue dot)
+    far_side_cm: float = 0.0                  # how far it lies to the side of the line's near direction, + = right
 
 
 def _lost(road_width_cm: Optional[float]) -> LaneEstimate:
@@ -64,6 +66,27 @@ def _circle_curvature(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> float:
     cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
     sides = np.linalg.norm(b - a) * np.linalg.norm(c - b) * np.linalg.norm(c - a)
     return float(-2 * cross / sides) if sides > 0 else 0.0
+
+
+def far_point(center_cm: np.ndarray, along_cm: float, dir_cm: float) -> Tuple[Optional[Tuple[float, float]], float]:
+    """The point along_cm along a (lateral, forward) cm line from its near end (its far end if
+    the line is shorter), and how far that point lies to the side (+ = right) of the line's near
+    direction: the chord from its first point to the point dir_cm along it. (None, 0) for fewer
+    than two points. A turn far ahead shows here before the near part of the line bends."""
+    c = np.asarray(center_cm, float).reshape(-1, 2)
+    if len(c) < 2:
+        return None, 0.0
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(c, axis=0).T))])
+    def at(d: float) -> np.ndarray:
+        d = min(d, s[-1])
+        return np.array([np.interp(d, s, c[:, 0]), np.interp(d, s, c[:, 1])])
+    far = at(along_cm)
+    u = at(dir_cm) - c[0]
+    n = math.hypot(u[0], u[1])
+    if n < 1e-9:
+        return (float(far[0]), float(far[1])), 0.0
+    v = far - c[0]
+    return (float(far[0]), float(far[1])), float((u[1] * v[0] - u[0] * v[1]) / n)
 
 
 def _runs(row: np.ndarray) -> List[Tuple[int, int]]:
@@ -1003,6 +1026,7 @@ class LaneFinder:
         sample = np.arange(ys.max(), top - 1, -self.p.row_step_px, dtype=float)
         center_bev = np.vstack([np.stack([np.polyval(coeffs, sample), sample], axis=1), extra])
         target = self._target(coeffs, ys, h, w, extra)
+        far, side = far_point(self._to_cm(center_bev, h, w), p.far_point_cm, p.far_dir_cm)
         return LaneEstimate(
             center_bev=center_bev,
             confidence=Confidence(confidence),
@@ -1014,4 +1038,6 @@ class LaneFinder:
             curvature_raw=raw,
             curvature_sigma=sigma,
             bend=int(np.sign(signed)) if raw > 0 else 0,
+            far_point_cm=far,
+            far_side_cm=side,
         )

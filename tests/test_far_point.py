@@ -1,0 +1,181 @@
+"""The far point on the classic driver's center line, and the outside line taken early before a
+turn it shows (issue #50)."""
+import math
+
+import numpy as np
+import pytest
+
+from driver.lane import LaneFinder, far_point
+from tests.synth import make_bev
+from tests.traced_world import traced_params
+
+P = traced_params()
+PPC = 4.0
+
+
+def line(fn, f0=6.5, f1=60.0):
+    f = np.arange(f0, f1, 0.5)
+    return np.stack([[fn(v) for v in f], f], axis=1)
+
+
+# --- the far point -----------------------------------------------------------------------
+
+def test_straight_line_far_point_is_ahead_and_not_to_the_side():
+    pt, side = far_point(line(lambda f: 2.0), 30.0, 8.0)
+    assert pt == pytest.approx((2.0, 36.5), abs=0.3)
+    assert side == pytest.approx(0.0, abs=0.05)
+
+
+def test_far_point_is_measured_along_the_line():
+    pt, _ = far_point(line(lambda f: 0.5 * (f - 6.5)), 30.0, 8.0)   # slanted: 30 cm along, not forward
+    assert math.hypot(pt[0], pt[1] - 6.5) == pytest.approx(30.0, abs=0.5)
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_bending_line_puts_the_far_point_to_the_turns_side(side):
+    R = 30.0
+    pts, side_cm = far_point(line(lambda f: side * (R - math.sqrt(max(R * R - (f - 6.5) ** 2, 0.0))), f1=30.0), 30.0, 8.0)
+    assert side * side_cm > 5.0
+
+
+def test_short_line_ends_at_its_far_end():
+    pt, _ = far_point(line(lambda f: 0.0, f1=20.0), 30.0, 8.0)
+    assert pt == pytest.approx((0.0, 19.5), abs=0.01)
+
+
+def test_line_too_short_has_no_far_point():
+    assert far_point(np.zeros((1, 2)), 30.0, 8.0) == (None, 0.0)
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_lane_finder_reports_the_far_point_on_a_turning_road(side):
+    R = 60.0
+    img = make_bev(P, center_cm=lambda f: side * (R - math.sqrt(max(R * R - (f - 13.0) ** 2, 0.0))))
+    est = LaneFinder(P, PPC, P.bev_near_cm).find(img, np.ones(img.shape[:2], bool))
+    assert est.far_point_cm is not None
+    assert side * est.far_point_cm[0] > 3.0
+    assert side * est.far_side_cm > 3.0
+
+
+def test_lane_finder_straight_road_has_no_side():
+    img = make_bev(P)
+    est = LaneFinder(P, PPC, P.bev_near_cm).find(img, np.ones(img.shape[:2], bool))
+    assert est.far_point_cm is not None and abs(est.far_side_cm) < 1.0
+
+
+# --- the outside line, early -------------------------------------------------------------
+
+from core.car_specs import CAR_WIDTH_CM
+from core.controls import WHEEL_CENTER
+from driver.controller import Controller
+from driver.lane import Confidence, LaneEstimate
+
+ON = traced_params(far_point=True, corner=True)
+OFF = traced_params(corner=True)
+W = 12.4
+ROOM = (W - CAR_WIDTH_CM) / 2 - ON.wide_margin_cm
+
+
+def lane(side_cm=0.0, x_cm=0.0, corner_cm=None, corner_side=0, width=W, conf=Confidence.BOTH_EDGES, p=ON):
+    if conf == Confidence.LOST:
+        return LaneEstimate(np.zeros((0, 2)), conf, None, None, 0.0, width)
+    return LaneEstimate(np.zeros((5, 2)), conf, x_cm / 40, (x_cm, p.steer_lookahead_cm), 0.0, width, 0.0,
+                        corner_cm=corner_cm, corner_side=corner_side,
+                        far_point_cm=(side_cm, 40.0), far_side_cm=side_cm)
+
+
+def run(c, lanes, t0=0.0):
+    out = []
+    for i, l in enumerate(lanes):
+        cmd = c.step(l, t0 + i * 0.04)
+        out.append((cmd, c.wide_offset_cm))
+    return out
+
+
+def test_no_turn_ahead_no_shift():
+    on, off = Controller(ON), Controller(OFF)
+    a, b = run(on, [lane()] * 20), run(off, [lane(p=OFF)] * 20)
+    assert on.wide_offset_cm == 0.0
+    assert a[-1][0].wheel == pytest.approx(b[-1][0].wheel)
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_far_bend_moves_to_the_outer_side(side):
+    c = Controller(ON)
+    run(c, [lane(side * ON.far_bend_full_cm)] * 30)
+    assert c.wide_offset_cm == pytest.approx(-side * ROOM)
+
+
+def test_small_bend_is_no_turn_and_the_shift_ramps():
+    c = Controller(ON)
+    run(c, [lane(ON.far_bend_min_cm * 0.9)] * 30)
+    assert c.wide_offset_cm == 0.0
+    run(c, [lane((ON.far_bend_min_cm + ON.far_bend_full_cm) / 2)] * 30)
+    assert c.wide_offset_cm == pytest.approx(-ROOM / 2, rel=0.05)
+
+
+def test_shift_grows_at_the_step_rate():
+    c = Controller(ON)
+    offs = [o for _, o in run(c, [lane(10.0)] * 4)]
+    assert offs == pytest.approx([-ON.wide_step_cm * k for k in (1, 2, 3, 4)])
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_line_across_within_reach_moves_out_fully(side):
+    c = Controller(ON)
+    far = ON.far_point_cm - 1.0
+    assert far > ON.corner_turn_cm                      # not yet the corner turn
+    run(c, [lane(0.0, corner_cm=far, corner_side=side)] * 30)
+    assert c.corner_since is None
+    assert c.wide_offset_cm == pytest.approx(-side * ROOM)
+
+
+def test_line_across_beyond_reach_is_no_turn_yet():
+    c = Controller(ON)
+    run(c, [lane(0.0, corner_cm=ON.far_point_cm + 5.0, corner_side=1)] * 20)
+    assert c.wide_offset_cm == 0.0
+
+
+def test_moving_out_keeps_the_wheel_gentle():
+    c = Controller(ON)
+    # a wide road (a big room) and a turn right ahead: the shift alone would pull the wheel far
+    # left, but it stays within far_out_wheel of straight
+    res = run(c, [lane(10.0, width=40.0)] * 30)
+    assert c.wide_offset_cm < -10.0
+    assert min(cmd.wheel for cmd, _ in res) == pytest.approx(WHEEL_CENTER - ON.far_out_wheel)
+
+
+def test_the_roads_own_steering_is_not_clamped():
+    # the road itself bends left now (an S-bend: a right turn far ahead): the wheel may go as far
+    # left as the road needs, past far_out_wheel
+    alone = run(Controller(ON), [lane(0.0, x_cm=-8.0)] * 30)[-1][0].wheel
+    assert alone < WHEEL_CENTER - ON.far_out_wheel
+    moving_out = run(Controller(ON), [lane(10.0, x_cm=-8.0)] * 30)[-1][0].wheel
+    assert moving_out <= alone + 1e-9
+
+
+def test_moving_out_is_not_a_tight_turn():
+    c = Controller(ON)
+    run(c, [lane(10.0, width=40.0)] * 30)
+    assert c.tight_frames == 0
+
+
+def test_corner_turn_sets_the_shift_back():
+    c = Controller(ON)
+    run(c, [lane(0.0, corner_cm=ON.far_point_cm - 1.0, corner_side=1)] * 20)
+    assert c.wide_offset_cm < 0
+    run(c, [lane(0.0, corner_cm=ON.corner_turn_cm - 1.0, corner_side=1)], t0=1.0)
+    assert c.corner_since is not None and c.wide_offset_cm == 0.0
+
+
+def test_switch_off_changes_nothing():
+    on, off = Controller(traced_params(corner=True, far_point=False)), Controller(OFF)
+    lanes = [lane(10.0, x_cm=1.0, p=OFF)] * 20
+    assert [r[0] for r in run(on, lanes)] == [r[0] for r in run(off, lanes)]
+    assert on.wide_offset_cm == 0.0
+
+
+def test_unknown_width_no_shift():
+    c = Controller(ON)
+    run(c, [lane(10.0, width=None)] * 20)
+    assert c.wide_offset_cm == 0.0

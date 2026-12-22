@@ -32,7 +32,8 @@ class DriveResult:
     target_image: Optional[Tuple[float, float]] = None   # steering point in the frame's pixels
     road: Optional[RoadView] = None        # the road the driver believes in, the frame's pixels
     road_bev: Optional[RoadView] = None    # ... and in the bird's-eye view
-    far_image: Optional[Tuple[float, float]] = None      # the far point that sets the speed (simple driver)
+    far_image: Optional[Tuple[float, float]] = None      # the far point (the blue dot): sets the simple
+                                                         # driver's speed; the classic one's early outside line
 
 
 class Driver:
@@ -63,18 +64,23 @@ class Driver:
         center = np.zeros((0, 2))
         if len(lane.center_bev):
             center = self._to_frame(lane.center_bev, w, h)
-        target = None
-        if lane.target_cm is not None:
-            lateral, forward = lane.target_cm
-            bev_px = np.array([[self.birdseye.width_px / 2 + lateral * self.birdseye.px_per_cm,
-                                self.birdseye.forward_cm_to_row(forward)]])
-            inside = self._to_frame(bev_px, w, h)
-            target = (float(inside[0, 0]), float(inside[0, 1])) if len(inside) else None
+        target = self._cm_to_frame(lane.target_cm, w, h)
+        far = self._cm_to_frame(lane.far_point_cm, w, h) if lane.confidence != Confidence.LOST else None
         road_bev = self._road_bev(lane)
         road = RoadView(self._project(road_bev.left, w, h), self._project(road_bev.right, w, h),
                         road_bev.seen, {}, road_bev.state)
         return DriveResult(command, center, lane.center_offset, lane.confidence, bev, lane, target,
-                           road, road_bev)
+                           road, road_bev, far)
+
+    def _cm_to_frame(self, point_cm: Optional[Tuple[float, float]], w: int, h: int) -> Optional[Tuple[float, float]]:
+        """A (lateral, forward) cm point -> its pixel in a w x h frame, or None when outside it."""
+        if point_cm is None:
+            return None
+        lateral, forward = point_cm
+        bev_px = np.array([[self.birdseye.width_px / 2 + lateral * self.birdseye.px_per_cm,
+                            self.birdseye.forward_cm_to_row(forward)]])
+        inside = self._to_frame(bev_px, w, h)
+        return (float(inside[0, 0]), float(inside[0, 1])) if len(inside) else None
 
     def _road_bev(self, lane: LaneEstimate) -> RoadView:
         """The road this driver believes in, for the overlay only: its center line with half the

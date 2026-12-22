@@ -223,6 +223,17 @@ class Params:
     wide_step_cm: float = 0.5         # the shift grows by at most this per frame...
     wide_return_cm: float = 0.3       # ...and shrinks by at most this per frame
 
+    # --- the far point: a point far along the center line (the blue dot) and, with the switch,
+    # the outside line taken early when it shows a turn (#50) ---
+    far_point_cm: float = 30.0        # this far along the center line (cm); about where the real mat's
+                                      # turns first show at the classic speeds (2026-12-22 recordings)
+    far_dir_cm: float = 8.0           # the line's near direction: the chord to this far along it
+    far_point: bool = False           # on/off: move to the outside of the road while a turn is ahead
+    far_bend_min_cm: float = 2.0      # the far point this far to a side is a turn ahead (a little shift)...
+    far_bend_full_cm: float = 6.0     # ...and this far is the full shift (a line across is always full)
+    far_out_wheel: float = 15.0       # while moving out, the wheel stays this close to straight on the outer
+                                      # side: a gentle move, not a swerve (as corner_out_right_wheel)
+
     # --- the loop memory: learn the loop's tight turns, move outside before they are in view ---
     loop_memory: bool = False         # on/off (works with wide_line)
     loop_match_turns: int = 3         # this many turns in a row must repeat a lap to know the loop
@@ -279,6 +290,7 @@ _POSITIVE = {
     "dash_gap_cm", "dash_gap_piece_cm", "dash_chain_cm", "dash_chain_angle_deg", "one_edge_flip_rows", "corner_max_cm", "corner_max_angle_deg", "corner_side_toward_deg", "corner_turn_cm", "corner_side_keep_s",
     "corner_speed", "corner_slow_cm", "corner_done_deg", "corner_done_cm", "corner_done_frames", "corner_min_s", "corner_max_s", "corner_rest_s", "speed_max",
     "corner_out_from_cm", "corner_done_confidence",
+    "far_point_cm", "far_dir_cm", "far_bend_full_cm",
 }
 EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0
@@ -286,7 +298,7 @@ _NON_NEGATIVE = {"turn_commit_cm", "turn_commit_wheel", "turn_commit_ramp", "mar
                  "curve_sure_sigmas", "wide_sure_sigmas", "wide_margin_cm", "steer_lookahead_per_speed_s",
                  "line_far_threshold", "line_far_from_cm", "line_far_cm", "poly_line_span_cm", "dash_first_rows", "corner_done_out_cm", "corner_done_out_s",
                  "corner_turn_left_cm", "corner_out_right_cm", "corner_pre_right_wheel", "corner_done_line_cm",
-                 "corner_out_right_wheel"}
+                 "corner_out_right_wheel", "far_bend_min_cm", "far_out_wheel"}
 
 
 def _check(name: str, value, default):
@@ -366,6 +378,9 @@ def load_params(path: Optional[Union[str, Path]]) -> Params:
             if key in _NON_NEGATIVE and value < 0:
                 raise ValueError(f"{key} must be 0 or more, got {value!r}")
         setattr(params, key, value)
+    if params.far_bend_full_cm <= params.far_bend_min_cm:
+        raise ValueError(f"far_bend_full_cm ({params.far_bend_full_cm}) must be greater than "
+                         f"far_bend_min_cm ({params.far_bend_min_cm})")
     if params.wide_full_curvature <= params.wide_min_curvature:
         raise ValueError(f"wide_full_curvature ({params.wide_full_curvature}) must be greater than "
                          f"wide_min_curvature ({params.wide_min_curvature})")

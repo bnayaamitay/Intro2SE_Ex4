@@ -14,7 +14,7 @@ from driver.road_view import RoadView
 YELLOW = (0, 255, 255)
 GREEN = (80, 230, 80)
 DOT = (58, 54, 216)         # the steering point: red, in a white ring
-FAR_DOT = (220, 120, 30)    # the far point (simple driver): blue, in a white ring
+FAR_DOT = (220, 120, 30)    # the far point: blue, in a white ring
 WHITE = (255, 255, 255)
 ROAD = (200, 160, 90)          # the road band: one calm blue, seen or from memory
 ROAD_ALPHA_NEAR = 0.35         # the band fades from this near the car...

@@ -133,3 +133,17 @@ def test_the_classic_drivers_road_is_drawn_as_a_band():
     r = drive(Driver(P), img)
     with_road, without = draw_center(img, r), draw_center(img, replace(r, road=None))
     assert (with_road != without).any(axis=2).sum() > 2000
+
+@pytest.mark.parametrize("size", [(640, 360), (1920, 1080)])
+def test_far_image_lies_on_the_center_line_beyond_the_target(size):
+    img = cv2.resize(frame(), size)
+    r = drive(Driver(P), img)
+    assert r.far_image is not None and r.target_image is not None
+    x, y = r.far_image
+    assert y < r.target_image[1]                           # farther ahead: higher in the frame
+    gap = np.hypot(*(r.center_image - np.array([x, y])).T).min()
+    assert gap < 0.015 * size[0]
+
+def test_no_far_image_when_the_lane_is_lost():
+    r = drive(Driver(P), np.zeros((360, 640, 3), np.uint8))
+    assert r.far_image is None

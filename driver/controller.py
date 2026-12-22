@@ -30,6 +30,11 @@ The wide line (a switch): when a tight turn shows up ahead, the steering point i
 toward the outside of the road (the more so the tighter the turn), which widens the car's
 arc; the shift grows and shrinks a little each frame, so the steering point never jumps.
 
+The far point (a switch, #50): the lane finder marks a point far_point_cm along the center line
+(the blue dot). When it lies well to one side, or a corner's line across is within that reach,
+a turn is ahead: the steering point moves toward the turn's outer side (the wide line's room and
+rates), so the car reaches the turn on the outside and its full lock has room. The shift may not
+pull the wheel more than far_out_wheel outward (the road's own steering is never limited).
 The loop memory (a switch, with the wide line): the tight turns of the loop are learned
 from our own commands (driver/loop_memory.py); once the loop is known, the shift toward the
 outside starts before the next turn comes into view. An exit, a push or manual driving
@@ -335,6 +340,36 @@ class Controller:
         off = self.wide_offset_cm
         return x + off * math.cos(h), f - off * math.sin(h)
 
+    # --- the far point: the outside line, early ----------------------------------------
+
+    def _turn_ahead(self, lane: LaneEstimate, t: float) -> Tuple[int, float]:
+        """(side, strength 0..1) of a turn ahead: a corner's line across within far_point_cm
+        whose side was seen lately (full strength), else the far point far_bend_min_cm or more
+        to a side (a ramp up to far_bend_full_cm). (0, 0) when none."""
+        p = self.p
+        if (p.corner and lane.corner_cm is not None and lane.corner_cm <= p.far_point_cm
+                and self._seen_side != 0 and t - self._seen_side_t <= p.corner_side_keep_s):
+            return self._seen_side, 1.0
+        d = lane.far_side_cm
+        if lane.far_point_cm is None or abs(d) < p.far_bend_min_cm:
+            return 0, 0.0
+        ramp = (abs(d) - p.far_bend_min_cm) / (p.far_bend_full_cm - p.far_bend_min_cm)
+        return (1 if d > 0 else -1), min(1.0, ramp)
+
+    def _far_wanted(self, lane: LaneEstimate, t: float) -> float:
+        """The shift (cm, + = right) a turn ahead asks for: toward its outer side, up to the room."""
+        side, strength = self._turn_ahead(lane, t)
+        return -side * strength * self._wide_room(lane)
+
+    def _gentle_out(self, wheel: float, plain: float) -> float:
+        """While the shift pulls the wheel outward, it goes at most far_out_wheel from straight,
+        unless the road alone asks for more (an S-bend before the turn)."""
+        if self.wide_offset_cm == 0.0:
+            return wheel
+        out = 1.0 if self.wide_offset_cm > 0 else -1.0
+        limit = max(self.p.far_out_wheel, out * (plain - WHEEL_CENTER))
+        return WHEEL_CENTER + out * min(out * (wheel - WHEEL_CENTER), limit)
+
     # --- the steering point's distance ---------------------------------------------------
 
     def pursuit_cm(self) -> float:
@@ -530,12 +565,21 @@ class Controller:
         if right_ahead and self.p.corner_out_right_cm > 0 and lane.target_cm is not None:
             x, y = lane.target_cm
             lane = replace(lane, target_cm=(x - self.p.corner_out_right_cm, y))
-        if self.p.wide_line:
-            wanted = self._wide_wanted(lane)
-            self._wide_update(wanted if wanted != 0.0 else self._loop_wanted(lane))
+        plain = steer_to_wheel(lane.target_cm, self.p)   # the wheel for the road alone, no shift
+        if self.p.wide_line or self.p.far_point:
+            wanted = 0.0
+            if self.p.wide_line:
+                wanted = self._wide_wanted(lane)
+                wanted = wanted if wanted != 0.0 else self._loop_wanted(lane)
+            if self.p.far_point:
+                far = self._far_wanted(lane, t)
+                wanted = far if abs(far) > abs(wanted) else wanted
+            self._wide_update(wanted)
             wheel = steer_to_wheel(self._wide_target(lane), self.p)
+            if self.p.far_point:
+                wheel = self._gentle_out(wheel, plain)
         else:
-            wheel = steer_to_wheel(lane.target_cm, self.p)
+            wheel = plain
         if right_ahead:
             wheel = min(max(wheel, WHEEL_CENTER - self.p.corner_out_right_wheel), WHEEL_CENTER + self.p.corner_pre_right_wheel)
         target = min(speed_for_curvature(lane.curvature, self.p), self._cap(lane.confidence), self.p.speed_max)
@@ -547,6 +591,8 @@ class Controller:
         tight = abs(wheel - WHEEL_CENTER) >= self.p.turn_commit_wheel
         if self.p.wide_line and lane.bend * (wheel - WHEEL_CENTER) < 0:
             tight = False                               # steering out before the turn: not the turn
+        if self.p.far_point and self.wide_offset_cm * (wheel - WHEEL_CENTER) > 0:
+            tight = abs(plain - WHEEL_CENTER) >= self.p.turn_commit_wheel   # moving out: only the road's own turn counts
         if right_ahead:
             tight = False                               # the way into a corner turn: the turn does the turning
         same_side = (wheel - WHEEL_CENTER) * (self.last.wheel - WHEEL_CENTER) > 0
