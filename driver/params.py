@@ -235,6 +235,8 @@ class Params:
     # --- a push: the lane turns more than our own commands explain ---
     jolt_deg: float = 35.0            # an unexplained turn this big (deg) within jolt_window_s is a push
     jolt_window_s: float = 0.3
+    jolt_after_corner_s: float = 0.0  # no push check this long after a corner turn: the road after it comes in
+                                      # at a new angle and one edge jumps between lines (run 202324; 0 = off, #50)
     back_s: float = 1.0               # after the rewind: back up turning away from the road, this long
     search_speed: float = 15.0        # then drive forward turning toward the road (% speed)...
     search_s: float = 2.5             # ...for at most this long, then stop and wait
@@ -331,7 +333,7 @@ _NON_NEGATIVE = {"turn_commit_cm", "turn_commit_wheel", "turn_commit_ramp", "mar
                  "line_far_threshold", "line_far_from_cm", "line_far_cm", "poly_line_span_cm", "dash_first_rows", "corner_done_out_cm", "corner_done_out_s",
                  "corner_turn_left_cm", "corner_out_right_cm", "corner_pre_right_wheel", "corner_done_line_cm",
                  "corner_out_right_wheel", "far_bend_min_cm", "far_out_wheel", "corner_done_one_edge_s",
-                 "corner_exit_hold_s", "path_after_corner_s"}
+                 "corner_exit_hold_s", "path_after_corner_s", "jolt_after_corner_s"}
 
 
 def _check(name: str, value, default):

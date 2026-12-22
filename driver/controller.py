@@ -202,9 +202,13 @@ class Controller:
         When the car turns right by a, the lane's heading drops by a. The car may turn
         less than its commands say (a corner the lane follows, slipping wheels), so any
         change between 0 and -a is explained; only the part outside counts.
-        Off in turn memory (the road after a hairpin comes in at a new angle) and during
-        the ladder."""
-        if self.turn_since is not None or self.ladder.active or self.corner_since is not None:
+        Off in turn memory (the road after a hairpin comes in at a new angle), during the
+        ladder and a corner turn, and for jolt_after_corner_s after one, for the same reason:
+        run 202324, 1.8 s after the right U-turn, one edge's heading went 56 -> -21 deg, and
+        the ladder this started backed the car off the mat."""
+        after_corner = (self.p.jolt_after_corner_s > 0 and self._corner_end_t is not None
+                        and t - self._corner_end_t <= self.p.jolt_after_corner_s)
+        if self.turn_since is not None or self.ladder.active or self.corner_since is not None or after_corner:
             self._jolt.clear()
             return False
         dt = t - self._last_t if self._last_t is not None and t > self._last_t else 0.0
