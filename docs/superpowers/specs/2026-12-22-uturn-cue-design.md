@@ -108,3 +108,27 @@ car, both of its halves run forward.
   - before the second U-turn of 204554, 204440 and 202003, the outside shift (open loop, the car's
     own commands) reaches the outer side before the lock.
 - **The related test suites, and one 60 s `real_mat` race** with the switch on.
+
+## Results (2026-12-22)
+
+Replays of the real runs with `params/classic_out30.json`, open loop (the car's own commands move
+the memory), the switch on and off side by side:
+
+- **Where tips are held:** only before the second right U-turn: 204554 42.8-45.1 s, 204440
+  44.3-46.7 s, 202003 44.2-47.5 s, and on each lap of 193052 (46.3-47.5, 72.5-73.2,
+  124.6-125.6 s). Elsewhere: one frame off the mat (204554, 61.2 s), and a real tip while the car
+  stood still (193052, 161-170 s). None before the first U-turn.
+- **204554:** the shift stays at -3.5 cm, on the outer side, from 42.8 s to the corner turn at
+  45.1 s. It holds through the far point's flip to the left (-9 to -16 cm, toward the drawn sign).
+  In the 3 s before the lock the turn ahead names the lock's side in 91% of the frames. Without
+  the cue it is 21%, and the other side 47%.
+- **204440 and 202003:** the tip appears while the car is still in the second left corner's turn.
+  At that turn's end the car crosses to the outer side at once.
+  - In 204440 the replayed driver then turns right at 46.7 s, where the car had turned left.
+  - In 202003 the left turn ends 0.1 s before the right lock, which leaves no time to move out.
+    That is a matter of when the corner turn ends, not of the cue.
+- **Other locks:** at every other lock the shift is the same with the cue on and off.
+- **Cost:** the tips search takes 2.9 ms per frame on average (p95 4.5 ms), of a 21 ms step
+  (204554, 20-46 s).
+- **The 60 s `real_mat` race** with this set ends at 0.42 of a lap with the switch on and off alike
+  (two exits, the first at 31 s). It does not reach the second U-turn, so it shows no change.
