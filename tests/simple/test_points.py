@@ -186,3 +186,18 @@ def test_in_a_turn_dashes_count_in_any_direction():
     turning = find_points(bev, valid, P, SP, BE, off, turning=True)
     assert int((normal.kind == DASH).sum()) < 3
     assert int((turning.kind == DASH).sum()) >= 3
+
+
+def test_far_dashes_count_in_any_direction_from_dash_any_angle_from_cm():
+    # On the way into a right corner the far dashes already turn right; checked against a guide
+    # straight ahead they were dropped, and the far point stayed straight (2026-12-22 screenshot
+    # from the car). Here the guide is off by 45 deg: only the dashes 15 cm ahead or more count.
+    import dataclasses
+    bev = _road()
+    off = _guide(lambda f: 1.0 * (f - P.bev_near_cm))
+    valid = np.ones(bev.shape[:2], bool)
+    normal = find_points(bev, valid, P, SP, BE, off)
+    far = find_points(bev, valid, dataclasses.replace(P, dash_any_angle_from_cm=15.0), SP, BE, off)
+    assert int((normal.kind == DASH).sum()) < 3
+    dash = far.xy[far.kind == DASH]
+    assert len(dash) >= 3 and dash[:, 1].min() >= 14.0

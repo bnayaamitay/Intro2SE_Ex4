@@ -48,6 +48,7 @@
   "corner_exit_hold_s": 2.0,
   "path_after_corner_s": 2.0,
   "turn_dashes_any_angle": true,
+  "dash_any_angle_from_cm": 15.0,
   "steer_fixed": true,
   "corner_done_one_edge_s": 5.0,
   "along_path": true,

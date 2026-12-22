@@ -84,7 +84,8 @@ def _guide_offset(guide: Optional[Path], xy: np.ndarray) -> np.ndarray:
 
 
 def _dash_mask(mask: np.ndarray, valid: np.ndarray, width_px: float, params: Params, birdseye,
-               guide: Optional[Path], any_angle: bool = False) -> np.ndarray:
+               guide: Optional[Path], any_angle: bool = False,
+               any_from_cm: float = math.inf) -> np.ndarray:
     """Pixels of blobs shaped like a dash: short, thin, along the road (the guide's direction),
     not cut by the side of the camera's view (the old shape test, without the chain and the
     gap check)."""
@@ -112,7 +113,8 @@ def _dash_mask(mask: np.ndarray, valid: np.ndarray, width_px: float, params: Par
         mid = bev_to_cm(birdseye, pts.mean(axis=0, keepdims=True))
         road = np.array([-_guide_slopes(guide, mid)[0], 1.0])
         cos = abs(axis @ road) / np.linalg.norm(road)
-        if not any_angle and math.degrees(math.acos(min(1.0, cos))) > p.dash_max_angle_deg:
+        free = any_angle or mid[0, 1] >= any_from_cm
+        if not free and math.degrees(math.acos(min(1.0, cos))) > p.dash_max_angle_deg:
             continue
         if (blob & side[y:y + h, x:x + w]).any():
             continue
@@ -311,7 +313,9 @@ def find_points(bev: np.ndarray, valid: np.ndarray, params: Params, sp: SimplePa
     or place against it (3.6 dash points a frame, against 35 in the left turns)."""
     mask = _drop_areas(line_mask(bev, valid, params, surface), birdseye.px_per_cm)
     width_px = sp.road_width_cm * birdseye.px_per_cm
-    dashes = _dash_mask(mask, valid, width_px, params, birdseye, guide, any_angle=turning)
+    any_from = params.dash_any_angle_from_cm if params.dash_any_angle_from_cm > 0 else math.inf
+    dashes = _dash_mask(mask, valid, width_px, params, birdseye, guide, any_angle=turning,
+                        any_from_cm=any_from)
     edges = _long_lines(mask & ~dashes, params.edge_min_len_frac * width_px,
                         params.edge_min_span_frac * width_px)
     cell_px = CELL_CM * birdseye.px_per_cm
@@ -340,7 +344,7 @@ def find_points(bev: np.ndarray, valid: np.ndarray, params: Params, sp: SimplePa
     kind = _by_place(xy, np.concatenate([q[1] for q in parts]), t,
                      np.concatenate([q[3] for q in parts]), guide, sp.road_width_cm)
     offset = _guide_offset(guide, xy)
-    in_road = (MAX_SIDE_FRAC if turning else 0.5) * sp.road_width_cm
+    in_road = np.where(turning | (xy[:, 1] >= any_from), MAX_SIDE_FRAC, 0.5) * sp.road_width_cm
     keep = (kind != DASH) | (np.abs(offset) <= in_road)   # a dash is in the road
     along = np.concatenate([q[4] for q in parts])
     return Points(xy[keep], kind[keep], t[keep], along[keep])
