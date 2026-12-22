@@ -119,6 +119,7 @@ class Controller:
         self._corner_end_side = 0   # and to which side it went
         self._exit_shift = 0.0      # the shift that keeps the car where it came out of that turn
         self._next_side, self._next_side_t = 0, 0.0   # a turn the other way seen during the corner turn
+        self._far_side, self._far_side_t = 0, 0.0     # the side the far point lay on lately, and when
         self._corner_near_t: Optional[float] = None   # when a line across was last seen within corner_slow_cm
         self._seen_side = 0         # the side of the last corner seen with one, and when
         self._seen_side_t = 0.0
@@ -179,7 +180,7 @@ class Controller:
         self.corner_since, self.corner_side, self._corner_done = None, 0, 0
         self._seen_side, self._seen_side_t, self._corner_near_t = 0, 0.0, None
         self._side_votes.clear()
-        self._exit_shift, self._next_side = 0.0, 0
+        self._exit_shift, self._next_side, self._far_side = 0.0, 0, 0
         self._doubting, self._trusted = False, 0
         self._jolt.clear()
         self._interrupted()
@@ -523,8 +524,16 @@ class Controller:
         The command while turning, or None (no corner turn now)."""
         p = self.p
         if self.corner_since is None:
+            if lane.far_point_cm is not None and abs(lane.far_side_cm) >= p.far_bend_full_cm:
+                self._far_side, self._far_side_t = (1 if lane.far_side_cm > 0 else -1), t
             if lane.corner_cm is not None and lane.corner_side != 0:
                 self._seen_side, self._seen_side_t = self._vote_side(lane.corner_side, t), t
+            elif (lane.corner_cm is not None and p.corner_side_from_far and self._far_side != 0
+                  and t - self._far_side_t <= p.corner_side_keep_s):
+                # no side from the line itself: where the road went, by the far point. Run
+                # 190012, 22.4 s: the right U-turn's line at 13-14 cm with no side, no turn, the
+                # car drifted; half a second before, the far point lay 7-12 cm to the right
+                self._seen_side, self._seen_side_t = self._vote_side(self._far_side, t), t
             side = self._seen_side if t - self._seen_side_t <= p.corner_side_keep_s else 0
             turn_cm = p.corner_turn_left_cm if side < 0 and p.corner_turn_left_cm > 0 else p.corner_turn_cm
             if lane.corner_cm is None or side == 0 or lane.corner_cm > turn_cm:

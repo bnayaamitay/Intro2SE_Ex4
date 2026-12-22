@@ -367,3 +367,33 @@ def test_out_of_a_corner_toward_an_opposite_turn_seen_in_it():
     assert c.corner_since is None
     assert c.wide_offset_cm < -2.0                                   # toward the U-turn's outer side
     assert min(cmd.wheel for cmd, _ in out) < WHEEL_CENTER - 10
+
+
+# --- a line across with no side: the side the far point showed lately ---------------------
+
+def test_a_corner_with_no_side_takes_the_far_points_side():
+    # Run 190012, 22.4 s: the right U-turn's line across at 13-14 cm, its side unknown, so no
+    # corner turn started and the car drifted; half a second before, the far point lay 7-12 cm
+    # to the right.
+    p = traced_params(far_point=True, corner=True, corner_side_from_far=True)
+    c = Controller(p)
+    run(c, [lane(10.0)] * 10, t0=0.0)                                   # the far point: right
+    run(c, [lane(0.0, corner_cm=p.corner_turn_cm - 1.0, corner_side=0)] * 2, t0=0.5)
+    assert c.corner_since is not None and c.corner_side == 1
+
+
+def test_without_the_setting_no_side_no_turn():
+    p = traced_params(far_point=True, corner=True)
+    c = Controller(p)
+    run(c, [lane(10.0)] * 10, t0=0.0)
+    run(c, [lane(0.0, corner_cm=p.corner_turn_cm - 1.0, corner_side=0)] * 2, t0=0.5)
+    assert c.corner_since is None
+
+
+def test_an_old_far_side_does_not_count():
+    p = traced_params(far_point=True, corner=True, corner_side_from_far=True)
+    c = Controller(p)
+    run(c, [lane(10.0)] * 10, t0=0.0)
+    run(c, [lane(0.0)] * 2, t0=0.5)
+    run(c, [lane(0.0, corner_cm=p.corner_turn_cm - 1.0, corner_side=0)] * 2, t0=0.5 + p.corner_side_keep_s + 0.5)
+    assert c.corner_since is None
