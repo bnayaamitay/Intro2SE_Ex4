@@ -120,6 +120,7 @@ class Controller:
         self._corner_near_t: Optional[float] = None   # when a line across was last seen within corner_slow_cm
         self._seen_side = 0         # the side of the last corner seen with one, and when
         self._seen_side_t = 0.0
+        self._side_votes: Deque[Tuple[float, int]] = deque()   # (t, side) of the corners seen lately
         self.agree_frames = 0
         self.turn_blocked = False   # after a turn memory, no new one before a normal command
         self.tight_frames = 0       # commands in a row turning tightly the same way
@@ -175,6 +176,7 @@ class Controller:
         self.turn_since, self.tight_frames, self.turn_blocked = None, 0, False
         self.corner_since, self.corner_side, self._corner_done = None, 0, 0
         self._seen_side, self._seen_side_t, self._corner_near_t = 0, 0.0, None
+        self._side_votes.clear()
         self._doubting, self._trusted = False, 0
         self._jolt.clear()
         self._interrupted()
@@ -489,7 +491,7 @@ class Controller:
         p = self.p
         if self.corner_since is None:
             if lane.corner_cm is not None and lane.corner_side != 0:
-                self._seen_side, self._seen_side_t = lane.corner_side, t
+                self._seen_side, self._seen_side_t = self._vote_side(lane.corner_side, t), t
             side = self._seen_side if t - self._seen_side_t <= p.corner_side_keep_s else 0
             turn_cm = p.corner_turn_left_cm if side < 0 and p.corner_turn_left_cm > 0 else p.corner_turn_cm
             if lane.corner_cm is None or side == 0 or lane.corner_cm > turn_cm:
@@ -498,6 +500,7 @@ class Controller:
                     and not (p.corner_rest_same_side and side != self._corner_end_side)):
                 return None
             self.corner_since, self.corner_side, self._seen_side, self._corner_done = t, side, 0, 0
+            self._side_votes.clear()
             self._doubting, self._trusted = False, 0   # our own turn: no push check, so no doubt either
         else:
             held = t - self.corner_since
@@ -514,6 +517,20 @@ class Controller:
                 return None
         wheel = float(WHEEL_CENTER + self.corner_side * (WHEEL_MAX - WHEEL_CENTER))
         return Command(wheel=wheel, speed=min(p.corner_speed, p.speed_max))
+
+    def _vote_side(self, side: int, t: float) -> int:
+        """The corner's side: this frame's, or with corner_side_votes the side most of the frames
+        within corner_side_keep_s saw (a tie: this frame's). On run 152404 a right corner was
+        seen for 0.9 s; at the turn the car turned left at full lock off the board, so one frame
+        must have read the side as left (the replay does not show which)."""
+        if not self.p.corner_side_votes:
+            return side
+        keep = self.p.corner_side_keep_s
+        self._side_votes.append((t, side))
+        while self._side_votes and t - self._side_votes[0][0] > keep:
+            self._side_votes.popleft()
+        total = sum(s for _, s in self._side_votes)
+        return side if total == 0 else (1 if total > 0 else -1)
 
     def _right_corner_ahead(self, lane: LaneEstimate, t: float) -> bool:
         """A right corner's line across within corner_out_from_cm (its side seen lately), no

@@ -118,6 +118,7 @@ class Params:
     corner_side_toward_deg: float = 10.0  # (no road goes on where the line comes toward the car more than this)
     corner_turn_cm: float = 14.0      # ...and at this distance (from the lens) turn at full lock to that side
     corner_side_keep_s: float = 2.0   # a side seen this recently still counts (up close a slanted line seems to go both ways)
+    corner_side_votes: bool = False   # the side most of those frames saw, not the last one's (#50)
     corner_speed: float = 30.0        # speed % meanwhile
     corner_slow_cm: float = 30.0      # a line across this near (any side, or none yet; up to corner_side_keep_s ago): no faster than corner_speed
     corner_done_deg: float = 25.0     # the turn ends on a lane within this of straight ahead, no line across,

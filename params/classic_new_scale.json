@@ -46,5 +46,6 @@
   "far_point": true,
   "steer_fixed": true,
   "corner_done_one_edge_s": 5.0,
-  "along_path": true
+  "along_path": true,
+  "corner_side_votes": true
 }

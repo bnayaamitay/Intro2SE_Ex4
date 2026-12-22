@@ -254,3 +254,35 @@ def test_one_edge_ends_the_turn_after_corner_done_one_edge_s():
 def test_without_the_setting_one_edge_never_ends_the_turn():
     p = traced_params(corner=True, corner_turn_left_cm=16.0, corner_done_confidence=2, corner_max_s=20.0)
     assert _corner_then_straight(p, Confidence.ONE_EDGE, 10.0).corner_since is not None
+
+
+# --- the corner's side by a vote of the recent frames ------------------------------------
+
+def _approach(p, sides):
+    """A right corner coming closer, one frame per entry of sides (the side each frame saw);
+    the last frame is at the turn distance."""
+    c = Controller(p)
+    n = len(sides)
+    lanes = [lane(0.0, corner_cm=p.corner_turn_cm + 0.5 * (n - 1 - k), corner_side=s, p=p) for k, s in enumerate(sides)]
+    run(c, lanes)
+    return c
+
+
+def test_one_odd_frame_does_not_flip_the_corners_side():
+    # run 152404: a right corner seen for 0.9 s, then at the turn the car turned left off the
+    # board: one frame must have read the side as left
+    p = traced_params(corner=True, corner_side_votes=True)
+    c = _approach(p, [1] * 12 + [-1])
+    assert c.in_corner and c.corner_side == 1
+
+
+def test_without_votes_the_last_frame_decides():
+    p = traced_params(corner=True)
+    c = _approach(p, [1] * 12 + [-1])
+    assert c.in_corner and c.corner_side == -1
+
+
+def test_votes_follow_a_side_that_lasts():
+    p = traced_params(corner=True, corner_side_votes=True)
+    c = _approach(p, [1] * 3 + [-1] * 8)
+    assert c.in_corner and c.corner_side == -1
