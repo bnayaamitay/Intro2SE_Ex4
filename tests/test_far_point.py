@@ -154,6 +154,18 @@ def test_the_roads_own_steering_is_not_clamped():
     assert moving_out <= alone + 1e-9
 
 
+def test_moving_out_pulls_at_most_far_out_wheel_from_the_roads_own_wheel():
+    # Between two left corners (run 153217, 44 s) the road itself asked for the wheel at 14, a
+    # left turn ahead moved the car out to the right, and the wheel went to 44: the car came into
+    # the next corner 4 cm wide and over-turned it. The shift may take the wheel only
+    # far_out_wheel off what the road alone asks for.
+    alone = run(Controller(ON), [lane(0.0, x_cm=-4.0)] * 30)[-1][0].wheel
+    assert alone < WHEEL_CENTER - ON.far_out_wheel
+    moving_out = run(Controller(ON), [lane(-10.0, x_cm=-4.0)] * 30)[-1][0].wheel
+    assert moving_out > alone                      # it still moves out a little
+    assert moving_out <= alone + ON.far_out_wheel + 1e-9
+
+
 def test_moving_out_is_not_a_tight_turn():
     c = Controller(ON)
     run(c, [lane(10.0, width=40.0)] * 30)

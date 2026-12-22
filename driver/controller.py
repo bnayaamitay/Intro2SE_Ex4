@@ -365,11 +365,16 @@ class Controller:
 
     def _gentle_out(self, wheel: float, plain: float) -> float:
         """While the shift pulls the wheel outward, it goes at most far_out_wheel from straight,
-        unless the road alone asks for more (an S-bend before the turn)."""
+        unless the road alone asks for more (an S-bend before the turn).
+        It also goes at most far_out_wheel off the road's own wheel: when the road itself still
+        turns toward the coming corner (the car is wide, or angled out of the last corner), the
+        shift must not cancel that. Run 153217, 44 s, between two left corners: the road asked
+        for 14, the shift made it 44, and the car came into the next corner 4 cm wide."""
         if self.wide_offset_cm == 0.0:
             return wheel
         out = 1.0 if self.wide_offset_cm > 0 else -1.0
-        limit = max(self.p.far_out_wheel, out * (plain - WHEEL_CENTER))
+        road = out * (plain - WHEEL_CENTER)
+        limit = min(max(self.p.far_out_wheel, road), road + self.p.far_out_wheel)
         return WHEEL_CENTER + out * min(out * (wheel - WHEEL_CENTER), limit)
 
     # --- the steering point's distance ---------------------------------------------------
