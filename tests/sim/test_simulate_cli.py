@@ -61,6 +61,6 @@ def test_no_track_opens_the_picker_and_track_starts_a_race(monkeypatch):
     assert isinstance(calls[-1][2], Session) and calls[-1][2].track_name == "oval"
 
 
-def test_allow_reverse_needs_car():
+def test_there_is_no_reverse_flag():
     res = run("--allow-reverse")
-    assert res.returncode == 2 and "--allow-reverse needs --car" in res.stderr and "Traceback" not in res.stderr
+    assert res.returncode == 2 and "unrecognized arguments: --allow-reverse" in res.stderr

@@ -9,6 +9,9 @@ The race broadcast window: watch the driver race on simulated tracks, or drive.
 
 Keys: SPACE stop now, M auto/manual, W/S faster/slower (reverse below 0, not on the
 car), A/D steer, R restart, T track screen, V record, P pause, ESC menu.
+On the car (either driver), C calibrates the camera: put the car centred and straight
+on a straight section, standing still, and press C (one second). The lens is read from
+core/camera_lens.json (python -m tools.lens_calibration measures it).
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import json
 import sys
 
 from core.car_link import RTSP_URL, CarCamera, CarLink
+from driver.choose import DRIVER_NAMES
 from driver.params import load_params
 from sim.params import load_sim_params
 from sim.run import _fail
@@ -30,8 +34,6 @@ FIRST_FRAME_WAIT_S = 5.0
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Race broadcast window (simulator or the real car).")
     ap.add_argument("--car", action="store_true", help="drive the real car (camera and commands over its WiFi)")
-    ap.add_argument("--allow-reverse", action="store_true",
-                    help="with --car: let the driver back up to find the road (check reverse with the wheels in the air first)")
     ap.add_argument("--track", default=None,
                     help=f"{TRACK_NAMES}, a saved track's title or a .json file (default: the track screen)")
     ap.add_argument("--params", default=None, help="driver parameters JSON (default: built-in)")
@@ -39,10 +41,9 @@ def main(argv=None) -> int:
     ap.add_argument("--seed", type=int, default=None, help="seed for the randomness (default 0)")
     ap.add_argument("--record", action="store_true", help="save original video, overlay video and CSV")
     ap.add_argument("--out-dir", default="output", help="where recordings go (default: output)")
+    ap.add_argument("--driver", choices=DRIVER_NAMES, default="classic", help="classic (default) or simple (driver/simple/)")
     args = ap.parse_args(argv)
 
-    if args.allow_reverse and not args.car:
-        return _fail("--allow-reverse needs --car (the simulated car always may reverse)")
     if args.car and (args.track is not None or args.seed is not None or args.sim_params is not None):
         return _fail("--car drives the real car; --track, --seed and --sim-params are for the simulator")
     seed = args.seed if args.seed is not None else 0
@@ -62,21 +63,25 @@ def main(argv=None) -> int:
         from sim.picker import TrackPicker
 
         def make_session(name: str) -> Session:
-            return Session(name, sim, params, seed, args.out_dir, args.record)
+            return Session(name, sim, params, seed, args.out_dir, args.record, driver=args.driver)
 
         session = make_session(args.track) if args.track is not None else None
         broadcast.run_app(make_session, TrackPicker(), session=session)
         return 0
 
-    from sim.car_session import CarSession
+    from sim.car_session import CarSession, lens_for_car
+    lens, lens_note = lens_for_car()
+    if lens_note:
+        print(lens_note)
     camera = CarCamera().start()
     try:
         if not camera.wait_first(FIRST_FRAME_WAIT_S):
             return _fail(f"no video from {RTSP_URL}. Is the computer on the car's WiFi?")
-        if args.allow_reverse:
-            print("warning: reverse has not been checked on this car", file=sys.stderr)
-        link = CarLink(allow_reverse=args.allow_reverse).start()
-        broadcast.run_window(CarSession(camera, link, params, args.out_dir, args.record))
+        link = CarLink().start()
+        session = CarSession(camera, link, params, args.out_dir, args.record, driver=args.driver, lens=lens)
+        if lens_note:
+            session.show(lens_note)
+        broadcast.run_window(session)
     finally:
         camera.close()
     return 0

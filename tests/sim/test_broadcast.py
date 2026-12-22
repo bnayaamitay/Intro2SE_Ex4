@@ -90,6 +90,20 @@ def test_render_car_session_shows_no_video_banner():
     assert near(px[200:280, 500:780], (216, 54, 58)).mean() > 0.2
 
 
+def test_render_car_session_shows_its_notice():
+    pygame.init()
+    s, cam, link, now = setup()
+    feed(cam, now, 0)
+    s.tick(Held())
+    def draw():
+        screen = pygame.Surface((1280, 720))
+        render(screen, s, Layout((1280, 720)))
+        return pygame.surfarray.array3d(screen).transpose(1, 0, 2)[440:520].astype(int)
+    plain = draw()
+    s.show("Calibrated: pitch +0.8, yaw -1.2 deg")
+    assert np.abs(draw() - plain).mean() > 5          # a banner across the lower third
+
+
 def test_space_key_is_emergency_stop():
     assert KEYS[pygame.K_SPACE] == Action.EMERGENCY_STOP
 
@@ -297,3 +311,28 @@ def test_b_key_is_push():
     from sim.broadcast import KEY_HELP
     assert KEYS[pygame.K_b] is Action.PUSH
     assert ("B", "bump the car") in KEY_HELP
+
+
+def test_top_chip_shows_the_drivers_state():
+    from dataclasses import replace
+    from driver.road_view import RoadView
+    from sim.broadcast import _top_texts
+    s = Session(sim=SimParams(effects=False, race_seconds=20.0))
+    s.tick(Held())
+    assert _top_texts(s)[-1] == s.last.result.confidence.name      # the old driver: its confidence
+    s.last = replace(s.last, result=replace(s.last.result, road=RoadView.empty("MEMORY")))
+    assert _top_texts(s)[-1] == "MEMORY"
+
+
+def test_two_digits_typed_quickly_lock_that_speed():
+    from sim.broadcast import SpeedTyping
+    k = SpeedTyping()
+    assert k.key(1, 10.0) == 10.0               # one digit: 10 % at once, as before
+    assert k.key(5, 10.4) == 15.0               # a second within a second: 15 %
+    assert k.key(0, 20.0) == 100.0
+    assert k.key(7, 20.5) == 7.0                # 0 then 7: 7 %
+    assert k.key(3, 22.0) == 30.0               # after a pause: a new number
+    assert k.key(2, 22.3) == 32.0
+    assert k.key(4, 22.6) == 40.0               # a third digit starts again
+    assert k.key(1, 30.0) == 10.0
+    assert k.key(0, 30.3) is None               # 1 0 = 10 %: kept, not locked again (that unlocks)

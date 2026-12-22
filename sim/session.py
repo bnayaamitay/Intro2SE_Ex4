@@ -107,6 +107,7 @@ class Action(Enum):
     EMERGENCY_STOP = auto()
     TRACKS = auto()             # back to the track screen
     PUSH = auto()               # bump the car: turn it by 40-120 degrees, either way
+    CALIBRATE = auto()          # the real car: measure the camera's mount (driver/mount.py)
 
 
 # what still works while the menu is open
@@ -121,9 +122,10 @@ class Session:
 
     def __init__(self, track: str = FIRST_TRACK, sim: Optional[SimParams] = None,
                  params: Optional[Params] = None, seed: int = 0, out_dir: str = "output",
-                 record: bool = False):
+                 record: bool = False, driver: str = "classic"):
         self.sim = sim or SimParams()
         self.params = params or Params()
+        self.driver_name = driver          # classic or simple (driver/choose.py)
         self.seed = seed
         self._rng = np.random.default_rng(seed)     # the bumps
         self.out_dir = out_dir
@@ -189,7 +191,7 @@ class Session:
         loaded = self.race.track if same else load_track(track)
         self.track_name = track
         self.race = Race(loaded, self.sim, self.params, seed=self.seed,
-                         mode="marshal", control=self._control)
+                         mode="marshal", control=self._control, driver=self.driver_name)
         self.manual = ManualControl(self.sim)
         self.last: Optional[StepInfo] = None
         self.wanted: Union[Command, ManualCommand] = Command.stop()

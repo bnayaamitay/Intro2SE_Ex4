@@ -4,7 +4,6 @@ turned off its line (a bump or a hand) at a moment it is not told about.
 
     python -m sim.pushes                       # 72 pushes, 4 workers
     python -m sim.pushes --params params/tuned.json --out output/pushes.md
-    python -m sim.pushes --no-reverse          # as the real car without --allow-reverse
 
 Each push is a headless race (5 s off the road ends it as stuck): drive to the push
 time, turn the car, and watch for 8 s. Recovered = not stuck.
@@ -52,9 +51,10 @@ def push_scenarios() -> List[PushScenario]:
     return [PushScenario(t, s, a) for t in TRACKS for s in TIMES_S for a in ANGLES_DEG]
 
 
-def run_push(params: Params, sc: PushScenario, after_s: float = AFTER_S, can_reverse: bool = True) -> PushResult:
+def run_push(params: Params, sc: PushScenario, after_s: float = AFTER_S,
+             sim: Optional[SimParams] = None) -> PushResult:
     """One push: race to sc.time_s, turn the car by sc.angle_deg, and run on for after_s."""
-    r = Race(load_track(sc.track), SimParams(), params, seed=0, can_reverse=can_reverse)
+    r = Race(load_track(sc.track), sim or SimParams(), params, seed=0)
     fps = r.sim.fps
     while not r.finished and r.index < round(sc.time_s * fps):
         r.step()
@@ -71,13 +71,12 @@ def run_push(params: Params, sc: PushScenario, after_s: float = AFTER_S, can_rev
 
 
 def _one(task) -> PushResult:
-    params, sc, can_reverse = task
-    return run_push(params, sc, can_reverse=can_reverse)
+    params, sc = task
+    return run_push(params, sc)
 
 
-def run_pushes(params: Params, scenarios: List[PushScenario], workers: int,
-               can_reverse: bool = True) -> List[PushResult]:
-    tasks = [(params, sc, can_reverse) for sc in scenarios]
+def run_pushes(params: Params, scenarios: List[PushScenario], workers: int) -> List[PushResult]:
+    tasks = [(params, sc) for sc in scenarios]
     if workers > 1:
         with ProcessPoolExecutor(workers) as pool:
             return list(pool.map(_one, tasks))
@@ -107,13 +106,12 @@ def main(argv=None) -> int:
     ap.add_argument("--params", help="driver parameters (JSON); default: the built-in ones")
     ap.add_argument("--workers", type=int, default=MAX_WORKERS, help=f"parallel races (1-{MAX_WORKERS})")
     ap.add_argument("--out", help="also save the table here (Markdown)")
-    ap.add_argument("--no-reverse", action="store_true", help="the driver may not back up (the real car's default)")
     args = ap.parse_args(argv)
     if not 1 <= args.workers <= MAX_WORKERS:
         print(f"error: --workers must be 1-{MAX_WORKERS}", file=sys.stderr)
         return 2
     params = load_params(args.params) if args.params else Params()
-    text = markdown(run_pushes(params, push_scenarios(), args.workers, can_reverse=not args.no_reverse))
+    text = markdown(run_pushes(params, push_scenarios(), args.workers))
     print(text)
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)

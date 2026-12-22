@@ -117,7 +117,7 @@ the driver read them from there.
 | Size | 6.2 x 3.0 cm, wheelbase 3.8 cm |
 | Camera | 3.0 cm above the floor, just ahead of the front axle |
 | Lens | f = 305 px in the driver's 640x360 frame (about 93° across), horizon at row 199 |
-| Steering | full lock 19° at steering bytes `0x40` / `0xC0` (further values turn no further); tightest turn about 11 cm radius |
+| Steering | full lock at steering bytes `0x40` / `0xC0` (further values turn no further): right 19° (about 11 cm radius), left only 13.9° (about 15.5 cm) |
 | Video | RTSP, 1280x720, 20 fps |
 | Top speed | about 83 cm/s at 100 % (from a review, not measured yet) |
 
@@ -126,6 +126,16 @@ and its far end, 17.4 cm ahead, is 52.6 rows below that, so f = 52.6 × 17.4 / 3
 ruler's width grows 0.6 px per row, which gives the camera height back (3.0 cm). The driver's
 default camera calibration, `car`, uses these values. `dark_mat` and `white_board` are
 estimates for the reference videos, which may come from another car.
+
+**Full lock.** Circles driven at full lock and filmed from above, at 30, 40 and 50 %: the car
+turns wider to the left than to the right, and it slows down hard in a tight turn. It turns
+about 10, 21 and 45°/s at those speeds, about the same both ways, much less than its straight
+speed would give. `car_specs.steer_deg` turns a wheel value into an angle per side, and
+`car_specs.turn_speed_cm_s` gives the speed in a turn (from the straight speed at no steering
+down to the measured turn rate at full lock). The simulator drives with both, and the driver
+uses them for the wheel it asks for and for the distance it thinks it drove.
+`sim.params.old_speed_params()` keeps the old car (19° both ways, no slowdown) for the
+driver-logic tests.
 
 The camera is very low: it sees about as far to each side as it sees ahead. The edges of a
 32 cm road only come into view about 15 cm ahead of the car, so close to the car the driver
@@ -206,29 +216,50 @@ python -m sim.run --track dark_mat              # one 60 s race, no window
 python -m sim.run --track random:7 --record     # also save original video, overlay video and CSV
 ```
 
-Tracks: `dark_mat` and `white_board` (traced from the reference footage), `oval`,
-`wide_oval` (a bigger oval with gentle turns), `random:<number>`, `long:<number>` and
-`board:<number>`. The
+Tracks: `dark_mat` and `white_board` (traced from the reference footage), `real_mat` (the
+real pink mat), `oval`, `wide_oval` (a bigger oval with gentle turns), `random:<number>`,
+`long:<number>`, `board:<number>` and `narrow:<number>`. Any of them can be put on another
+floor with `@<floor>`, for example `narrow:2003@light_wood`. The
 same number is always the same track, and a random track starts where the road is
 straightest.
 
-- `random:<number>`: a random hand-drawn track on an A0 sheet (4-7 corners, lap 1.6-2.6 m,
-  turns from 13 cm radius up, like the traced tracks). These are the training tracks.
+- `random:<number>`: a random hand-drawn track on an A0 sheet, shaped like the real boards
+  (below) but with every turn from 14 cm radius up, so the car can drive it on the center
+  line: lap 2.5-3.2 m, a 15-22 cm road, always at least one hairpin and one S-bend. These
+  are the training tracks.
 - `long:<number>`: a long winding track on a 3 x 4 m mat, about two in three in the
   dark-mat style, for driving in the window: a lap of 12-22 m with 14-30 corners, at least
   one hairpin and one S-bend. The road follows the outline of a random shape grown from 45 cm grid cells, so
   arms of the shape become hairpins and dents become S-bends.
-- `board:<number>`: a hand-drawn track on a 70 x 100 cm board, like the boards the race may
-  use. One in two boards is light pink (in different shades) and the others white. The lines
-  are ink, mostly black, sometimes blue, red or green, and 3 in 4 boards have a dashed center
-  line. The road is 15-24 cm wide, varying by up to 15 % along the lap.
+- `board:<number>`: a hand-drawn track on a 70 x 100 cm board, shaped like the real boards
+  (overhead photos of three of them): the road keeps to the sheet edge and winds inward
+  with one or more dents, making a C, an S or an E. The shape is the outline of a grid of
+  17 cm cells with cells cut away from its sides; the road touches all four sheet edges,
+  2 cm in. Lap 2.0-2.6 m, a 13-17 cm road (varying by up to 15 % along the lap), turns
+  down to 9.5 cm at real size, so like the real boards some are tighter than the car can
+  drive on the center line; always at least one hairpin and one S-bend. One in two boards
+  is light pink (in different shades) and the others white. The lines are ink, mostly
+  black, sometimes blue, red or green, and 3 in 4 boards have a dashed center line. The
+  benchmark has a `board` group of 20 boards.
 
-  One lap, seed 0, default driver: 99 of `board:1` ... `board:100` are lapped. All 50 pink
-  ones and all 24 without a center line make it. The one failure, `board:89`, is a 184°
-  hairpin of 14.4 cm radius where the road is narrowest (14.5 cm), the same limit as on the
-  random tracks. The benchmark has a `board` group of 20 boards. How the real camera sees
-  pink, with its white balance and exposure, still has to be checked on a real board
-  (`tools/grab_frame.py`).
+  Until 2026-12-15 the boards and the A0 tracks were rounded loops of 4-7 corners spread
+  around the sheet, scaled to the car, mostly convex and without S-bends; the numbers
+  measured on them in this README (the floor sweep's `Boards` column, the older benchmark
+  tables) are on those old shapes.
+
+- `narrow:<number>`: a 70 x 100 cm board like the real pink mat: a 12-15 cm road that winds
+  around a shape grown from 20 cm grid cells, 2 cm from the sheet edge, with turns down to
+  9.5 cm. These tracks are not scaled to the car, so some turns are tighter than the car
+  can drive on the center line (it turns no tighter than about 11 cm).
+- `real_mat`: the real pink mat, traced from an overhead video and kept at its real size
+  (100 x 70 cm, road 12.4 cm, lap 3.1 m). It loops around a Π-shaped island: two
+  hairpins and four corners whose mean radius is 10-11 cm, with hand-drawn spots of 6-8 cm.
+
+**Floors.** Around the sheet: `dark_mat`, `tiles`, `wood` (orange-brown), `light_wood` (the
+real floor as the car's camera sees it in one light: grey, BGR about 112/116/112),
+`beige_wood` (the same floor in warmer light, about 88/102/107: the camera's white balance
+changes with the light), `grey_wood`, `dark_carpet` and `light_tiles`. Random tracks and
+boards keep their three old floors; narrow boards use all eight.
 
 **Leaving the road.** The car is off the road when a corner of it is beyond the middle of an
 edge line. Each exit costs 0.25 laps from the score (`score = laps - 0.25 x exits`, not
@@ -251,8 +282,7 @@ few good frames in a row: one stop, then normal driving):
 4. **wait:** stop until any lane is seen again.
 
 The road's side comes from the last lane seen (its direction, or else the last turn). The whole
-ladder fits in the race's 5 s. Without reverse (the real car's default) the first two steps
-are skipped.
+ladder fits in the race's 5 s.
 
 **Noticing a push.** If the lane turns more within 0.3 s than the car's own commands can
 explain (`jolt_deg`, 35°), someone turned the car: the driver stops trusting a single edge line
@@ -263,7 +293,7 @@ and skips the rewind (the commands before the push do not lead back to the road)
 the dark mat and the white board (72 pushes), and counts how often it is back on the road:
 
 ```bash
-python -m sim.pushes --workers 4 [--params my_params.json] [--no-reverse] [--out pushes.md]
+python -m sim.pushes --workers 4 [--params my_params.json] [--out pushes.md]
 ```
 
 Results (2026-12-11, `SimParams()` defaults, seed 0, 8 s after each push):
@@ -272,7 +302,7 @@ Results (2026-12-11, `SimParams()` defaults, seed 0, 8 s after each push):
 |---|---|---|
 | before the ladder and the push check | 45/72 (62 %) | 0.94 |
 | now | 47/72 (65 %) | 0.97 |
-| now, without reverse (`--no-reverse`) | 36/72 (50 %) | 0.93 |
+| now, without reverse (a switch removed since) | 36/72 (50 %) | 0.93 |
 
 The race benchmark is unchanged by them (the same scores and exits). The main limit is the
 camera: after a 60-90° push it often sees only the sheet's border and the floor, and the lane
@@ -282,8 +312,8 @@ the lane finder's edge points against the track).
 
 In the window, `B` bumps the car (40-120°, either way).
 
-With the default driver (seed 0), 26 of `random:1` ... `random:30` are lapped without leaving the road;
-the others have narrow roads and tight turns in a row. A lap of a `long` track takes the
+On the old A0 shapes (before 2026-12-15), the default driver (seed 0) lapped 26 of `random:1` ...
+`random:30` without leaving the road. A lap of a `long` track takes the
 driver more than a minute, so those are for driving in the window.
 Design: [docs/superpowers/specs/2026-12-07-long-tracks-design.md](docs/superpowers/specs/2026-12-07-long-tracks-design.md).
 
@@ -457,7 +487,6 @@ loads, with a warning on the card.
 ```bash
 python simulate.py --car                    # on the car's WiFi
 python simulate.py --car --record           # also save videos + CSV from the start
-python simulate.py --car --allow-reverse    # let the driver back up to find the road
 ```
 
 The same window, on the live camera of the car: the driver gets the car's frames and its
@@ -473,14 +502,14 @@ simulator, with these differences:
 | Key | On the car |
 |---|---|
 | `SPACE` | stop now: Manual, speed 0, wheel straight, stop sent at once. If `W` is still held, it counts only after it is released |
-| `S` | slows down to 0, never reverses |
-
-Without `--allow-reverse`, no reverse command reaches the car, and the driver knows it: when
-it loses the road it skips backing up and searches forward, turned toward the road. Reverse on this car has not been checked yet, so the
-window prints a warning; check it with the wheels in the air first (step 5 below).
 | `P`, `ESC` | the car stops while paused or in the menu, and goes on in Manual at speed 0 |
 | `R` | stops the car, forgets the lane and starts the clock from 0 |
 | `T` | does nothing (one real track) |
+| `[`, `]` | move the steering byte for straight (wheel 50) one byte left / right, shown on screen, to find where the car really drives straight; it lasts until the window closes (then set `STEERING_BYTE_CENTER` in `core/controls.py`) |
+| `.`, `1`-`9`, `0` | lock Auto's speed at 5 %, 10-90 %, 100 %; two digits within a second lock that speed (`1` `5` = 15 %, `0` `7` = 7 %) (the driver still steers, and may still stop or back up); lock it in Manual before `M`. In Manual, `W` then drives at the locked speed at once and `S` stops (for measuring on a bare floor: `python -m tools.tile_odometry`). The same key again unlocks, and so does `R`; `SPACE` stops but keeps the lock. For measuring the speeds: `python -m tools.speed_from_video` |
+
+Reverse always reaches the car: below 0 `S` backs up (up to 30 %), and the driver backs up
+when it loses the road (the ladder above).
 
 The car also stops by itself when:
 
@@ -506,7 +535,7 @@ If no video arrives within 5 s, it exits with a hint to check the WiFi.
 3. `W`: the wheels spin; `SPACE` stops them at once.
 4. `M` with a road in front of the camera (a sheet with two lines): the wheels turn toward
    the lane's center.
-5. `python simulate.py --car --allow-reverse`, `M`, then cover the camera: after
+5. `M`, then cover the camera: after
    `memory_timeout_s` the wheels spin backward slowly for up to 2 s (straight, then turned),
    then forward slowly at full lock for 2.5 s, then stop.
 6. Close the window while the wheels spin: they stop.
@@ -514,14 +543,14 @@ If no video arrives within 5 s, it exits with a hint to check the WiFi.
    range: when it reconnects, the wheels must stay stopped. This shows what the car does
    when its packets stop.
 8. On the mat, after the steps above: drive in Auto and turn the car by hand, about 60-90°.
-   Watch it find the road again, once without and once with `--allow-reverse`.
+   Watch it find the road again.
 
 ## Tuning and benchmark
 
 ```bash
 python tune.py --workers 4                           # writes params/tuned.json + params/tuned_report.md
 python tune.py --workers 4 --resume                  # go on after an interruption
-python benchmark.py --params params/tuned.json --videos <folder> --workers 4 --out params/tuned_benchmark.md
+python benchmark.py --params params/tuned.json --videos <folder> --workers 4 --groups all --mode headless --seconds 60 --out params/tuned_benchmark.md
 ```
 
 The tuner searches the ranges in `params/search_space.json` (random search, then a local
@@ -532,12 +561,73 @@ not back on the road within 5 s. So a driver that gets back on the road by itsel
 above one that does not. Progress is saved after
 every batch, so `--resume` goes on from the last saved candidate.
 
-The benchmark compares parameter sets on scenarios the tuner never sees: other random tracks,
-the dark mat, the white board and the reference videos.
+The benchmark compares parameter sets on scenarios the tuner never sees. By default these are
+the tracks like the real ones (below); `--groups all --mode headless --seconds 60` gives the
+older tables: other random tracks, the dark mat, the white board and the boards, plus the
+reference videos with `--videos`.
+
+### The benchmark that counts (2026-12-15)
+
+```bash
+python benchmark.py --params params/real_speeds.json --workers 3        # real_mat + narrow, marshal, 120 s
+python benchmark.py --params params/tuned.json --groups all --mode headless
+```
+
+On the old wide loops (the random A0 tracks and boards before 2026-12-15) the driver lapped with no exits,
+while the real car does not make a full lap of the pink mat without being lifted. So by
+default the benchmark runs only the tracks like the real ones: the real pink mat and the
+narrow boards (12-15 cm roads, very tight turns). It runs them in marshal mode (the car is put back on the road
+when it leaves it, as with the real car), with the measured speed table and command delay, 120 s a race, and
+reports **exits per lap**: how often the car would have to be lifted back.
+
+| Parameters | Real mat (10): laps / exits per lap / lapped | Narrow boards (20) |
+|---|---|---|
+| defaults | 0.00 / - / 0% | 0.10 / 0.0 / 0% |
+| `params/real_speeds.json` | 0.96 / 9.6 / 40% | 2.09 / 1.0 / 100% |
+
+The default speeds were chosen for the old, faster speed model; on the measured car they
+fall at or near the dead zone (on the real mat the car does not move at all, on the narrow
+boards it crawls), so the defaults need re-tuning for the real car. The real-car settings drive, but leave the real mat about ten times a lap, as the
+real car does. Most of those exits are in corner turns that start before the inner corner of the bend
+and cut it.
+
+On the new A0 and board shapes (`--groups random board`, same settings, 2026-12-15) the
+real-car settings lap every race: 1.42 laps a race and 0.46 exits per lap on the A0 tracks,
+1.81 laps and 1.0 exit per lap on the boards. The defaults barely move there either (0.15
+and 0.12 laps a race).
 
 `--workers` is the number of races run in parallel. Each one is a full process, so keep it
 well below the number of CPU cores: on a laptop, 4 is safe. A full tuner run (200
 candidates) takes about 3 hours with 4 workers.
+
+### Floor sweep (2026-12-13)
+
+```bash
+python -m sim.floors --workers 4 --out output/floors.md      # every group on every floor
+python -m sim.floors --floors light_wood beige_wood --groups real_mat narrow
+```
+
+The same races on each floor around the sheet (default driver, 60 s races; laps driven,
+mean exits, share of races that ended off the road). The benchmark also has the groups
+`narrow` and `real_mat`.
+
+| Floor | Narrow boards (20): laps / exits / stuck | Real mat (10) | Boards (20) |
+|---|---|---|---|
+| `light_wood` | 1.33 / 1.85 / 85% | 0.34 / 2.30 / 100% | 5.06 / 0.10 / 5% |
+| `beige_wood` | 1.06 / 2.40 / 85% | 0.29 / 2.30 / 100% | 5.26 / 0.00 / 0% |
+| `wood` | 1.29 / 1.90 / 80% | 0.33 / 2.10 / 100% | 5.22 / 0.00 / 0% |
+| `grey_wood` | 1.56 / 2.10 / 80% | 0.33 / 1.70 / 100% | 5.25 / 0.05 / 0% |
+| `tiles` | 1.50 / 2.10 / 75% | 0.42 / 3.60 / 90% | 5.25 / 0.00 / 0% |
+| `light_tiles` | 1.71 / 2.65 / 60% | 0.42 / 2.90 / 100% | 5.22 / 0.10 / 0% |
+| `dark_mat` | 1.28 / 2.20 / 80% | 0.35 / 1.50 / 100% | 5.22 / 0.00 / 0% |
+| `dark_carpet` | 1.33 / 1.95 / 65% | 0.41 / 1.60 / 100% | 5.04 / 0.10 / 0% |
+
+The floor makes little difference; the turns do. Ordinary boards are lapped about five
+times with almost no exits on every floor. On the narrow boards and the real mat the
+current driver leaves the road at the first turn tighter than it can drive on the center
+line: on the real mat 79 of the 80 races end off the road, about a third into the first
+lap. The seam between the sheet and the floor that misled the real car is not
+reproduced here yet.
 
 ### Latest run (2026-12-09)
 
@@ -604,8 +694,7 @@ It is copied unchanged into [starter/beginner_car_control.py](starter/beginner_c
 
 Our autonomous controller will reuse this same packet format; only the source of the
 `steering` / `throttle` values changes from the keyboard to the lane-following code.
-It sends reverse (below `0x80`) only with `--allow-reverse`; otherwise a negative `speed`
-becomes `0x80`, stopped.
+A negative `speed` is sent as reverse, below `0x80`.
 
 ## Open questions for the real car
 

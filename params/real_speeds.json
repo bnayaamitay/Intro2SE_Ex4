@@ -1,0 +1,44 @@
+{
+  "steer_lookahead_per_speed_s": 0.1,
+  "steer_lookahead_max_cm": 20.0,
+  "cap_dashes": 30.0,
+  "cap_one_edge": 25.0,
+  "search_speed": 25.0,
+  "lost_speed": 22.0,
+  "turn_commit_speed": 22.0,
+  "dash_gap_check": true,
+  "dash_chain": true,
+  "one_edge_dash_side": true,
+  "corner": true,
+  "speed_max": 35.0,
+  "corner_turn_cm": 12.0,
+  "corner_max_s": 20.0,
+  "speed_table": [
+    [
+      0.0,
+      70.0
+    ],
+    [
+      0.04,
+      45.0
+    ],
+    [
+      0.12,
+      25.0
+    ]
+  ],
+  "line_far_threshold": 45.0,
+  "line_far_from_cm": 10.0,
+  "line_far_cm": 18.0,
+  "poly_line_span_cm": 6.0,
+  "dash_first_rows": 3,
+  "corner_done_out_cm": 10.0,
+  "corner_done_out_s": 5.0,
+  "corner_turn_left_cm": 16.0,
+  "corner_out_right_cm": 3.0,
+  "corner_pre_right_wheel": 10.0,
+  "corner_done_confidence": 2,
+  "corner_done_line_cm": 14.0,
+  "corner_rest_same_side": true,
+  "corner_out_right_wheel": 15.0
+}

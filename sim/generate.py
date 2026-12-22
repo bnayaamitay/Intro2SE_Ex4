@@ -1,11 +1,18 @@
 """
 Random race tracks, hand-drawn style.
 
-Three kinds:
+Four kinds:
 - "board": a hand-drawn board of 70 x 100 cm, light pink or white, with or without a
-  dashed center line ("board:<n>"), like the boards the real race may use.
+  dashed center line ("board:<n>"), shaped like the real boards: the road runs along the
+  sheet edge and winds inward with dents (a C, an S, an E); 13-17 cm roads, turns down to
+  9.5 cm, at real size.
+- "narrow": a 70 x 100 cm board with 12-15 cm roads winding around a grid shape, turns
+  down to 9.5 cm and the road 2 cm from the sheet edge, like the real pink mat
+  ("narrow:<n>"); kept at real size, so some turns are tighter than the car can drive on
+  the center line; on any floor.
 - "a0": one A0 sheet. Race tracks are expected to be drawn on A0 paper, and the real
   one is not known in advance, so the driver is tuned on many random ones ("random:<n>").
+  Shaped like the boards (along the edge, with dents), but every turn suits the car.
 - "long": a large mat (3 x 4 m) with corners of every kind, for driving
   ("long:<n>"); each one has at least one hairpin and one S-bend.
 
@@ -36,6 +43,9 @@ PINK_SHARE = 0.5             # boards: share of light pink ones (the others are 
 CENTER_LINE_SHARE = 0.75     # boards: share with a dashed center line
 # corner radii (center line, cm): tight, medium, wide
 RADIUS_BANDS = ((13.5, 16.0), (18.0, 30.0), (35.0, 60.0))
+# the keys of sim.draw.FLOORS (listed here: sim.draw imports this module)
+ALL_FLOORS = ("tiles", "wood", "dark_mat", "light_wood", "beige_wood", "grey_wood", "dark_carpet",
+              "light_tiles")
 
 
 @dataclass(frozen=True)
@@ -51,16 +61,45 @@ class Kind:
     varied: bool                        # must have a hairpin and an S-bend
     min_length_cm: float                # shorter loops are re-drawn (a small ring in the
                                         # middle of the sheet is no race track)
+    radius_bands: Tuple[Tuple[float, float], ...] = RADIUS_BANDS   # tight / medium / wide (cm)
+    margin_cm: float = SHEET_MARGIN_CM  # road edge to sheet edge, at least
+    min_radius_cm: float = MIN_RADIUS_CM   # no turn tighter than this (before scaling)
+    floors: Tuple[str, ...] = ("dark_mat", "tiles", "wood")
+    scale_to_car: bool = True           # scaled so the tightest turn suits the car (generate_track)
+    winding: bool = False               # corners from a grown grid shape (hairpins, S-bends)
+    grid_cm: float = 45.0               # winding: grid cell; also how close two pieces of road come
+    jitter_cm: float = 4.0              # winding: how far each corner moves off the grid
+    gap_cm: float = 6.0                 # road edge to the nearest other piece of road, at least
+    fill_sheet: bool = False            # winding: stretch the cells so the shape fills the sheet
+    carve: bool = False                 # winding: start from the full grid and cut dents in from
+                                        # its sides (the road keeps to the sheet edge, like the real
+                                        # boards) instead of growing a shape from one cell
+    keep_share: Tuple[float, float] = (0.55, 0.85)   # carve: share of the cells kept
 
 
+# A0 and board: the outline of the full grid with dents cut in from the sides, like the
+# real boards (2026-12-14 photos: a C, an S and an E along the sheet edge). The A0 cells
+# are big enough for the car's tightest turn; the boards are kept at real size.
 KINDS = {
-    "a0": Kind(A0_CM, (4, 7), 0.35, (0.2, 0.6), (0.35, 0.45, 0.20), (15.0, 30.0), 0.2, 200, False, 160.0),
-    "long": Kind(LONG_CM, (0, 0), 0.0, (0.0, 0.0), (0.30, 0.40, 0.30), (18.0, 26.0), 0.7, 400, True, 1200.0),
-    "board": Kind((BOARD_CM[0] / SIZE_FOR_CAR, BOARD_CM[1] / SIZE_FOR_CAR), (4, 6), 0.35, (0.2, 0.6),
-                  (0.35, 0.45, 0.20), (15.0 / SIZE_FOR_CAR, 24.0 / SIZE_FOR_CAR), 0.0, 300, False, 120.0),
+    "a0": Kind(A0_CM, (0, 0), 0.0, (0.0, 0.0), (0.35, 0.45, 0.20), (15.0, 22.0), 0.2, 200, True, 160.0,
+               winding=True, fill_sheet=True, carve=True, grid_cm=24.0, jitter_cm=1.5),
+    "long": Kind(LONG_CM, (0, 0), 0.0, (0.0, 0.0), (0.30, 0.40, 0.30), (18.0, 26.0), 0.7, 400, True, 1200.0,
+                 winding=True),
+    "board": Kind(BOARD_CM, (0, 0), 0.0, (0.0, 0.0), (0.35, 0.45, 0.20), (13.0, 17.0), 0.0, 300, True, 150.0,
+                  radius_bands=((9.5, 11.0), (12.0, 20.0), (25.0, 40.0)), margin_cm=2.0, min_radius_cm=9.5,
+                  scale_to_car=False, winding=True, fill_sheet=True, carve=True, grid_cm=17.0, jitter_cm=1.5,
+                  gap_cm=4.0),
+    # narrow boards like the real pink mat: 12-15 cm roads, turns the car cannot take on the
+    # center line, close to the sheet edge, at real size, on any floor
+    # The outline of a grown grid shape (like the long tracks) on 20 cm cells stretched to
+    # fill the sheet: its dents become hairpins of about 10 cm.
+    "narrow": Kind(BOARD_CM, (0, 0), 0.0, (0.0, 0.0), (0.45, 0.40, 0.15), (12.0, 15.0), 0.0, 300, False,
+                   150.0, radius_bands=((9.5, 12.0), (14.0, 25.0), (30.0, 45.0)), margin_cm=2.0,
+                   min_radius_cm=9.5, floors=ALL_FLOORS, scale_to_car=False, winding=True, grid_cm=20.0,
+                   jitter_cm=2.0, gap_cm=5.0, fill_sheet=True),
 }
-NAME_PREFIX = {"a0": "random", "long": "long", "board": "board"}
-SEED_STREAM = {"a0": None, "long": 1, "board": 2}
+NAME_PREFIX = {"a0": "random", "long": "long", "board": "board", "narrow": "narrow"}
+SEED_STREAM = {"a0": None, "long": 1, "board": 2, "narrow": 3}
 
 
 def _curvature(points: np.ndarray, k: int = 5) -> np.ndarray:
@@ -98,10 +137,10 @@ def check_track(track: Track, min_radius_cm: float = MIN_RADIUS_CM, gap_cm: floa
     return problems
 
 
-def _stadium(sheet_cm, width_cm: float) -> np.ndarray:
+def _stadium(sheet_cm, width_cm: float, margin_cm: float = SHEET_MARGIN_CM) -> np.ndarray:
     """Control points of a stadium (two half circles and two straights) filling the sheet."""
     w, h = sheet_cm
-    inset = width_cm * 1.15 / 2 + SHEET_MARGIN_CM + 1.0
+    inset = width_cm * 1.15 / 2 + margin_cm + 1.0
     r = w / 2 - inset
     top, bottom = inset + r, h - inset - r
     pts = []
@@ -182,7 +221,7 @@ def _random_corners(kind: Kind, width_cm: float, rng: np.random.Generator) -> np
     the middle, which makes S-bends and hairpins."""
     sheet_cm = kind.sheet_cm
     w, h = sheet_cm
-    inset = width_cm * 1.15 / 2 + SHEET_MARGIN_CM
+    inset = width_cm * 1.15 / 2 + kind.margin_cm
     x0, y0, x1, y1 = inset, inset, w - inset, h - inset
     bw, bh = x1 - x0, y1 - y0
     perimeter = 2 * (bw + bh)
@@ -203,8 +242,6 @@ def _random_corners(kind: Kind, width_cm: float, rng: np.random.Generator) -> np
     return verts + (np.array([w / 2, h / 2]) - verts) * pull[:, None]
 
 
-GRID_CELL_CM = 45.0      # long tracks: a piece of road never comes closer to another than this
-JITTER_CM = 4.0
 ARM_SHARE = 0.8          # share of growth steps that extend an arm of the shape
 
 
@@ -248,14 +285,59 @@ def _outline(cells: np.ndarray) -> np.ndarray:
     return pts[cross != 0]
 
 
+def _connected(cells: np.ndarray) -> bool:
+    """True if the filled cells form one piece (side by side, not only at a corner)."""
+    filled = np.argwhere(cells)
+    if len(filled) == 0:
+        return False
+    first = tuple(filled[0])
+    seen, stack = {first}, [first]
+    while stack:
+        i, j = stack.pop()
+        for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            u, v = i + di, j + dj
+            if 0 <= u < cells.shape[0] and 0 <= v < cells.shape[1] and cells[u, v] and (u, v) not in seen:
+                seen.add((u, v))
+                stack.append((u, v))
+    return len(seen) == len(filled)
+
+
+def _carved_cells(nx: int, ny: int, keep_share: Tuple[float, float], rng: np.random.Generator) -> np.ndarray:
+    """The full grid with dents cut in from its sides: cells on the edge of the shape are
+    taken away one at a time while it stays one piece without holes and still reaches all
+    four sides of the grid (the road touches every sheet edge, as on the real boards)."""
+    cells = np.ones((nx, ny), bool)
+    target = int(round(rng.uniform(*keep_share) * nx * ny))
+    tries = 0
+    while cells.sum() > target and tries < 200:
+        tries += 1
+        g = np.pad(cells, 1)
+        around = g[:-2, 1:-1].astype(int) + g[2:, 1:-1] + g[1:-1, :-2] + g[1:-1, 2:]
+        edge = np.argwhere(cells & (around < 4))
+        u, v = edge[rng.integers(len(edge))]
+        cells[u, v] = False
+        sides = cells[0].any() and cells[-1].any() and cells[:, 0].any() and cells[:, -1].any()
+        if not sides or not _connected(cells) or not _hole_free(cells):
+            cells[u, v] = True
+    return cells
+
+
 def _winding_corners(kind: Kind, width_cm: float, rng: np.random.Generator) -> np.ndarray:
     """Corners of a long winding loop: the outline of a random shape grown from grid cells
     (dents and arms of the shape become hairpins and S-bends), each corner moved a little
     so not every turn is 90 degrees."""
     w, h = kind.sheet_cm
-    inset = width_cm * 1.15 / 2 + SHEET_MARGIN_CM + JITTER_CM
-    nx, ny = int((w - 2 * inset) // GRID_CELL_CM), int((h - 2 * inset) // GRID_CELL_CM)
-    x0, y0 = (w - nx * GRID_CELL_CM) / 2, (h - ny * GRID_CELL_CM) / 2
+    cell, jitter = kind.grid_cm, kind.jitter_cm
+    inset = width_cm * 1.15 / 2 + kind.margin_cm + jitter
+    nx, ny = int((w - 2 * inset) // cell), int((h - 2 * inset) // cell)
+    cx = cy = cell
+    if kind.fill_sheet:                                  # the road runs close to every sheet edge
+        cx, cy = (w - 2 * inset) / nx, (h - 2 * inset) / ny
+    x0, y0 = (w - nx * cx) / 2, (h - ny * cy) / 2
+    if kind.carve:
+        grid = _outline(_carved_cells(nx, ny, kind.keep_share, rng))
+        verts = np.c_[x0 + grid[:, 0] * cx, y0 + grid[:, 1] * cy]
+        return verts + rng.uniform(-jitter, jitter, verts.shape)
     cells = np.zeros((nx, ny), bool)
     cells[rng.integers(nx), rng.integers(ny)] = True
     target = int(rng.uniform(0.5, 0.75) * nx * ny)
@@ -272,8 +354,8 @@ def _winding_corners(kind: Kind, width_cm: float, rng: np.random.Generator) -> n
         if not _hole_free(cells):
             cells[u, v] = False
     grid = _outline(cells)
-    verts = np.c_[x0 + grid[:, 0] * GRID_CELL_CM, y0 + grid[:, 1] * GRID_CELL_CM]
-    return verts + rng.uniform(-JITTER_CM, JITTER_CM, verts.shape)
+    verts = np.c_[x0 + grid[:, 0] * cx, y0 + grid[:, 1] * cy]
+    return verts + rng.uniform(-jitter, jitter, verts.shape)
 
 
 START_BEFORE_CM, START_AFTER_CM = 10.0, 15.0
@@ -295,8 +377,8 @@ def _start_on_straight(track: Track) -> Track:
 
 
 def _radii(kind: Kind, n: int, rng: np.random.Generator) -> np.ndarray:
-    bands = rng.choice(len(RADIUS_BANDS), size=n, p=kind.radius_weights)
-    return np.array([rng.uniform(*RADIUS_BANDS[b]) for b in bands])
+    bands = rng.choice(len(kind.radius_bands), size=n, p=kind.radius_weights)
+    return np.array([rng.uniform(*kind.radius_bands[b]) for b in bands])
 
 
 def corner_turns(track: Track, straight_kappa: float = 1 / 80) -> List[Tuple[float, float, float]]:
@@ -345,7 +427,8 @@ def generate_track(seed: int, kind: str = "a0") -> Track:
     The sizes in this file were chosen for an earlier estimate of the car, whose
     tightest turn was a little under MIN_RADIUS_CM. The track is scaled so that
     MIN_RADIUS_CM becomes car_specs.TIGHTEST_TURN_CM."""
-    return generate_unscaled_track(seed, kind).scaled(SIZE_FOR_CAR)
+    track = generate_unscaled_track(seed, kind)
+    return track.scaled(SIZE_FOR_CAR) if KINDS[kind].scale_to_car else track
 
 
 def generate_unscaled_track(seed: int, kind: str = "a0") -> Track:
@@ -354,11 +437,11 @@ def generate_unscaled_track(seed: int, kind: str = "a0") -> Track:
     rng = np.random.default_rng(seed if SEED_STREAM[kind] is None else [seed, SEED_STREAM[kind]])
     sheet_cm = k.sheet_cm
     style = "dark_mat" if rng.random() < k.dark_share else "white_paper"
-    floor = str(rng.choice(["dark_mat", "tiles", "wood"]))
+    floor = str(rng.choice(list(k.floors)))
     line_cm = float(rng.uniform(0.6, 1.5))
     name = f"{NAME_PREFIX[kind]}:{seed}"
     center_line = True
-    if kind == "board":                     # drawn only for boards: the other kinds stay as they were
+    if kind in ("board", "narrow"):         # drawn only for boards: the other kinds stay as they were
         style = "pink_paper" if rng.random() < PINK_SHARE else "white_paper"
         center_line = bool(rng.random() < CENTER_LINE_SHARE)
 
@@ -371,18 +454,19 @@ def generate_unscaled_track(seed: int, kind: str = "a0") -> Track:
 
     for _ in range(k.attempts):
         width = float(rng.uniform(*k.width_cm))
-        corners = _winding_corners(k, width, rng) if kind == "long" else _random_corners(k, width, rng)
+        corners = _winding_corners(k, width, rng) if k.winding else _random_corners(k, width, rng)
         radii = _radii(k, len(corners), rng)
-        if kind == "long":
+        if k.winding:
             radii = np.minimum(radii, _room(corners))
-            if radii.min() < RADIUS_BANDS[0][0]:
+            if radii.min() < k.radius_bands[0][0]:
                 continue
         if not _fits(corners, radii):
             continue
         track = build(_rounded_polygon(corners, radii), width)
         if track.length < k.min_length_cm:
             continue
-        if not check_track(track) and (not k.varied or has_variety(track)):
+        if (not check_track(track, k.min_radius_cm, k.gap_cm, k.margin_cm)
+                and (not k.varied or has_variety(track))):
             return _start_on_straight(track)
     width = float(rng.uniform(*k.width_cm))
-    return _start_on_straight(build(_stadium(sheet_cm, width), width))
+    return _start_on_straight(build(_stadium(sheet_cm, width, k.margin_cm), width))

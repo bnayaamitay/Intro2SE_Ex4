@@ -17,7 +17,8 @@ from core.controls import FRAME_HEIGHT, FRAME_WIDTH, Command
 from driver.birdseye import BirdsEye
 from driver.controller import Controller
 from driver.lane import Confidence, LaneEstimate, LaneFinder
-from driver.params import Params
+from driver.params import Calibration, Params
+from driver.road_view import RoadView
 
 
 @dataclass
@@ -29,14 +30,22 @@ class DriveResult:
     bev: np.ndarray                 # bird's-eye view (for the debug view)
     lane: LaneEstimate
     target_image: Optional[Tuple[float, float]] = None   # steering point in the frame's pixels
+    road: Optional[RoadView] = None        # the road the driver believes in, the frame's pixels
+    road_bev: Optional[RoadView] = None    # ... and in the bird's-eye view
+    far_image: Optional[Tuple[float, float]] = None      # the far point that sets the speed (simple driver)
 
 
 class Driver:
-    def __init__(self, params: Params, camera: Optional[str] = None, can_reverse: bool = True):
+    def __init__(self, params: Params, camera: Optional[str] = None):
         self.params = params
         self.birdseye = BirdsEye(params, params.calibration(camera))
         self.lane_finder = LaneFinder(params, self.birdseye.px_per_cm, self.birdseye.near_cm)
-        self.controller = Controller(params, can_reverse)
+        self.controller = Controller(params)
+
+    def set_calibration(self, calibration: Calibration) -> None:
+        """A new camera calibration (the lens, the mount): the bird's-eye view is rebuilt."""
+        self.birdseye = BirdsEye(self.params, calibration)
+        self.lane_finder = LaneFinder(self.params, self.birdseye.px_per_cm, self.birdseye.near_cm)
 
     def forget_motion(self, running: Command) -> None:
         """The car was driven by someone else: see Controller.forget_motion."""
@@ -47,6 +56,7 @@ class Driver:
         h, w = frame.shape[:2]
         small = cv2.resize(frame, (FRAME_WIDTH, FRAME_HEIGHT), interpolation=cv2.INTER_AREA)
         bev, valid = self.birdseye.warp(small)
+        self.lane_finder.pursuit_cm = self.controller.pursuit_cm()
         lane = self.lane_finder.find(bev, valid)
         command = self.controller.step(lane, t)
 
@@ -60,7 +70,34 @@ class Driver:
                                 self.birdseye.forward_cm_to_row(forward)]])
             inside = self._to_frame(bev_px, w, h)
             target = (float(inside[0, 0]), float(inside[0, 1])) if len(inside) else None
-        return DriveResult(command, center, lane.center_offset, lane.confidence, bev, lane, target)
+        road_bev = self._road_bev(lane)
+        road = RoadView(self._project(road_bev.left, w, h), self._project(road_bev.right, w, h),
+                        road_bev.seen, {}, road_bev.state)
+        return DriveResult(command, center, lane.center_offset, lane.confidence, bev, lane, target,
+                           road, road_bev)
+
+    def _road_bev(self, lane: LaneEstimate) -> RoadView:
+        """The road this driver believes in, for the overlay only: its center line with half the
+        road's width to each side (the width it measured, or the one it starts with). It has
+        no memory of the road: all of it is this frame's (solid borders)."""
+        c = np.asarray(lane.center_bev, float)
+        if len(c) < 2:
+            return RoadView.empty(lane.confidence.name)
+        if lane.road_width_cm is not None:
+            width_px = lane.road_width_cm * self.birdseye.px_per_cm
+        else:
+            width_px = self.params.startup_width_frac_of_bev * self.birdseye.width_px
+        tangent = np.gradient(c, axis=0)
+        tangent /= np.maximum(np.hypot(tangent[:, 0], tangent[:, 1]), 1e-9)[:, None]
+        right = np.stack([-tangent[:, 1], tangent[:, 0]], axis=1)   # forward is up (y falls): turn it right
+        half = right * width_px / 2
+        return RoadView(c - half, c + half, np.ones(len(c), bool), {}, lane.confidence.name)
+
+    def _project(self, bev_px: np.ndarray, w: int, h: int) -> np.ndarray:
+        """BEV pixels -> pixels of a w x h frame, all of them (the band may reach past the frame)."""
+        if len(bev_px) == 0:
+            return np.zeros((0, 2))
+        return self.birdseye.bev_to_image(bev_px) * np.array([w / FRAME_WIDTH, h / FRAME_HEIGHT])
 
     def _to_frame(self, bev_px: np.ndarray, w: int, h: int) -> np.ndarray:
         """BEV pixels -> pixels of a w x h frame, keeping only those inside it."""

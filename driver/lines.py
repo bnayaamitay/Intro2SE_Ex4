@@ -9,6 +9,8 @@ lines on a white board both work, and everything past the edge of the board
 
 from __future__ import annotations
 
+from typing import Optional
+
 import cv2
 import numpy as np
 
@@ -29,12 +31,32 @@ def surface_color(bev: np.ndarray, valid: np.ndarray, params: Params) -> np.ndar
     return np.median(patch[ok].reshape(-1, 3), axis=0).astype(np.float64)
 
 
-def line_mask(bev: np.ndarray, valid: np.ndarray, params: Params) -> np.ndarray:
+def line_mask(bev: np.ndarray, valid: np.ndarray, params: Params,
+              surface: Optional[np.ndarray] = None) -> np.ndarray:
     """True where a valid pixel differs strongly from the road color.
 
     The last pixels at the border of the camera's view are blended with the
-    black outside it, so they are left out (they would look like lines)."""
-    surface = surface_color(bev, valid, params)
-    diff = np.abs(bev.astype(np.float32) - surface.astype(np.float32)).mean(axis=2)
+    black outside it, so they are left out (they would look like lines). surface: the road
+    color to compare with (default: surface_color of this view)."""
+    if surface is None:
+        surface = surface_color(bev, valid, params)
+    # the sum over the channels of |pixel - surface| against 3 x the threshold (the mean's test),
+    # in OpenCV: about 3x faster than numpy, and exact (2026-12-20)
+    sfc = [float(v) for v in surface] + [0.0]
+    total = cv2.transform(cv2.absdiff(bev.astype(np.float32), tuple(sfc)), np.ones((1, 3), np.float32))
     inner = cv2.erode(valid.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=2).astype(bool)
-    return inner & (diff > params.line_diff_threshold)
+    return inner & (total > 3.0 * row_thresholds(valid.shape[0], params)[:, None])
+
+
+def row_thresholds(h: int, params: Params) -> np.ndarray:
+    """The line threshold of each BEV row (top = far). Far lines are thin and faint, so
+    with line_far_threshold > 0 it falls from line_diff_threshold at line_far_from_cm
+    (from the lens) to line_far_threshold at line_far_cm, and stays there beyond."""
+    base = float(params.line_diff_threshold)
+    thr = np.full(h, base)
+    if params.line_far_threshold <= 0:
+        return thr
+    fwd = params.bev_near_cm + (h - 1 - np.arange(h)) / params.bev_px_per_cm   # cm from the lens
+    a, b = params.line_far_from_cm, max(params.line_far_cm, params.line_far_from_cm + 1e-6)
+    k = np.clip((fwd - a) / (b - a), 0.0, 1.0)
+    return base + k * (params.line_far_threshold - base)

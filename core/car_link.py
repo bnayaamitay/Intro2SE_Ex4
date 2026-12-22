@@ -8,7 +8,8 @@ before start().
 
 CarCamera reads the stream on its own thread and keeps only the newest frame:
 frames that waited in a buffer are old, and the driver must see the road as it
-is now. A stream that fails is opened again.
+is now. It reads through GStreamer or FFmpeg with low delay, whichever is installed
+(core/stream.py), else through OpenCV. A stream that fails is opened again.
 """
 
 from __future__ import annotations
@@ -19,10 +20,10 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Optional, Tuple
 
-import cv2
 import numpy as np
 
 from core.controls import Command, build_packet
+from core.stream import open_stream
 
 CAR_IP = "172.16.11.1"
 CONTROL_PORT = 23458
@@ -34,24 +35,17 @@ class CarLink:
     """Sends the current command to the car, rate_hz times per second."""
 
     def __init__(self, sock=None, address: Tuple[str, int] = (CAR_IP, CONTROL_PORT), rate_hz: float = 20.0,
-                 watchdog_s: float = 0.3, clock: Callable[[], float] = time.monotonic,
-                 allow_reverse: bool = False):
+                 watchdog_s: float = 0.3, clock: Callable[[], float] = time.monotonic):
         self._sock = sock if sock is not None else socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._address = address
         self._period = 1.0 / rate_hz
         self._watchdog_s = watchdog_s
         self._clock = clock
-        self._allow_reverse = allow_reverse      # off: a negative speed is sent as stop
         self._lock = threading.Lock()
         self._command = Command.stop()
         self._set_at: Optional[float] = None
         self._thread: Optional[threading.Thread] = None
         self.closed = False
-
-    @property
-    def allow_reverse(self) -> bool:
-        """Whether a negative speed reaches the car (otherwise it is sent as stop)."""
-        return self._allow_reverse
 
     def start(self) -> "CarLink":
         self._thread = threading.Thread(target=self._run, name="car-link", daemon=True)
@@ -68,7 +62,7 @@ class CarLink:
         with self._lock:
             fresh = self._set_at is not None and self._clock() - self._set_at <= self._watchdog_s
             cmd = self._command if fresh else Command.stop()
-            self._sendto(build_packet(cmd, self._allow_reverse))
+            self._sendto(build_packet(cmd))
         return cmd
 
     def stop(self) -> None:
@@ -110,7 +104,7 @@ class Frame:
 class CarCamera:
     """The newest frame of the car's video stream."""
 
-    def __init__(self, url: str = RTSP_URL, open_capture: Callable = cv2.VideoCapture, reopen_s: float = 1.0,
+    def __init__(self, url: str = RTSP_URL, open_capture: Callable = open_stream, reopen_s: float = 1.0,
                  clock: Callable[[], float] = time.monotonic):
         self._url = url
         self._open = open_capture

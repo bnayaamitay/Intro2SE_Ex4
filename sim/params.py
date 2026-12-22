@@ -16,28 +16,35 @@ from typing import Optional, Union
 
 from core import car_specs
 from core.controls import FRAME_HEIGHT
-from driver.params import _check
+from driver.params import Params, _check
 
 
 @dataclass
 class SimParams:
     # --- car (cm, degrees, seconds) ---
     wheelbase_cm: float = car_specs.WHEELBASE_CM
-    max_steer_deg: float = car_specs.MAX_STEER_DEG
+    max_steer_deg: float = car_specs.MAX_STEER_DEG     # full lock to the right
+    max_steer_left_deg: float = car_specs.MAX_STEER_LEFT_DEG   # ... to the left (the car turns wider)
+    turn_slowdown: bool = True          # slower in a turn, as measured (core.car_specs.turn_speed_cm_s)
     camera_to_rear_axle_cm: float = car_specs.CAMERA_TO_REAR_AXLE_CM
     steer_rate_deg_s: float = 300.0     # how fast the front wheels can turn
     steer_offset_max_deg: float = 1.5   # each race: wheels a little off straight at wheel 50
-    max_speed_cm_s: float = car_specs.MAX_SPEED_CM_S   # speed at "speed 100 %"
-    speed_tau_up_s: float = 0.3         # time constant when speeding up
-    speed_tau_down_s: float = 0.15      # ... and when slowing down
+    max_speed_cm_s: float = car_specs.MAX_SPEED_CM_S   # speed at "speed 100 %": scales the measured
+                                        # speed table (car_specs.speed_cm_s) and the camera's motion blur
+    speed_model: str = "measured"       # "measured" (core.car_specs.speed_cm_s) or "linear": the old straight
+                                        # line, speed % of max_speed_cm_s (see old_speed_params)
+    speed_delay_s: float = 0.5          # the speed part of a command reaches the motor this late (the steering does not wait)
+    speed_tau_up_s: float = 0.8         # time constant when speeding up
+    speed_tau_down_s: float = 0.4       # ... and when slowing down
     speed_noise: float = 0.03           # random part of the speed (fraction)
     car_length_cm: float = car_specs.CAR_LENGTH_CM
     car_width_cm: float = car_specs.CAR_WIDTH_CM
-    reverse_max_pct: float = 30.0       # fastest reverse (manual, or the driver backing up), % of max_speed_cm_s
+    reverse_max_pct: float = 30.0       # fastest reverse command (manual, or the driver backing up), %
 
     # --- timing ---
     fps: float = car_specs.VIDEO_FPS
-    video_delay_frames: int = 3         # camera -> driver
+    video_delay_frames: int = 2         # camera -> driver: 0.1 s, with the command frame 0.15 s
+                                        # (the car's camera: car_specs.CAMERA_DELAY_S, 105 ms)
     command_delay_frames: int = 1       # driver -> car
     race_seconds: float = 60.0
 
@@ -70,11 +77,33 @@ class SimParams:
 
 
 BACKDROPS = ("stadium", "hall")
+SPEED_MODELS = ("measured", "linear")
+
+
+def old_speed_params(**changes) -> SimParams:
+    """The car as it was before the real car was measured: its speed a straight line to
+    83 cm/s at 100 %, no speed delay, the old 3-frame picture delay, quick speed changes, and the same full lock both ways with
+    no slowing in turns. Kept for the tests of the driver's logic in closed loop (laps,
+    pushes, getting back on the road) until the driver's default speeds are tuned for the
+    measured car; then those tests move to SimParams()."""
+    old = dict(speed_model="linear", max_speed_cm_s=83.0, speed_delay_s=0.0, video_delay_frames=3,
+               speed_tau_up_s=0.3, speed_tau_down_s=0.15,
+               max_steer_left_deg=car_specs.MAX_STEER_DEG, turn_slowdown=False)
+    old.update(changes)
+    return SimParams(**old)
+
+def old_car_driver(params: Optional[Params] = None) -> Params:
+    """The driver's settings for the car of old_speed_params: the same full lock both ways
+    and no slowing in turns; everything else as in params (default Params())."""
+    return dataclasses.replace(params or Params(), max_steer_left_deg=car_specs.MAX_STEER_DEG,
+                               turn_slowdown=False)
+
 
 # values that may be 0 (everything else that is a number must be > 0)
 _MAY_BE_ZERO = {
     "steer_offset_max_deg", "speed_noise", "bounce_pitch_deg", "bounce_roll_deg", "motion_blur",
     "brightness_jitter", "vignette", "noise_std", "video_delay_frames", "command_delay_frames",
+    "speed_delay_s",
 }
 
 
@@ -97,6 +126,8 @@ def load_sim_params(path: Optional[Union[str, Path]]) -> SimParams:
                 raise ValueError(f"{key} must be 0 or more, got {value!r}")
             if key not in _MAY_BE_ZERO and value <= 0:
                 raise ValueError(f"{key} must be greater than 0, got {value!r}")
+        if key == "speed_model" and value not in SPEED_MODELS:
+            raise ValueError(f"speed_model must be one of {', '.join(SPEED_MODELS)}, got {value!r}")
         if key == "backdrop" and value not in BACKDROPS:
             raise ValueError(f"backdrop must be one of {', '.join(BACKDROPS)}, got {value!r}")
         if key == "jpeg_quality" and value > 100:

@@ -59,11 +59,13 @@ def training_scenarios(n: int = 16, seed: int = 0) -> List[Scenario]:
     return out
 
 
-def run_scenario(params: Params, scenario: Scenario, race_seconds: Optional[float] = None) -> Summary:
-    """One headless race in the scenario (each exit costs a penalty; 5 s off the road ends it)."""
+def run_scenario(params: Params, scenario: Scenario, race_seconds: Optional[float] = None,
+                 mode: str = "headless", driver: str = "classic") -> Summary:
+    """One race in the scenario (each exit costs a penalty). "headless": 5 s off the road ends
+    it; "marshal": the car is put back on the road and the race goes on."""
     sim = replace(SimParams(), **scenario.sim)
     if race_seconds is not None:
         sim = replace(sim, race_seconds=race_seconds)
-    r = Race(load_track(scenario.track), sim, params, seed=scenario.seed).run()
+    r = Race(load_track(scenario.track), sim, params, seed=scenario.seed, mode=mode, driver=driver).run()
     return Summary(r.progress_laps, r.laps, r.best_lap, r.first_exit_time,
                    r.confidence_shares.get("LOST", 0.0), r.mean_abs_offset, r.exits, r.stuck, r.score)

@@ -1,0 +1,101 @@
+"""Stage 3: the path is carried between frames, moved by the car's own commands."""
+
+import math
+
+import numpy as np
+import pytest
+
+from core.controls import Command
+from driver.controller import travel_cm_s
+from driver.params import Params
+from driver.simple.memory import PathMemory, move_points
+from driver.simple.params import SimpleParams
+from driver.simple.path import Path
+
+P = Params()
+SP = SimpleParams()
+BACK = P.camera_to_rear_axle_cm
+
+
+def test_straight_moves_points_back():
+    assert move_points(np.array([[1.0, 20.0]]), 50, 5.0, P)[0] == pytest.approx([1.0, 15.0])
+
+
+def test_reverse_moves_points_forward():
+    assert move_points(np.array([[1.0, 20.0]]), 50, -5.0, P)[0] == pytest.approx([1.0, 25.0])
+
+
+def test_turn_center_stays_put():
+    r = P.wheelbase_cm / math.tan(math.radians(P.max_steer_deg))
+    moved = move_points(np.array([[r, -BACK], [0.0, 100.0]]), 100, math.pi / 2 * r, P)
+    assert moved[0] == pytest.approx([r, -BACK], abs=1e-6)
+    assert moved[1, 0] < -80
+
+
+def test_left_radius_is_wider():
+    r = P.wheelbase_cm / math.tan(math.radians(P.max_steer_left_deg))
+    assert r == pytest.approx(15.4, abs=0.2)
+    moved = move_points(np.array([[-r, -BACK], [0.0, 100.0]]), 0, math.pi / 2 * r, P)
+    assert moved[0] == pytest.approx([-r, -BACK], abs=1e-6)
+    assert moved[1, 0] > 70
+
+
+def _straight(lateral=0.0, y0=8.0, y1=30.0, seen=(8.0, 30.0)):
+    ys = np.arange(y0, y1 + 1e-9, 0.5)
+    mask = np.zeros(len(ys), bool) if seen[0] is None else (ys >= seen[0] - 1e-9) & (ys <= seen[1] + 1e-9)
+    return Path(np.stack([np.full(len(ys), lateral), ys], axis=1), mask)
+
+
+def _drive(memory, cm):
+    cmd = Command(50, 60)
+    memory.advance(cmd, cm / travel_cm_s(cmd, P))
+
+
+def test_memory_ages_and_forgets():
+    m = PathMemory(SP, P)
+    assert m.lost and m.guide() is None
+    m.store(_straight())
+    xy, weight, seen = m.carried()
+    assert len(xy) > 10 and not seen.any()
+    assert xy[:, 1].min() == pytest.approx(8.0) and np.allclose(weight, SP.memory_weight)
+    _drive(m, 10.0)
+    xy, weight, _ = m.carried()
+    assert xy[:, 1].min() == pytest.approx(-2.0)
+    assert np.allclose(weight, SP.memory_weight * (1 - 10.0 / SP.memory_cm))
+    assert m.guide().offset(np.array([[0.0, 10.0]]))[0] == pytest.approx(0.0, abs=1e-6)
+    _drive(m, SP.memory_cm)
+    assert m.lost
+
+
+def test_points_behind_the_rear_axle_are_dropped():
+    m = PathMemory(SP, P)
+    m.store(_straight())
+    _drive(m, 12.0)
+    xy, _, _ = m.carried()
+    assert xy[:, 1].min() >= -BACK - 1e-9
+
+
+def test_store_keeps_old_samples_outside_the_seen_range():
+    m = PathMemory(SP, P)
+    m.store(_straight())
+    _drive(m, 1.0)                                 # the old samples are now 1 cm old
+    m.store(_straight(lateral=0.5, y0=6.0, y1=30.0, seen=(8.0, 15.0)))
+    xy, weight, _ = m.carried()
+    new = (xy[:, 1] >= 8.0) & (xy[:, 1] <= 15.0)
+    assert np.allclose(xy[new, 0], 0.5) and np.allclose(weight[new], SP.memory_weight)
+    old = xy[:, 1] > 15.0
+    assert old.any() and np.allclose(xy[old, 0], 0.0)
+    assert np.allclose(weight[old], SP.memory_weight * (1 - 1.0 / SP.memory_cm))
+
+
+def test_unseen_path_stores_nothing_new():
+    m = PathMemory(SP, P)
+    m.store(_straight(seen=(None, None)))
+    assert m.lost
+
+
+def test_clear():
+    m = PathMemory(SP, P)
+    m.store(_straight())
+    m.clear()
+    assert m.lost
