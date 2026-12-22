@@ -173,3 +173,16 @@ def test_a_line_across_the_view_is_oriented_one_way_along_it():
     out, known = _orient_along(xy, t)
     assert known.all()
     assert np.all(out[:, 0] > 0) or np.all(out[:, 0] < 0)
+
+
+def test_in_a_turn_dashes_count_in_any_direction():
+    # In full right lock the guide (the path carried from the last frame) is off, and dashes
+    # checked against it were dropped (run 161323: 3.6 dash points a frame in the right U-turn,
+    # 35 in the left turns). Here the road is straight and the guide bends hard right.
+    bev = _road()
+    off = _guide(lambda f: 1.7 * (f - P.bev_near_cm))
+    normal = _points(bev, guide=off)
+    valid = np.ones(bev.shape[:2], bool)
+    turning = find_points(bev, valid, P, SP, BE, off, turning=True)
+    assert int((normal.kind == DASH).sum()) < 3
+    assert int((turning.kind == DASH).sum()) >= 3

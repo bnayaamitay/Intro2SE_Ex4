@@ -121,6 +121,8 @@ class Params:
     corner_turn_cm: float = 14.0      # ...and at this distance (from the lens) turn at full lock to that side
     corner_side_keep_s: float = 2.0   # a side seen this recently still counts (up close a slanted line seems to go both ways)
     corner_side_votes: bool = False   # the side most of those frames saw, not the last one's (#50)
+    turn_dashes_any_angle: bool = False  # with along_path: in a corner turn or the turn memory, the path takes
+                                      # dashes in any direction (simple/points.find_points turning, #50)
     path_after_corner_s: float = 0.0  # with along_path: this long after a corner turn, one edge (or none) in
                                       # view, the path steers as in the turn: run 162323 (0 = off, #50)
     corner_exit_hold_s: float = 0.0   # out of a corner turn on its outer side, stay there this long (0 = off;

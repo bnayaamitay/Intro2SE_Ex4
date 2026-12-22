@@ -47,6 +47,7 @@
   "far_out_wheel": 30.0,
   "corner_exit_hold_s": 2.0,
   "path_after_corner_s": 2.0,
+  "turn_dashes_any_angle": true,
   "steer_fixed": true,
   "corner_done_one_edge_s": 5.0,
   "along_path": true,

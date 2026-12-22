@@ -82,7 +82,9 @@ class Driver:
         if self.path_finder is not None:
             dt = t - self._last_t if self._last_t is not None and t > self._last_t else 0.0
             ran = self._ran if self._ran is not None else self.controller.last
-            path = self.path_finder.find(bev, valid, self.birdseye, ran, dt)
+            turning = self.params.turn_dashes_any_angle and (
+                self.controller.in_corner or self.controller.in_turn_memory)
+            path = self.path_finder.find(bev, valid, self.birdseye, ran, dt, turning)
             self._ran = None
         self._last_t = t
         lane = self.lane_finder.find(bev, valid)
