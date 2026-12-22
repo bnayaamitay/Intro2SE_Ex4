@@ -7,7 +7,8 @@ all of them can call it the same way:  result = driver.step(frame, t)
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, replace
 from typing import Optional, Tuple
 
 import cv2
@@ -16,7 +17,7 @@ import numpy as np
 from core.controls import FRAME_HEIGHT, FRAME_WIDTH, Command
 from driver.birdseye import BirdsEye
 from driver.controller import Controller
-from driver.lane import Confidence, LaneEstimate, LaneFinder
+from driver.lane import Confidence, LaneEstimate, LaneFinder, extend_to, far_point
 from driver.params import Calibration, Params
 from driver.road_view import RoadView
 
@@ -42,15 +43,31 @@ class Driver:
         self.birdseye = BirdsEye(params, params.calibration(camera))
         self.lane_finder = LaneFinder(params, self.birdseye.px_per_cm, self.birdseye.near_cm)
         self.controller = Controller(params)
+        self.path_finder = None                  # with along_path: the path along the road (#50)
+        if params.along_path:
+            from driver.simple.params import SimpleParams       # here: driver.simple imports this module
+            from driver.simple.perception import PathFinder
+            self.path_finder = PathFinder(params, SimpleParams())
+        self._ran: Optional[Command] = None      # the command that really moved the car (a replay)
+        self._last_t: Optional[float] = None
 
     def set_calibration(self, calibration: Calibration) -> None:
         """A new camera calibration (the lens, the mount): the bird's-eye view is rebuilt."""
         self.birdseye = BirdsEye(self.params, calibration)
         self.lane_finder = LaneFinder(self.params, self.birdseye.px_per_cm, self.birdseye.near_cm)
+        if self.path_finder is not None:
+            self.path_finder.new_view()
 
     def forget_motion(self, running: Command) -> None:
         """The car was driven by someone else: see Controller.forget_motion."""
         self.controller.forget_motion(running)
+        if self.path_finder is not None:
+            self.path_finder.forget()
+
+    def ran(self, cmd: Command) -> None:
+        """The command that really moved the car since the last frame. A replay of a recorded
+        drive calls this before each step, so the path memory moves as the car did."""
+        self._ran = cmd
 
     def step(self, frame: np.ndarray, t: float) -> DriveResult:
         """Process one BGR frame of any size, taken at time t (seconds)."""
@@ -58,7 +75,16 @@ class Driver:
         small = cv2.resize(frame, (FRAME_WIDTH, FRAME_HEIGHT), interpolation=cv2.INTER_AREA)
         bev, valid = self.birdseye.warp(small)
         self.lane_finder.pursuit_cm = self.controller.pursuit_cm()
+        path = None
+        if self.path_finder is not None:
+            dt = t - self._last_t if self._last_t is not None and t > self._last_t else 0.0
+            ran = self._ran if self._ran is not None else self.controller.last
+            path = self.path_finder.find(bev, valid, self.birdseye, ran, dt)
+            self._ran = None
+        self._last_t = t
         lane = self.lane_finder.find(bev, valid)
+        if path is not None:
+            lane = self._with_path(lane, path)
         command = self.controller.step(lane, t)
 
         center = np.zeros((0, 2))
@@ -71,6 +97,37 @@ class Driver:
                         road_bev.seen, {}, road_bev.state)
         return DriveResult(command, center, lane.center_offset, lane.confidence, bev, lane, target,
                            road, road_bev, far)
+
+    def _with_path(self, lane: LaneEstimate, path) -> LaneEstimate:
+        """The lane with what the path along the road knows better. Always the far point: the
+        path follows a turn that leaves the view sideways, which the row-by-row center cannot.
+        In a corner turn or the turn memory (the state at this frame's start), with lines seen
+        on the path, also the center line, the steering point and the heading: the car looks at
+        the road from the side, and the road runs across the view (run 132636: 58% of the time
+        at full lock). Where the rows found nothing there, the lane counts as one edge."""
+        from driver.simple.path import cm_to_bev
+        p = self.params
+        ahead = path.xy[path.xy[:, 1] > 0]
+        if len(ahead) < 2:
+            return lane
+        changes = {}
+        target = lane.target_cm
+        turning = self.controller.in_corner or self.controller.turn_since is not None
+        if turning and path.seen_any:
+            if lane.confidence == Confidence.LOST:          # the rows found nothing in a road across the view
+                changes.update(confidence=Confidence.ONE_EDGE,
+                               road_width_cm=lane.road_width_cm or self.path_finder.width.value)
+            target = extend_to(ahead, p.steer_lookahead_cm)
+            s_t = float(path.nearest_s(np.array([target]))[0])
+            seen = ahead[ahead[:, 1] >= self.birdseye.near_cm]
+            changes.update(target_cm=target, heading_deg=math.degrees(float(path.heading_at(s_t))),
+                           center_offset=target[0] / (p.bev_width_cm / 2),
+                           center_bev=cm_to_bev(self.birdseye, seen) if len(seen) else np.zeros((0, 2)))
+        if target is not None:
+            on_path = float(path.nearest_s(np.array([target]))[0])
+            far, side = far_point(path.xy, p.far_point_cm, p.far_dir_cm, on_path + p.far_min_gap_cm)
+            changes.update(far_point_cm=far, far_side_cm=side)
+        return replace(lane, **changes) if changes else lane
 
     def _cm_to_frame(self, point_cm: Optional[Tuple[float, float]], w: int, h: int) -> Optional[Tuple[float, float]]:
         """A (lateral, forward) cm point -> its pixel in a w x h frame, or None when outside it."""

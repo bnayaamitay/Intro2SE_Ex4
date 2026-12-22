@@ -45,5 +45,6 @@
   "speed_rise_per_frame": 0.61,
   "far_point": true,
   "steer_fixed": true,
-  "corner_done_one_edge_s": 5.0
+  "corner_done_one_edge_s": 5.0,
+  "along_path": true
 }

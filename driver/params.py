@@ -240,6 +240,8 @@ class Params:
     far_min_gap_cm: float = 5.0       # no far point unless the line goes on at least this far past the
                                       # steering point (else both are the line's end: nothing more to see)
     far_point: bool = False           # on/off: move to the outside of the road while a turn is ahead
+    along_path: bool = False          # on/off: the path walked along the road (driver/simple/perception.py)
+                                      # gives the far point, and in a corner turn the lane (a road across the view)
     far_bend_min_cm: float = 2.0      # the far point this far to a side is a turn ahead (a little shift)...
     far_bend_full_cm: float = 6.0     # ...and this far is the full shift (a line across is always full)
     far_out_wheel: float = 15.0       # while moving out, the wheel stays this close to straight on the outer

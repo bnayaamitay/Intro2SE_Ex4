@@ -15,7 +15,6 @@ Same interface as driver.driver.Driver: step(frame, t) -> DriveResult and forget
 
 from __future__ import annotations
 
-import dataclasses
 from collections import deque
 from typing import Deque, Optional, Tuple
 
@@ -27,21 +26,18 @@ from driver.birdseye import BirdsEye
 from driver.controller import steer_to_wheel, travel_cm_s
 from driver.driver import DriveResult
 from driver.lane import Confidence, LaneEstimate
-from driver.lines import surface_color
 from driver.params import Calibration, Params
 from driver.recovery import RecoveryLadder
 from driver.road_view import RoadView
 from driver.simple.control import far_point, far_s, pursuit_curvature, speed_pct, target_point
 from driver.simple.memory import PathMemory, move_points
 from driver.simple.params import SimpleParams
-from driver.simple.path import Path, cm_to_bev, walk_path
-from driver.simple.points import DASH, LEFT, RIGHT, Points, center_estimates, find_points, oriented_estimates
-from driver.simple.width import RoadWidth, measure_width
+from driver.simple.path import Path, cm_to_bev
+from driver.simple.points import DASH, LEFT, RIGHT, Points, oriented_estimates
+from driver.simple.perception import PathFinder
+from driver.simple.width import RoadWidth
 
 KIND_NAMES = ((LEFT, "left"), (RIGHT, "right"), (DASH, "dash"))
-SURFACE_RATE = 0.2      # how fast the kept road color follows the view's sample (about 5 frames)
-SURFACE_SWITCH_FRAMES = 13   # a far sample this many frames in a row (about 1 s) is a new surface,
-                             # not a glance at the floor past a corner (a few frames)
 SIDE_MIN_CM = 1.0       # the last path's far end this far to one side tells the road's side
 
 
@@ -50,32 +46,26 @@ class SimpleDriver:
         self.params = params
         self.sp = simple or SimpleParams()
         self.birdseye = BirdsEye(params, params.calibration(camera))
-        self.memory = PathMemory(self.sp, params)
-        self.width = RoadWidth(self.sp)
+        self.finder = PathFinder(params, self.sp)    # stages 1-3 (perception.py)
         self.ladder = RecoveryLadder(params)
         self.last = Command.stop()
         self._last_t: Optional[float] = None
         self._dts: Deque[float] = deque(maxlen=9)
         self._last_path: Optional[Path] = None
         self._last_forward_wheel = float(WHEEL_CENTER)
-        self.last_points = Points.empty()
-        self._surface: Optional[np.ndarray] = None       # the road color, kept between frames
-        self._surface_misses = 0                          # frames in a row whose sample was far from it
 
     def set_calibration(self, calibration: Calibration) -> None:
         """A new camera calibration (the lens, the mount): the bird's-eye view is rebuilt, and
         the widths measured through the old one are forgotten."""
         self.birdseye = BirdsEye(self.params, calibration)
-        self.width.reset()
-        self._surface, self._surface_misses = None, 0     # the view moved: take its color afresh
+        self.finder.new_view()                            # the view moved: take its color afresh
 
     def forget_motion(self, running: Command) -> None:
         """Someone else drove the car: the memory and the history are not its path any more."""
-        self.memory.clear()
+        self.finder.forget()                              # it may stand on another surface now
         self.ladder.clear_history()
         self.ladder.end()
         self._last_path, self._last_forward_wheel = None, float(WHEEL_CENTER)
-        self._surface, self._surface_misses = None, 0     # it may stand on another surface now
         self.last = Command(wheel=running.wheel, speed=max(0.0, running.speed))
 
     def ran(self, cmd: Command) -> None:
@@ -95,16 +85,10 @@ class SimpleDriver:
             self._dts.append(dt)
         self._last_t = t
 
-        sp = self._sp_now()                     # this frame works with the width kept so far
-        self.memory.advance(self.last, dt)                                    # stage 3
-        points = find_points(bev, valid, self.params, sp, self.birdseye, self.memory.guide(),   # 1
-                             self._road_color(bev, valid))
-        self.last_points = points                                             # for tests and tools
-        self.width.update(measure_width(points, sp))                          # counts from the next frame
-        est, weight = center_estimates(points, sp)                            # stage 2
-        cxy, cweight, _ = self.memory.carried()
-        path = walk_path(points, cxy, cweight, sp)
-        self.memory.store(path)
+        sp = self.finder.sp_now()               # this frame works with the width kept so far
+        path = self.finder.find(bev, valid, self.birdseye, self.last, dt)    # stages 1-3
+        points = self.last_points
+        est, weight = self.finder.last_estimates
         seen = path is not None and path.seen_any
 
         cmd, state, target = self._command(path, seen, t)                     # stage 4 / ladder
@@ -113,25 +97,25 @@ class SimpleDriver:
             self._last_path = path
         return self._result(cmd, state, path, points, est, target, bev, w, h, sp)
 
-    def _road_color(self, bev: np.ndarray, valid: np.ndarray) -> np.ndarray:
-        """The road color, kept between frames: this view's sample counts only when it is near
-        the kept one (within half the line threshold), and then moves it a little. Past a
-        corner at the mat's edge the sample patch shows the floor (sim real_mat, 2026-12-20):
-        taken as the road, the whole mat looked like line and no line was found. A far sample
-        that lasts SURFACE_SWITCH_FRAMES is a new surface and is taken."""
-        seen = surface_color(bev, valid, self.params)
-        kept = self._surface
-        if kept is None or self._surface_misses >= SURFACE_SWITCH_FRAMES:
-            kept, self._surface_misses = seen, 0
-        elif np.abs(seen - kept).mean() <= self.params.line_diff_threshold / 2:
-            kept, self._surface_misses = (1 - SURFACE_RATE) * kept + SURFACE_RATE * seen, 0
-        else:
-            self._surface_misses += 1
-        self._surface = kept
-        return kept
+    # the parts of the perception that tests and tools look at
+    @property
+    def memory(self) -> PathMemory:
+        return self.finder.memory
+
+    @property
+    def width(self) -> RoadWidth:
+        return self.finder.width
+
+    @property
+    def last_points(self) -> Points:
+        return self.finder.last_points
+
+    @property
+    def _surface(self) -> Optional[np.ndarray]:
+        return self.finder.surface
 
     def _sp_now(self) -> SimpleParams:
-        return dataclasses.replace(self.sp, road_width_cm=self.width.value)
+        return self.finder.sp_now()
 
     def _frame_dt(self) -> float:
         return float(np.median(self._dts)) if self._dts else 1.0 / 25

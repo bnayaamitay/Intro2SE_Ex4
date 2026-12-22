@@ -269,7 +269,7 @@ def test_the_road_color_holds_when_the_view_bottom_shows_the_floor():
 def test_the_road_color_follows_a_real_change_of_surface():
     """From the dark mat onto the white sheet: the new color is far from the kept one, but it
     stays, so after about a second it is taken (else the whole sheet reads as line)."""
-    from driver.simple.driver import SURFACE_SWITCH_FRAMES
+    from driver.simple.perception import SURFACE_SWITCH_FRAMES
     d = SimpleDriver(P, "car")
     drive(d, frame(), n=5)
     white = render_frame(make_bev(P, style="white", width_cm=12.0, line_cm=0.6, outside="surface"), BE)

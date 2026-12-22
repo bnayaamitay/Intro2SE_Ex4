@@ -1,0 +1,77 @@
+"""The classic driver with the path along the road (issue #50): the far point from the path,
+and in a corner turn the lane the controller sees (and the overlay draws) from the path, so a road
+that runs across the view is followed."""
+import dataclasses
+import math
+
+import numpy as np
+import pytest
+
+from core.controls import Command
+from driver.birdseye import BirdsEye
+from driver.driver import Driver
+from driver.params import Params
+from tests.synth import STYLES, corner_chain, make_bev_chain, render_frame, straight_chain
+
+P = Params()
+ON = dataclasses.replace(P, along_path=True)
+BE = BirdsEye(P, P.calibration("car"))
+DT = 0.05
+
+
+def frame(chain):
+    img = render_frame(make_bev_chain(P, chain), BE)
+    img[(img == 150).all(axis=2)] = STYLES["white"][0]        # the sheet goes on past the view
+    return img
+
+
+def drive(d, img, n=8, t0=0.0):
+    r = None
+    for i in range(n):
+        r = d.step(img, t0 + i * DT)
+    return r
+
+
+def test_switch_off_changes_nothing():
+    img = frame(corner_chain(15.0, 90.0, -1, 22.0))
+    a, b = drive(Driver(P, "car"), img), drive(Driver(dataclasses.replace(P, along_path=False), "car"), img)
+    assert a.command == b.command and a.lane.far_point_cm == b.lane.far_point_cm
+
+
+def test_far_point_follows_the_path_into_a_left_corner():
+    r = drive(Driver(ON, "car"), frame(corner_chain(12.0, 90.0, -1, 20.0)))
+    assert r.lane.far_point_cm is not None
+    assert r.lane.far_point_cm[0] < -3.0              # around the corner, to the left
+    assert r.lane.far_side_cm < -3.0
+    assert r.far_image is not None
+
+
+def test_in_a_corner_turn_the_lane_follows_a_road_across_the_view():
+    # deep in a left turn: the road bends hard left from under the car and runs across the view
+    chain = corner_chain(12.0, 150.0, -1, 0.0, after_cm=30.0, f0=-6.0)
+    d = Driver(ON, "car")
+    d.controller.corner_since, d.controller.corner_side = 0.0, -1
+    r = drive(d, frame(chain), n=6)
+    c = r.lane.center_bev
+    assert len(c) > 10
+    span_x = (c[:, 0].max() - c[:, 0].min()) / BE.px_per_cm
+    span_y = (c[:, 1].max() - c[:, 1].min()) / BE.px_per_cm
+    assert span_x > span_y                            # the line goes off sideways, as the road does
+    assert r.lane.heading_deg is not None and r.lane.heading_deg < -30
+    assert r.lane.target_cm is not None and r.lane.target_cm[0] < 0
+    assert math.hypot(*r.lane.target_cm) == pytest.approx(P.steer_lookahead_cm, abs=1.0)
+
+
+def test_normal_driving_keeps_the_row_lane_for_steering():
+    img = frame(straight_chain(1.5))
+    a, b = drive(Driver(ON, "car"), img), drive(Driver(P, "car"), img)
+    assert a.lane.target_cm == pytest.approx(b.lane.target_cm)
+
+
+def test_forget_motion_clears_the_path_memory():
+    d = Driver(ON, "car")
+    drive(d, frame(straight_chain()))
+    assert len(d.path_finder.memory.carried()[0]) > 0
+    d.forget_motion(Command(50, 0))
+    assert len(d.path_finder.memory.carried()[0]) == 0
+    assert d.path_finder.surface is None
