@@ -98,6 +98,8 @@ class Params:
     dash_max_thick_frac: float = 0.15
     dash_min_aspect: float = 2.0
     dash_max_angle_deg: float = 35.0
+    line_ref_brightness: float = 0.0  # the road brightness (B+G+R) the line thresholds are for; a darker road
+                                      # lowers them in step (lines.brightness_scale; 0 = off; the hallway, #50)
     dash_any_angle_from_cm: float = 0.0   # the path: a dash this far ahead or more may lie in any direction (0 =
                                           # never): the road may turn within the view (a right corner ahead, #50)
     dash_gap_check: bool = False      # dashes have gaps: a blob with another blob of at least

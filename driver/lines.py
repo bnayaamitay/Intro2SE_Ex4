@@ -45,7 +45,22 @@ def line_mask(bev: np.ndarray, valid: np.ndarray, params: Params,
     sfc = [float(v) for v in surface] + [0.0]
     total = cv2.transform(cv2.absdiff(bev.astype(np.float32), tuple(sfc)), np.ones((1, 3), np.float32))
     inner = cv2.erode(valid.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=2).astype(bool)
-    return inner & (total > 3.0 * row_thresholds(valid.shape[0], params)[:, None])
+    return inner & (total > 3.0 * brightness_scale(surface, params) * row_thresholds(valid.shape[0], params)[:, None])
+
+
+def brightness_scale(surface: np.ndarray, params: Params) -> float:
+    """The share of the line thresholds for a road this bright: with line_ref_brightness > 0, a
+    road darker than that (sum of B, G, R) lowers them in step, down to MIN_BRIGHTNESS_SCALE;
+    brighter keeps them. In the hallway (2026-12-22, run 190629) the ceiling lights in view
+    darkened the whole frame: the pink road summed ~313 (the room before: ~474) and the black
+    lines differed from it by ~165, under the 180 needed, so no line was found at all."""
+    ref = params.line_ref_brightness
+    if ref <= 0:
+        return 1.0
+    return float(min(1.0, max(MIN_BRIGHTNESS_SCALE, float(np.sum(surface)) / ref)))
+
+
+MIN_BRIGHTNESS_SCALE = 0.4
 
 
 def row_thresholds(h: int, params: Params) -> np.ndarray:

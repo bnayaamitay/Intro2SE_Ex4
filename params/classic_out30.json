@@ -50,6 +50,7 @@
   "turn_dashes_any_angle": true,
   "dash_any_angle_from_cm": 15.0,
   "corner_side_from_far": true,
+  "line_ref_brightness": 450.0,
   "steer_fixed": true,
   "corner_done_one_edge_s": 5.0,
   "along_path": true,

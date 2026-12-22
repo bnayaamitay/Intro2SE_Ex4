@@ -159,3 +159,19 @@ def test_road_band_stays_in_front_of_the_camera():
     band = d._road_bev(replace(est, center_bev=sideways))
     for side in (band.left, band.right):
         assert side[:, 1].max() <= hpx and side[:, 1].min() >= 0
+
+
+def test_a_dark_road_lowers_the_line_thresholds():
+    # The hallway (run 190629): the frame came out dark, the pink road summed ~313 against ~474
+    # in the room before, and the black lines differed from it by ~165, under the 180 needed.
+    import dataclasses
+    from driver.lines import line_mask
+    p = dataclasses.replace(Params(), line_far_threshold=0.0)
+    bev = np.full((40, 40, 3), (95, 82, 136), np.uint8)
+    bev[:, 18:22] = (55, 40, 53)                         # a dark line, 165 from the road
+    valid = np.ones((40, 40), bool)
+    assert not line_mask(bev, valid, p)[:, 19].any()
+    assert line_mask(bev, valid, dataclasses.replace(p, line_ref_brightness=450.0))[5:35, 19].all()
+    bright = np.full((40, 40, 3), (147, 119, 208), np.uint8)
+    bright[:, 18:22] = (120, 100, 170)                   # 84 from a bright road: no line either way
+    assert not line_mask(bright, valid, dataclasses.replace(p, line_ref_brightness=450.0))[:, 19].any()
