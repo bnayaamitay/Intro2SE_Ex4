@@ -131,6 +131,8 @@ class Params:
                                       # dashes in any direction (simple/points.find_points turning, #50)
     path_after_corner_s: float = 0.0  # with along_path: this long after a corner turn, one edge (or none) in
                                       # view, the path steers as in the turn: run 162323 (0 = off, #50)
+    path_seeds_lane: bool = False     # ...and when it does, the lane's next search starts from the path's
+                                      # center: the lane kept its wrong side past those seconds (run 193052)
     corner_exit_hold_s: float = 0.0   # out of a corner turn on its outer side, stay there this long (0 = off;
                                       # needs far_point): the right U-turn comes 30 cm after a right corner (#50)
     corner_speed: float = 30.0        # speed % meanwhile

@@ -133,3 +133,29 @@ def test_a_half_width_jump_is_left_alone():
     prev = np.array([0.0, 0.0, 200.0])
     new = np.array([0.0, 0.0, 250.0])
     assert keep_side(new, prev, steer_row=100.0, width_px=99.2) is new
+
+
+# --- the driver puts the lane back on its side (seed) ----------------------------------
+
+def test_a_seed_moves_the_next_search_to_the_seeded_center():
+    # Run 193052, 39.3-41.4 s: one edge read as the other side's stays so, because the next
+    # frame looks for the edges around this frame's (wrong) center. A seed from the driver
+    # (the path along the road) starts the next search from the right center
+    p = traced_params()
+    f = LaneFinder(p, PPC, p.bev_near_cm)
+    run(f, two_edges(p, 100), 5)                       # the road it knows: 40-160 px
+    line = one_line(p, 160, road_left=False)           # one line at 160, the road to its right
+    assert run(f, line).target_cm[0] == pytest.approx((100 - 160) / PPC, abs=2)   # read as its right edge
+    h = line.shape[0]
+    f.seed(np.array([[220.0, y] for y in range(0, h, 8)]))
+    assert len(f.prev_coeffs) == p.poly_degree + 1
+    assert run(f, line).target_cm[0] == pytest.approx((220 - 160) / PPC, abs=2)   # now its left edge
+
+
+def test_a_seed_with_too_few_points_changes_nothing():
+    p = traced_params()
+    f = LaneFinder(p, PPC, p.bev_near_cm)
+    run(f, two_edges(p, 100), 5)
+    before = f.prev_coeffs.copy()
+    f.seed(np.array([[220.0, 10.0]]))
+    assert np.array_equal(f.prev_coeffs, before)

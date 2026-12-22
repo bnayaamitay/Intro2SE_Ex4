@@ -118,7 +118,8 @@ class Driver:
         changes = {}
         target = lane.target_cm
         turning = self.controller.in_corner or self.controller.turn_since is not None
-        if (turning and path.seen_any) or self._just_out(lane, extend_to(ahead, p.steer_lookahead_cm), t):
+        just_out = not (turning and path.seen_any) and self._just_out(lane, extend_to(ahead, p.steer_lookahead_cm), t)
+        if (turning and path.seen_any) or just_out:
             if lane.confidence == Confidence.LOST:          # the rows found nothing in a road across the view
                 changes.update(confidence=Confidence.ONE_EDGE,
                                road_width_cm=lane.road_width_cm or self.path_finder.width.value)
@@ -128,6 +129,8 @@ class Driver:
             changes.update(target_cm=target, heading_deg=math.degrees(float(path.heading_at(s_t))),
                            center_offset=target[0] / (p.bev_width_cm / 2),
                            center_bev=cm_to_bev(self.birdseye, seen) if len(seen) else np.zeros((0, 2)))
+            if just_out and p.path_seeds_lane:
+                self.lane_finder.seed(cm_to_bev(self.birdseye, seen))   # or it stays on the wrong side
         if target is not None:
             on_path = float(path.nearest_s(np.array([target]))[0])
             far, side = far_point(path.xy, p.far_point_cm, p.far_dir_cm, on_path + p.far_min_gap_cm)

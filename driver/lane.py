@@ -202,6 +202,20 @@ class LaneFinder:
         self.pursuit_cm: Optional[float] = None  # distance of the steering point (None: steer_lookahead_cm),
                                                  # set by the driver from the speed
 
+    def seed(self, center_bev: np.ndarray) -> None:
+        """Start the next frame's search from this center line ((N, 2) BEV pixels, (x, row)),
+        in place of this frame's: the driver knows better. Each frame looks for the edges
+        around the last center, so one edge read as the other side's stays so (run 193052,
+        39.3-41.4 s: out of the right U-turn, 2 s with the road a whole width to the left
+        while both edges and the dashes were in view). Fewer than two rows: nothing changes."""
+        c = np.asarray(center_bev, float).reshape(-1, 2)
+        if len(np.unique(c[:, 1])) < 2:
+            return
+        coeffs = np.polyfit(c[:, 1], c[:, 0], fit_degree(c[:, 1], self.ppc, self.p))
+        pad = self.p.poly_degree + 1 - len(coeffs)
+        self.prev_coeffs = np.concatenate([np.zeros(pad), coeffs]) if pad > 0 else coeffs
+        self.prev_ys, self.prev_cov, self.rejected_jumps = c[:, 1], None, 0
+
     # --- helpers -------------------------------------------------------------
 
     def _edge_ok(self, thickness_cm: float, bev, valid, mask, surface, y: int, pos: float,

@@ -122,3 +122,31 @@ def test_later_or_with_both_edges_the_lane_steers():
     right = Driver(AFTER, "car")
     right.controller._corner_end_t, right.controller._corner_end_side = 10.0, 1
     assert right._with_path(_one_edge(), _StraightPath(), 10.5).target_cm == (16.9, 9.0)
+
+
+SEEDS = dataclasses.replace(AFTER, path_seeds_lane=True)
+
+
+def test_the_path_puts_the_lane_back_on_its_side():
+    # Run 193052, 39.3-41.4 s: out of the right U-turn one edge was read as the other side's;
+    # the path steered for path_after_corner_s, but the lane went on looking around its own
+    # wrong center, was still wrong when that time was up, and the car turned full left on a
+    # straight. The path also gives the lane its center for the next frame's search
+    from driver.simple.path import cm_to_bev
+    d = Driver(SEEDS, "car")
+    d.controller._corner_end_t, d.controller._corner_end_side = 10.0, -1
+    d._with_path(_one_edge(), _StraightPath(), 10.5)
+    rows = np.array([d.birdseye.forward_cm_to_row(f) for f in (8.0, 15.0, 25.0)])
+    want = cm_to_bev(d.birdseye, np.array([[-6.0, f] for f in (8.0, 15.0, 25.0)]))[:, 0]
+    assert np.polyval(d.lane_finder.prev_coeffs, rows) == pytest.approx(want, abs=1.0)
+
+
+def test_without_the_switch_or_in_a_turn_the_lane_keeps_its_memory():
+    d = Driver(AFTER, "car")
+    d.controller._corner_end_t, d.controller._corner_end_side = 10.0, -1
+    d._with_path(_one_edge(), _StraightPath(), 10.5)
+    assert d.lane_finder.prev_coeffs is None
+    turning = Driver(SEEDS, "car")
+    turning.controller.corner_since, turning.controller.corner_side = 10.0, -1
+    turning._with_path(_one_edge(), _StraightPath(), 10.5)
+    assert turning.lane_finder.prev_coeffs is None      # in the turn itself the path only steers
