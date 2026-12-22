@@ -31,3 +31,28 @@ def test_invalid_pixels_are_never_lines():
     valid = all_valid(img); valid[:, :40] = False
     img[:, :40] = 0
     assert not line_mask(img, valid, P)[:, :40].any()
+
+
+def faint_lines(p, diff=50):
+    """A plain road with two faint horizontal lines (`diff` from the road color): one near
+    (15 cm from the lens), one far (40 cm)."""
+    h, w = round(p.bev_length_cm * p.bev_px_per_cm), round(p.bev_width_cm * p.bev_px_per_cm)
+    img = np.full((h, w, 3), 200, np.uint8)
+    for f in (15.0, 40.0):
+        r = int(h - 1 - (f - p.bev_near_cm) * p.bev_px_per_cm)
+        img[r - 1:r + 2, :] = 200 - diff
+    return img, int(h - 1 - (15.0 - p.bev_near_cm) * p.bev_px_per_cm), int(h - 1 - (40.0 - p.bev_near_cm) * p.bev_px_per_cm)
+
+
+def test_far_threshold_off_by_default():
+    img, near, far = faint_lines(P)
+    m = line_mask(img, all_valid(img), P)
+    assert not m[far].any() and not m[near].any()
+
+
+def test_far_threshold_finds_a_faint_far_line_only():
+    p = Params(line_far_threshold=45.0, line_far_from_cm=20.0, line_far_cm=30.0)
+    img, near, far = faint_lines(p)
+    m = line_mask(img, all_valid(img), p)
+    assert m[far, 20:-20].all()          # far: faint is enough
+    assert not m[near].any()             # near: still the full threshold

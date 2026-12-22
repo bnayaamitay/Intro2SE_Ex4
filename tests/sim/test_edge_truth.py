@@ -1,12 +1,12 @@
 from sim.edge_truth import EdgeProbe
-from sim.params import SimParams
+from sim.params import SimParams, old_car_driver, old_speed_params
 from sim.race import Race
 from sim.track import load_track
 
 
 def test_label_points_on_a_straight_drive():
     """Normal driving on the oval: the finder's edge points lie on the track's edge lines."""
-    r = Race(load_track("oval"), SimParams(), seed=0)
+    r = Race(load_track("oval"), old_speed_params(), old_car_driver(), seed=0)
     probe = EdgeProbe(r)
     points = []
     for _ in range(round(1.0 * r.sim.fps)):
@@ -19,7 +19,7 @@ def test_label_points_on_a_straight_drive():
 def test_the_probe_learns_the_line_thickness():
     """After some both-edge frames the probe knows the typical line thickness, and a
     point's ratio to it is about 1 on a normal road."""
-    r = Race(load_track("oval"), SimParams(), seed=0)
+    r = Race(load_track("oval"), old_speed_params(), old_car_driver(), seed=0)
     probe = EdgeProbe(r)
     ratios = []
     for _ in range(round(1.0 * r.sim.fps)):

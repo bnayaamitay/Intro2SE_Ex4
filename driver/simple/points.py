@@ -1,0 +1,363 @@
+"""
+Stage 1: points on the lines, each with a type, and the center estimate of each.
+
+In the bird's-eye view, line pixels (driver/lines.py) split into dashes (short blobs along
+the road: the old shape test) and edges (long lines). Each type is cut into cells of
+CELL_CM; a cell with pixels gives one point (their mean) and the line's direction there
+(the main axis of the same type's pixels in the cells around it). An edge line is left or
+right of the guide (the path carried from earlier frames; straight ahead without one) by
+its end nearest the car: one line is one edge, even where a turn carries it across the
+guide farther ahead.
+
+The shape test is not enough on the real mat: the car's camera sees a solid edge in pieces,
+each as short as a dash may be. So the points are also grouped into lines by where they lie
+across the road (place_groups), and a dash-shaped piece is an edge when its line is one:
+the outer line of three that lie like an edge, the dashes and an edge; or, of two lines with no
+long edge between them, the two edges a road apart, or the longer-pieced of two lines half a
+road apart (the dashes are short). There are no other decisions here.
+
+Coordinates: (lateral cm, + right; forward cm from the camera's ground point).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import List, Optional, Tuple
+
+import cv2
+import numpy as np
+
+from driver.lines import line_mask
+from driver.params import Params
+from driver.simple.params import SimpleParams
+from driver.simple.path import Path, bev_to_cm
+
+LEFT, RIGHT, DASH = 0, 1, 2
+CELL_CM = 0.5
+MIN_SIDE_FRAC = 0.1      # an edge line's near end is at least this part of the road width from the guide
+                         # (a line right under the car has no side; in a turn as tight as the car's lock
+                         # the outer edge passes ~2.5 cm from its axis at the bottom of the view)...
+MAX_SIDE_FRAC = 1.0      # ...and at most this part
+WIDE_CM = 2.5            # a blob part thicker than this is no line (lines are 0.6-1.5 cm) but an area,
+                         # like the floor beyond the mat's edge (sim real_mat, 2026-12-20: its strip
+                         # gave 75-139 false edge points a frame at the side of the view)
+NEAR_END_CM = 1.0        # an edge line's near end: its pixels within this distance of its nearest one
+LINE_LIKE = 2.0          # a point's neighborhood spreads at least this much more along the line than across
+PLACE_GAP_CM = 2.0       # points this far apart across the road belong to different lines
+PLACE_MIN_POINTS = 5     # a line has at least this many points
+HALF_ROAD = (0.3, 0.7)   # two lines this part of the road width apart: an edge and the dashes
+FULL_ROAD = (0.75, 1.25) # ...: the two edges
+
+
+@dataclass
+class Points:
+    xy: np.ndarray          # (N, 2) cm
+    kind: np.ndarray        # (N,) LEFT, RIGHT or DASH
+    tangent: np.ndarray     # (N, 2) unit vectors along the line: forward part >= 0, or where
+                            # along is True, pointing along the line away from its end nearest the car
+    along: Optional[np.ndarray] = None   # (N,) the tangent's direction along the line is known
+
+    @staticmethod
+    def empty() -> "Points":
+        return Points(np.zeros((0, 2)), np.zeros(0, np.int8), np.zeros((0, 2)), np.zeros(0, bool))
+
+
+ORIENT_NEAR_CM = 1.5     # a line point's way along its line is taken from its neighbors this near
+LINK_CM = 1.0            # line points this near are linked (they are 0.5 cm apart, in cells)
+SLOPE_MAX = 3.0          # a guide slope (d lateral / d forward) is kept within this (72 degrees):
+                         # a guide running across the view has no useful slope, and tan grows without bound
+
+
+def _guide_slopes(guide: Optional[Path], xy: np.ndarray) -> np.ndarray:
+    """d lateral / d forward of the guide at its point nearest each of xy (0 without one)."""
+    xy = np.asarray(xy, float).reshape(-1, 2)
+    if guide is None:
+        return np.zeros(len(xy))
+    return np.clip(np.tan(guide.heading_at(guide.nearest_s(xy))), -SLOPE_MAX, SLOPE_MAX)
+
+
+def _guide_offset(guide: Optional[Path], xy: np.ndarray) -> np.ndarray:
+    """Signed cm across the road from the guide (+ = right); the lateral cm without one."""
+    xy = np.asarray(xy, float).reshape(-1, 2)
+    return guide.offset(xy) if guide is not None else xy[:, 0]
+
+
+def _dash_mask(mask: np.ndarray, valid: np.ndarray, width_px: float, params: Params, birdseye,
+               guide: Optional[Path]) -> np.ndarray:
+    """Pixels of blobs shaped like a dash: short, thin, along the road (the guide's direction),
+    not cut by the side of the camera's view (the old shape test, without the chain and the
+    gap check)."""
+    p = params
+    out = np.zeros_like(mask)
+    side = valid & ~cv2.erode(valid.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
+    side[-3:] = False                                    # the bottom row of the view is not a side
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    long_max = p.dash_max_len_frac * width_px
+    for i in range(1, n):
+        x, y, w, h, area = stats[i]
+        if area < 4 or max(w, h) > 2 * long_max:
+            continue
+        blob = labels[y:y + h, x:x + w] == i
+        ys, xs = np.nonzero(blob)
+        pts = np.stack([xs + x, ys + y], axis=1).astype(np.float32)
+        (_, _), (rw, rh), _ = cv2.minAreaRect(pts)
+        long_side, short_side = max(rw, rh) + 1, min(rw, rh) + 1
+        if not (p.dash_min_len_frac * width_px <= long_side <= long_max):
+            continue
+        if short_side > p.dash_max_thick_frac * width_px or long_side / short_side < p.dash_min_aspect:
+            continue
+        evals, evecs = np.linalg.eigh(np.cov(pts.T))
+        axis = evecs[:, np.argmax(evals)]                # (dx, drow)
+        mid = bev_to_cm(birdseye, pts.mean(axis=0, keepdims=True))
+        road = np.array([-_guide_slopes(guide, mid)[0], 1.0])
+        cos = abs(axis @ road) / np.linalg.norm(road)
+        if math.degrees(math.acos(min(1.0, cos))) > p.dash_max_angle_deg:
+            continue
+        if (blob & side[y:y + h, x:x + w]).any():
+            continue
+        out[y:y + h, x:x + w] |= blob
+    return out
+
+
+def _long_lines(mask: np.ndarray, min_len_px: float, min_span_px: float) -> np.ndarray:
+    """Blobs that reach far enough forward to be an edge line, or that are longer than the
+    road is wide (the outer edge of a hairpin runs sideways): a label image, 0 elsewhere."""
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    keep = np.zeros(n, bool)
+    h, w = stats[1:, cv2.CC_STAT_HEIGHT], stats[1:, cv2.CC_STAT_WIDTH]
+    keep[1:] = (h >= min_len_px) | (np.hypot(h, w) >= min_span_px)
+    return np.where(keep[labels], labels, 0)
+
+
+def _near_end_offset(line: np.ndarray, birdseye, guide: Optional[Path]) -> float:
+    """Lateral cm of an edge line's end nearest the car, from the guide there."""
+    ys, xs = np.nonzero(line)
+    near = ys >= ys.max() - NEAR_END_CM * birdseye.px_per_cm
+    x, forward = bev_to_cm(birdseye, np.array([[xs[near].mean(), ys[near].mean()]]))[0]
+    return float(_guide_offset(guide, np.array([[x, forward]]))[0])
+
+
+def _cells(mask: np.ndarray, cell_px: float) -> Tuple[np.ndarray, np.ndarray]:
+    """One point per cell with pixels (on the line's middle, BEV px) and the line's direction
+    there (the main axis of the pixels in the 3 x 3 cells around it, (dx, drow), unit). Cells
+    whose neighborhood is not line-like (a line's end) give no point."""
+    ys, xs = np.nonzero(mask)
+    if len(xs) == 0:
+        return np.zeros((0, 2)), np.zeros((0, 2))
+    gh, gw = int(mask.shape[0] // cell_px) + 1, int(mask.shape[1] // cell_px) + 1
+    cy, cx = (ys // cell_px).astype(int), (xs // cell_px).astype(int)
+    xs, ys = xs.astype(np.float64), ys.astype(np.float64)
+    grids = []
+    for values in (np.ones_like(xs), xs, ys, xs * xs, xs * ys, ys * ys):
+        g = np.zeros((gh, gw))
+        np.add.at(g, (cy, cx), values)
+        grids.append(g)
+    count = grids[0]
+    box = [cv2.filter2D(g, -1, np.ones((3, 3)), borderType=cv2.BORDER_CONSTANT) for g in grids]
+    rows, cols = np.nonzero(count)
+    n = count[rows, cols]
+    centers = np.stack([grids[1][rows, cols] / n, grids[2][rows, cols] / n], axis=1)
+    bn = box[0][rows, cols]
+    mx, my = box[1][rows, cols] / bn, box[2][rows, cols] / bn
+    sxx = box[3][rows, cols] / bn - mx * mx
+    sxy = box[4][rows, cols] / bn - mx * my
+    syy = box[5][rows, cols] / bn - my * my
+    angle = 0.5 * np.arctan2(2 * sxy, sxx - syy)          # main axis of the 2 x 2 covariance
+    axis = np.stack([np.cos(angle), np.sin(angle)], axis=1)
+    # the end of a line is not longer than it is thick: no direction there
+    half_sum, half_diff = (sxx + syy) / 2, np.hypot((sxx - syy) / 2, sxy)
+    line_like = half_sum + half_diff >= LINE_LIKE * (half_sum - half_diff)
+    # a cell may hold only one side of a thick line: put its point on the line's middle (the
+    # main axis through the mean of the cells around it)
+    mean = np.stack([mx, my], axis=1)
+    along = np.sum((centers - mean) * axis, axis=1)
+    points = mean + along[:, None] * axis
+    return points[line_like], axis[line_like]
+
+
+def _to_car(birdseye, centers_px: np.ndarray, axis_px: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    xy = bev_to_cm(birdseye, centers_px)
+    t = np.stack([axis_px[:, 0], -axis_px[:, 1]], axis=1)  # rows grow backward
+    t[t[:, 1] < 0] *= -1                                   # forward part >= 0
+    return xy, t / np.linalg.norm(t, axis=1, keepdims=True)
+
+
+def _hops(near: np.ndarray, start: int) -> np.ndarray:
+    """Hops from start through the neighbor graph near (N x N bool); inf where unreached."""
+    dist = np.full(len(near), np.inf)
+    dist[start] = 0
+    front = np.zeros(len(near), bool)
+    front[start] = True
+    k = 0
+    while front.any():
+        k += 1
+        front = near[front].any(axis=0) & np.isinf(dist)
+        dist[front] = k
+    return dist
+
+
+def _orient_along(xy: np.ndarray, tangent: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """(tangents, known): the tangents of one line's points turned to point along it, away from
+    its end nearer the car, and where that is known. The ends are the points farthest in hops
+    through neighboring points (the point nearest the car may be the middle of a line across
+    the view, and a greedy chain skips points and comes back to them: both turned half a line
+    around, review 2026-12-20). Points not linked to that end keep their tangent."""
+    n = len(xy)
+    if n < 2:
+        return tangent, np.zeros(n, bool)
+    d2 = (xy[:, 0, None] - xy[None, :, 0]) ** 2 + (xy[:, 1, None] - xy[None, :, 1]) ** 2
+    near = d2 <= LINK_CM ** 2
+    np.fill_diagonal(near, False)
+    def far_end(start: int) -> Tuple[int, np.ndarray]:
+        hops = _hops(near, start)
+        top = np.flatnonzero(hops == np.max(np.where(np.isfinite(hops), hops, -1)))
+        return int(top[np.argmax(d2[start, top])]), hops     # of the farthest in hops, the farthest
+
+    e1, _ = far_end(int(np.argmin(np.hypot(xy[:, 0], xy[:, 1]))))
+    e2, h1 = far_end(e1)
+    rank = h1 if np.hypot(*xy[e1]) <= np.hypot(*xy[e2]) else _hops(near, e2)
+    known = np.isfinite(rank)
+    # the way along the line at each point: its neighbors farther along minus those nearer
+    close = d2 <= ORIENT_NEAR_CM ** 2
+    r = np.where(known, rank, 0.0)
+    later = np.sign(r[None, :] - r[:, None]) * close * (known[None, :] & known[:, None])
+    way = later @ xy - later.sum(axis=1)[:, None] * xy           # sum of later[i, j] (xy_j - xy_i)
+    sign = np.sign(np.sum(tangent * way, axis=1))
+    sign[sign == 0] = 1.0
+    sign[~known] = 1.0
+    return tangent * sign[:, None], known & (np.abs(np.sum(tangent * way, axis=1)) > 0)
+
+
+def place_groups(across: np.ndarray) -> List[np.ndarray]:
+    """The points' indices split into lines, left to right, by where they lie across the road
+    (cm; the lines' slant taken out): sorted, a gap of PLACE_GAP_CM starts a new line. Lines
+    of fewer than PLACE_MIN_POINTS are dropped."""
+    order = np.argsort(across)
+    cuts = np.flatnonzero(np.diff(across[order]) > PLACE_GAP_CM) + 1
+    return [g for g in np.split(order, cuts) if len(g) >= PLACE_MIN_POINTS]
+
+
+def _across(xy: np.ndarray, tangent: np.ndarray, guide: Optional[Path]) -> np.ndarray:
+    """Each point's place across the road: lateral cm from the guide, less the lines' common
+    slant from it (the median of the points' directions)."""
+    off, guide_slope = _guide_offset(guide, xy), _guide_slopes(guide, xy)
+    along = tangent[:, 1] > 0.5
+    slope = float(np.median(tangent[along, 0] / tangent[along, 1] - guide_slope[along])) if along.any() else 0.0
+    return off - slope * xy[:, 1]
+
+
+def _by_place(xy: np.ndarray, kind: np.ndarray, tangent: np.ndarray, piece_cm: np.ndarray,
+              guide: Optional[Path], width_cm: float) -> np.ndarray:
+    """The kinds with dash-shaped points on an edge's line made edges (see the docstring)."""
+    across = _across(xy, tangent, guide)
+    groups = place_groups(across)
+    if len(groups) < 2:
+        return kind
+    mid = [float(np.median(across[g])) for g in groups]
+    half = lambda d: HALF_ROAD[0] * width_cm <= d <= HALF_ROAD[1] * width_cm
+    full = lambda d: FULL_ROAD[0] * width_cm <= d <= FULL_ROAD[1] * width_cm
+    kind = kind.copy()
+
+    def edge(g, side):
+        kind[g[kind[g] == DASH]] = side
+
+    for a in range(len(groups) - 2):                    # an edge, the dashes, an edge
+        if half(mid[a + 1] - mid[a]) and half(mid[a + 2] - mid[a + 1]) and full(mid[a + 2] - mid[a]):
+            edge(groups[a], LEFT)
+            edge(groups[a + 2], RIGHT)
+            return kind
+    if len(groups) == 2 and np.all(kind[np.concatenate(groups)] == DASH):
+        apart = mid[1] - mid[0]
+        if full(apart) and mid[0] < 0 < mid[1]:         # the two edges, the dashes not seen
+            edge(groups[0], LEFT)
+            edge(groups[1], RIGHT)
+        elif half(apart):                               # an edge and the dashes: the dashes are short
+            longer = int(piece_cm[groups[1]].max() > piece_cm[groups[0]].max())
+            edge(groups[longer], RIGHT if longer else LEFT)
+    return kind
+
+
+def _piece_cm(mask: np.ndarray, centers_px: np.ndarray, birdseye) -> np.ndarray:
+    """The length (cm, its box's diagonal) of the mask's piece under each point."""
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    length = np.hypot(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT]) / birdseye.px_per_cm
+    length[0] = 0.0
+    h, w = labels.shape
+    out = np.zeros(len(centers_px))
+    for i, (x, y) in enumerate(np.rint(centers_px).astype(int)):
+        window = labels[max(y - 1, 0):min(y + 2, h), max(x - 1, 0):min(x + 2, w)]
+        out[i] = length[window.max()] if window.size else 0.0
+    return out
+
+
+def _drop_areas(mask: np.ndarray, px_per_cm: float) -> np.ndarray:
+    """The mask without its parts thicker than WIDE_CM in every direction (and their rim): an
+    area that differs from the road is not a line, though lines that touch it stay."""
+    k = max(3, int(round(WIDE_CM * px_per_cm)) | 1)
+    wide = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
+    if not wide.any():
+        return mask
+    rim = cv2.dilate(wide, np.ones((5, 5), np.uint8)).astype(bool)
+    return mask & ~rim
+
+
+def find_points(bev: np.ndarray, valid: np.ndarray, params: Params, sp: SimpleParams, birdseye,
+                guide: Optional[Path], surface: Optional[np.ndarray] = None) -> Points:
+    mask = _drop_areas(line_mask(bev, valid, params, surface), birdseye.px_per_cm)
+    width_px = sp.road_width_cm * birdseye.px_per_cm
+    dashes = _dash_mask(mask, valid, width_px, params, birdseye, guide)
+    edges = _long_lines(mask & ~dashes, params.edge_min_len_frac * width_px,
+                        params.edge_min_span_frac * width_px)
+    cell_px = CELL_CM * birdseye.px_per_cm
+    parts = []
+    for label in np.unique(edges[edges > 0]):          # one edge line at a time
+        line = edges == label
+        offset = _near_end_offset(line, birdseye, guide)
+        if not MIN_SIDE_FRAC * sp.road_width_cm <= abs(offset) <= MAX_SIDE_FRAC * sp.road_width_cm:
+            continue
+        centers, axis = _cells(line, cell_px)
+        if len(centers):
+            xy, t = _to_car(birdseye, centers, axis)
+            t, known = _orient_along(xy, t)
+            parts.append((xy, np.full(len(xy), LEFT if offset < 0 else RIGHT, np.int8), t,
+                          np.full(len(xy), np.inf), known))
+    centers, axis = _cells(dashes, cell_px)
+    if len(centers):
+        xy, t = _to_car(birdseye, centers, axis)
+        offset = _guide_offset(guide, xy)
+        keep = np.abs(offset) <= MAX_SIDE_FRAC * sp.road_width_cm    # an edge in pieces is as far as an edge
+        parts.append((xy[keep], np.full(int(keep.sum()), DASH, np.int8), t[keep],
+                      _piece_cm(dashes, centers[keep], birdseye), np.zeros(int(keep.sum()), bool)))
+    if not parts:
+        return Points.empty()
+    xy, t = np.vstack([q[0] for q in parts]), np.vstack([q[2] for q in parts])
+    kind = _by_place(xy, np.concatenate([q[1] for q in parts]), t,
+                     np.concatenate([q[3] for q in parts]), guide, sp.road_width_cm)
+    offset = _guide_offset(guide, xy)
+    keep = (kind != DASH) | (np.abs(offset) <= sp.road_width_cm / 2)   # a dash is in the road
+    along = np.concatenate([q[4] for q in parts])
+    return Points(xy[keep], kind[keep], t[keep], along[keep])
+
+
+def oriented_estimates(points: Points, sp: SimpleParams) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(forward, backward, weight): each point's center estimate with its tangent as stored and
+    with the tangent turned around. The walk picks one per point by its own heading. A point
+    whose direction along its line is known (an edge, ordered from its near end) keeps its own:
+    an edge across the view past a corner still knows its inner side, where the walk's heading,
+    nearly square to it, would be a coin toss."""
+    xy, weight = center_estimates(points, sp)
+    along = points.along if points.along is not None else np.zeros(len(xy), bool)
+    return xy, np.where(along[:, None], xy, 2 * points.xy - xy), weight
+
+
+def center_estimates(points: Points, sp: SimpleParams) -> Tuple[np.ndarray, np.ndarray]:
+    """Each point's estimate of the road's center, and its fit weight. An edge point moves
+    half the road width inward along the line's normal; a dash point moves by the dashes'
+    offset from the center."""
+    t = points.tangent
+    right = np.stack([t[:, 1], -t[:, 0]], axis=1)          # the normal on the line's right side
+    shift = np.where(points.kind == LEFT, sp.road_width_cm / 2,
+                     np.where(points.kind == RIGHT, -sp.road_width_cm / 2, -sp.dash_offset_cm))
+    weight = np.where(points.kind == DASH, sp.dash_weight, sp.edge_weight).astype(float)
+    return points.xy + right * shift[:, None], weight

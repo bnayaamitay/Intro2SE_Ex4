@@ -12,6 +12,7 @@ a point (arc length s), and how far is it to the side of the center line.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 from dataclasses import dataclass, field
@@ -70,11 +71,15 @@ class Track:
     widths: np.ndarray          # (M,) road width in cm at each point
     style: str                  # "white_paper", "pink_paper" or "dark_mat"
     sheet_cm: Tuple[float, float]   # paper / mat size; the track lies inside [0, w] x [0, h]
-    floor: str                  # what is around the sheet: "dark_mat", "tiles" or "wood"
+    floor: str                  # what is around the sheet: a key of sim.draw.FLOORS
     line_cm: float = 1.0        # edge line width
     control_points: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
     control_widths: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
     center_line: bool = True    # a dashed line in the middle of the road
+    start_cm: float = 0.0       # where a race starts, along the center line (a straight: the car
+                                # must see the road ahead from its first frame)
+    paper_floor: Optional[str] = None   # set when put on another floor ("<name>@<floor>"): the
+                                        # floor it was made with, so its paper is drawn the same
 
     def __post_init__(self):
         self.points = np.asarray(self.points, float)
@@ -103,6 +108,7 @@ class Track:
         data = {"name": self.name, "style": self.style, "floor": self.floor,
                 "sheet_cm": list(self.sheet_cm), "line_cm": self.line_cm, "width_cm": width,
                 "center_line": self.center_line,
+                **({"start_cm": self.start_cm} if self.start_cm else {}),
                 "control_points": [[float(x), float(y)] for x, y in ctrl]}
         Path(path).write_text(json.dumps(data, indent=1), encoding="utf-8")
 
@@ -112,6 +118,7 @@ class Track:
         track = cls.from_control_points(d["name"], d["control_points"], d["width_cm"], d["style"],
                                         d["sheet_cm"], d["floor"], d.get("line_cm", 1.0))
         track.center_line = bool(d.get("center_line", True))
+        track.start_cm = float(d.get("start_cm", 0.0))
         return track
 
     def scaled(self, k: float) -> "Track":
@@ -122,7 +129,7 @@ class Track:
         cw = None if self.control_widths is None else self.control_widths * k
         return Track(self.name, self.points * k, self.widths * k, self.style,
                      (self.sheet_cm[0] * k, self.sheet_cm[1] * k), self.floor, self.line_cm * k, ctrl, cw,
-                     self.center_line)
+                     self.center_line, self.start_cm * k)
 
     # --- questions about the track --------------------------------------------
 
@@ -191,7 +198,8 @@ def oval_track(sheet_cm=(84.1, 118.9), width_cm: float = 20.0, margin_cm: float 
 
 
 TRACKS_DIR = Path(__file__).parent / "tracks"
-TRACK_NAMES = "dark_mat, white_board, oval, wide_oval, random:<number>, long:<number>, board:<number>"
+TRACK_NAMES = ("dark_mat, white_board, real_mat, oval, wide_oval, random:<number>, long:<number>, board:<number>, narrow:<number>; "
+               "<name>@<floor> puts any of them on another floor")
 
 
 def tightest_turn_cm(track: Track) -> float:
@@ -206,22 +214,46 @@ def fit_to_car(track: Track) -> Track:
 
 
 def load_track(name: str) -> Track:
-    """A track by name: "dark_mat", "white_board", "oval", "wide_oval", "random:<seed>"
+    """A track by name: "dark_mat", "white_board", "real_mat" (the real pink mat, at its real
+    size), "oval", "wide_oval", "random:<seed>"
     (a random A0 track), "long:<seed>" (a long random track on a 3 x 4 m mat) or
-    "board:<seed>" (a hand-drawn 70 x 100 cm board, light pink or white), the title of a
+    "board:<seed>" (a hand-drawn 70 x 100 cm board, light pink or white), "narrow:<seed>"
+    (the same with 12-15 cm roads and very tight turns, at real size), the title of a
     saved track (tracks/, see sim/library.py) or the path of a track .json file.
 
     wide_oval is a bigger oval (120 x 160 cm sheet, turns of about 31 cm radius); the
-    others have tighter turns."""
+    others have tighter turns.
+
+    "<name>@<floor>" is the same track on another floor (a key of sim.draw.FLOORS)."""
+    if "@" in name:
+        base, floor = name.rsplit("@", 1)
+        from sim.draw import FLOORS
+        if floor in FLOORS:
+            inner = load_track(base)
+            track = copy.copy(inner)
+            plain = inner.name if inner.paper_floor is None else inner.name.rsplit("@", 1)[0]
+            track.paper_floor = inner.paper_floor or inner.floor
+            track.name, track.floor = f"{plain}@{floor}", floor
+            return track
+        try:
+            return _load_plain(name)
+        except ValueError:
+            raise ValueError(f"unknown floor {floor!r} in {name!r}; floors: {', '.join(FLOORS)}") from None
+    return _load_plain(name)
+
+
+def _load_plain(name: str) -> Track:
     if name in ("dark_mat", "white_board"):
         return fit_to_car(Track.from_json(TRACKS_DIR / f"{name}.json"))
+    if name == "real_mat":                  # at its real size: its turns are tighter than the car's
+        return Track.from_json(TRACKS_DIR / "real_mat.json")
     if name == "oval":
         return oval_track()
     if name == "wide_oval":
         track = oval_track(sheet_cm=(120.0, 160.0), width_cm=18.0)
         track.name = "wide_oval"
         return track
-    for prefix, kind in (("random:", "a0"), ("long:", "long"), ("board:", "board")):
+    for prefix, kind in (("random:", "a0"), ("long:", "long"), ("board:", "board"), ("narrow:", "narrow")):
         if name.startswith(prefix) and name[len(prefix):].isdigit():
             from sim.generate import generate_track
             return generate_track(int(name[len(prefix):]), kind)

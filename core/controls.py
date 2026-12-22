@@ -10,8 +10,7 @@ the real car) talks about driving in the same two numbers:
 
     speed   0 .. 100    percent of the calibrated max speed, 0 = stopped.
                         Down to -30 only when the driver backs up to find the
-                        road again; the real car reverses only when allowed
-                        (speed_to_byte(..., allow_reverse=True)).
+                        road again (or by hand in Manual).
 
 Values outside these ranges are clamped to the nearest limit. A value that is
 not a real number (NaN / infinity) is a bug somewhere upstream, so it raises
@@ -101,11 +100,18 @@ def csv_row(
 #
 # Calibration: fill these in once we test the real car.
 STEERING_BYTE_LEFT = 0x40    # byte sent for wheel = 0
-STEERING_BYTE_CENTER = 0x80  # byte sent for wheel = 50
+STEERING_BYTE_CENTER = 0x75  # byte sent for wheel = 50: where the wheels point straight. At 0x80
+                             # the car turned right by itself (2026-12-16, car_20261216_181023 and
+                             # _174821: the driver held the wheel near 37-44 to go straight). The
+                             # full locks (19 deg at 0xC0, 13.9 at 0x40, 2026-12-15) gave 0x76 (the
+                             # same 0.257 deg per byte on both sides); trimming with [ ] on the mat
+                             # (2026-12-16, by eye on video) went straight at 0x75: not yet certain
 STEERING_BYTE_RIGHT = 0xC0   # byte sent for wheel = 100
 STEERING_REVERSED = False    # set True if the car turns the wrong way
 THROTTLE_STOP_BYTE = 0x80    # byte sent for speed = 0
-SPEED_MAX_BYTE = 0xA0        # byte sent for speed = 100 (start low, raise after testing)
+SPEED_MAX_BYTE = 0xFF        # byte sent for speed = 100: the car's full throttle (raised from 0xA0 on
+                             # 2026-12-15; every % is faster now: the speed and turn-rate tables in
+                             # core/car_specs.py were measured at 0xA0 and need measuring again)
 SPEED_FLOOR_BYTE = 0x88      # the smallest positive speed: the least throttle that starts the car
                              # (measured 2026-12-13 from a standstill: on the floor it started at
                              # 0x85 and 0x88 in two runs, not at 0x86 in one; on the mat 0x84 stood
@@ -144,21 +150,19 @@ def wheel_to_byte(wheel: float, reversed_: Optional[bool] = None) -> int:
     return _to_byte(byte)
 
 
-def speed_to_byte(speed: float, max_byte: Optional[int] = None, allow_reverse: bool = False,
-                  floor_byte: Optional[int] = None) -> int:
+def speed_to_byte(speed: float, max_byte: Optional[int] = None, floor_byte: Optional[int] = None) -> int:
     """Speed -100..100 -> throttle byte. A speed that rounds to 0 is THROTTLE_STOP_BYTE; a positive speed goes
     linearly from floor_byte (the least throttle that moves the car, for the smallest speed)
     to max_byte (speed 100). Reverse mirrors both around THROTTLE_STOP_BYTE.
 
-    A negative speed sends THROTTLE_STOP_BYTE (stop) unless allow_reverse: reverse has not
-    been checked on the car yet. None uses SPEED_MAX_BYTE / SPEED_FLOOR_BYTE.
+    None uses SPEED_MAX_BYTE / SPEED_FLOOR_BYTE.
     """
     if max_byte is None:
         max_byte = SPEED_MAX_BYTE
     if floor_byte is None:
         floor_byte = SPEED_FLOOR_BYTE
     floor_byte = _clamp(floor_byte, THROTTLE_STOP_BYTE, max_byte)
-    speed = _clamp(speed, -SPEED_MAX if allow_reverse else SPEED_MIN, SPEED_MAX)
+    speed = _clamp(speed, -SPEED_MAX, SPEED_MAX)
     if round(speed) == 0:                 # what the gauge shows as 0 % must not crawl at the floor
         return THROTTLE_STOP_BYTE
     floor_up, span = floor_byte - THROTTLE_STOP_BYTE, max_byte - floor_byte
@@ -166,12 +170,11 @@ def speed_to_byte(speed: float, max_byte: Optional[int] = None, allow_reverse: b
     return _to_byte(THROTTLE_STOP_BYTE + side * (floor_up + abs(speed) * span / SPEED_MAX))
 
 
-def build_packet(cmd: Command, allow_reverse: bool = False) -> bytes:
-    """The 16-byte UDP packet that tells the real car to do `cmd` (a negative speed
-    reverses only with allow_reverse; otherwise it stops)."""
+def build_packet(cmd: Command) -> bytes:
+    """The 16-byte UDP packet that tells the real car to do `cmd` (a negative speed reverses)."""
     packet = bytearray(BASE_PACKET)
     packet[STEERING_BYTE_OFFSET] = wheel_to_byte(cmd.wheel)
-    packet[THROTTLE_BYTE_OFFSET] = speed_to_byte(cmd.speed, allow_reverse=allow_reverse)
+    packet[THROTTLE_BYTE_OFFSET] = speed_to_byte(cmd.speed)
     checksum = 0
     for offset in CHECKSUM_INPUT_OFFSETS:
         checksum ^= packet[offset]

@@ -172,3 +172,51 @@ def render_frame(bev_img: np.ndarray, birdseye) -> np.ndarray:
     map_y = np.where(inside, v, -1).astype(np.float32)
     return cv2.remap(bev_img, map_x, map_y, cv2.INTER_LINEAR,
                      borderMode=cv2.BORDER_CONSTANT, borderValue=(150, 150, 150))
+
+
+# --- roads along a center chain (they may turn 90 degrees or come back) ---------------------
+
+def straight_chain(lateral_cm: float = 0.0, f0: float = 0.0, f1: float = 70.0, step: float = 0.5) -> np.ndarray:
+    """(N, 2) center points (lateral, forward cm) of a straight road, step cm apart."""
+    fs = np.arange(f0, f1 + 1e-9, step)
+    return np.stack([np.full(len(fs), lateral_cm), fs], axis=1)
+
+
+def corner_chain(radius_cm: float, angle_deg: float, side: int, start_cm: float,
+                 after_cm: float = 60.0, f0: float = 0.0, step: float = 0.5) -> np.ndarray:
+    """A straight from f0 to start_cm, an arc of radius_cm turning angle_deg (side +1 = right,
+    -1 = left), then after_cm straight on: center points step cm apart."""
+    pts = [straight_chain(0.0, f0, start_cm, step)]
+    n = max(2, int(np.ceil(radius_cm * np.radians(angle_deg) / step)) + 1)
+    a = np.linspace(0.0, np.radians(angle_deg), n)
+    pts.append(np.stack([side * radius_cm * (1 - np.cos(a)), start_cm + radius_cm * np.sin(a)], axis=1)[1:])
+    heading = np.array([side * np.sin(a[-1]), np.cos(a[-1])])
+    d = np.arange(step, after_cm + 1e-9, step)
+    pts.append(pts[-1][-1] + d[:, None] * heading)
+    return np.vstack(pts)
+
+
+def make_bev_chain(params, center_xy: np.ndarray, *, width_cm: float = 12.0, line_cm: float = 0.6,
+                   dash_len_cm: float = 6.0, dash_gap_cm: float = 6.0, style: str = "white",
+                   dashes: bool = True) -> np.ndarray:
+    """A BEV-sized BGR image of a road along the center chain (N, 2): both edges at half the
+    width along the chain's normals, the dashes on it. The sheet goes on beyond the edges, as
+    on the real mat."""
+    cv = _Canvas(params)
+    surface, line, _ = STYLES[style]
+    img = np.zeros((cv.h, cv.w, 3), np.uint8)
+    img[:] = surface
+    pts = np.asarray(center_xy, float)
+    tangent = np.gradient(pts, axis=0)
+    tangent /= np.linalg.norm(tangent, axis=1, keepdims=True)
+    normal = np.stack([tangent[:, 1], -tangent[:, 0]], axis=1)       # to the right
+    thick = cv.thick(line_cm)
+    for side in (-1, 1):
+        cv2.polylines(img, [_to_px(cv, pts + side * normal * width_cm / 2)], False, line, thick)
+    if dashes:
+        s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])
+        on = (s % (dash_len_cm + dash_gap_cm)) < dash_len_cm
+        for a, b in _runs(np.flatnonzero(on)):
+            if b > a:
+                cv2.polylines(img, [_to_px(cv, pts[a:b + 1])], False, line, thick)
+    return img

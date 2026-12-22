@@ -98,7 +98,10 @@ def test_driving_shake_is_like_the_real_videos():
     import cv2
     from sim.race import Race
     from sim.track import load_track
-    race = Race(load_track("dark_mat"), SimParams(), seed=0)
+    from sim.params import old_car_driver, old_speed_params
+    # the old car, as the driver's closed-loop tests: the classic driver's speeds are still %
+    # on the old table, and on the tile-measured one (2026-12-20) it drives at 29 cm/s, not 16
+    race = Race(load_track("dark_mat"), old_speed_params(), params=old_car_driver(), seed=0)
     jumps, prev = [], None
     for k in range(200):
         g = cv2.cvtColor(race.step().frame, cv2.COLOR_BGR2GRAY)[20:170].astype(np.float32)

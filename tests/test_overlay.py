@@ -56,3 +56,124 @@ def test_draw_center_scales_x_and_y_apart():
     assert yellow[290:520, 620:700].any()          # (320..340, 190..350) x (2, 1.5)
     assert not yellow[560:].any()                   # one scale for both would reach row 700
     assert near(out, (58, 54, 216), tol=20)[375, 660]      # the dot at (330 x 2, 250 x 1.5)
+
+
+# --- the road view (the simple driver) ------------------------------------------------
+
+def _road(seen_above=None, points=None):
+    from driver.road_view import RoadView
+    rows = np.arange(350.0, 199.0, -10.0)
+    left = np.stack([np.full(len(rows), 200.0), rows], axis=1)
+    right = np.stack([np.full(len(rows), 440.0), rows], axis=1)
+    seen = np.ones(len(rows), bool) if seen_above is None else rows >= seen_above
+    none = np.zeros((0, 2))
+    pts = {"left": none, "right": none, "dash": none}
+    pts.update(points or {})
+    return RoadView(left, right, seen, pts, "SEEN" if seen.all() else "MEMORY")
+
+
+def _with_road(view):
+    from dataclasses import replace
+    return replace(result(), center_image=np.zeros((0, 2)), road=view)
+
+
+def test_road_band_tints_between_the_borders():
+    out = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(_road()))
+    inside = out[300, 320].astype(int)
+    assert inside.sum() > 0 and inside[0] == inside.max()        # a calm blue
+    assert (out[300, 100] == 0).all()
+
+
+def test_band_has_one_color_seen_or_memory():
+    seen = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(_road()))
+    memory = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(_road(seen_above=400)))
+    assert np.abs(seen[300, 320].astype(int) - memory[300, 320].astype(int)).max() <= 10
+
+
+def test_band_fades_toward_the_far_end():
+    out = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(_road()))
+    assert out[340, 320].astype(int).sum() > out[210, 320].astype(int).sum() > 0
+
+
+def _border_share(out):
+    from driver.overlay import BORDER
+    return near(out, BORDER, tol=60)[205:346, 198:203].any(axis=1).mean()
+
+
+def test_seen_border_is_solid():
+    out = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(_road()))
+    assert _border_share(out) > 0.9
+
+
+def test_memory_border_is_dashed():
+    out = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(_road(seen_above=400)))
+    assert 0.3 < _border_share(out) < 0.8
+
+
+def test_draw_center_has_no_line_points():
+    from driver.overlay import DASH_POINT
+    view = _road(points={"dash": np.array([[320.0, 280.0]])})
+    out = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(view))
+    assert not near(out, DASH_POINT, tol=30)[275:286, 315:326].any()
+
+
+def test_points_are_drawn_in_their_colors():
+    from driver.overlay import DASH_POINT, draw_road
+    out = np.zeros((360, 640, 3), np.uint8)
+    draw_road(out, _road(points={"dash": np.array([[320.0, 280.0]])}), points=True)
+    assert near(out, DASH_POINT, tol=30)[280, 320]
+
+
+def test_yellow_center_line_stays():
+    from dataclasses import replace
+    r = replace(result(), road=_road())
+    out = draw_center(np.zeros((360, 640, 3), np.uint8), r)
+    assert near(out, (0, 255, 255))[260, 325]
+
+
+def test_no_road_view_draws_as_before():
+    frame = np.zeros((360, 640, 3), np.uint8)
+    from driver.overlay import draw_road
+    assert result().road is None
+    assert (draw_center(frame, result()) == draw_center(frame, result())).all()
+
+
+def test_state_text():
+    from driver.overlay import state_text
+    assert state_text(_with_road(_road(seen_above=260))) == "MEMORY"
+    assert state_text(result()) == "DASHES"
+
+
+def test_draw_shows_the_state():
+    frame = np.zeros((360, 640, 3), np.uint8)
+    a = draw(frame, _with_road(_road()))
+    b = draw(frame, _with_road(_road(seen_above=260)))
+    assert (a[300:, 500:] != b[300:, 500:]).any()       # SEEN vs MEMORY in the text corner
+
+
+def test_draw_debug_draws_the_bev_road():
+    from dataclasses import replace
+    from driver.overlay import draw_debug
+    r = replace(result(), bev=np.zeros((360, 640, 3), np.uint8), road_bev=_road())
+    out = draw_debug(r)
+    assert out[300, 320].sum() > 0
+
+
+def test_road_drawing_is_cheap_at_window_size():
+    """It runs twice per frame (window and recording): slow drawing starves the video reader
+    and the stream falls behind."""
+    import time
+    from driver.road_view import RoadView
+    rows = np.linspace(1079.0, 480.0, 22)                # about a real road on the window
+    view = RoadView(np.stack([np.linspace(300, 900, 22), rows], axis=1),
+                    np.stack([np.linspace(1600, 1000, 22), rows], axis=1),
+                    np.arange(22) < 18, {}, "SEEN")
+    r = _with_road(view)
+    frame = np.full((1080, 1920, 3), 120, np.uint8)
+    draw_center(frame, r)
+    times = []
+    for _ in range(5):
+        t0 = time.perf_counter()
+        draw_center(frame, r)
+        times.append(time.perf_counter() - t0)
+    assert sorted(times)[2] < 0.015, times               # was 24 ms before the 8-bit blend

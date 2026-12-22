@@ -11,14 +11,20 @@ from __future__ import annotations
 
 import csv
 from pathlib import Path
-from typing import Tuple, Union
+from typing import List, Tuple, Union
 
 import cv2
 import numpy as np
 
-from core.controls import CSV_COLUMNS, csv_row
+from core.controls import CSV_COLUMNS, Command, csv_row
 from driver.driver import DriveResult
 from driver.overlay import draw
+
+
+def read_commands(path: Union[str, Path]) -> List[Command]:
+    """The commands of a recorded run's CSV, one per frame, in frame order."""
+    with open(path, newline="", encoding="utf-8") as f:
+        return [Command(float(row["wheel"]), float(row["speed"])) for row in csv.DictReader(f)]
 
 
 def _writer(path: Path, fps: float, size: Tuple[int, int]) -> cv2.VideoWriter:

@@ -1,22 +1,22 @@
 import importlib.util, pathlib, pytest
 from core.controls import Command, wheel_to_byte, speed_to_byte, build_packet
 
-@pytest.mark.parametrize("wheel,byte", [(0, 0x40), (50, 0x80), (100, 0xC0), (55, 134)])
+@pytest.mark.parametrize("wheel,byte", [(0, 0x40), (50, 0x75), (100, 0xC0), (60, 132)])
 def test_wheel_to_byte(wheel, byte):
     assert wheel_to_byte(wheel) == byte
 
 def test_wheel_to_byte_rounds_not_truncates():
-    assert wheel_to_byte(55.4) == 135  # 128 + 5.4 * 64/50 = 134.9
-    assert isinstance(wheel_to_byte(55.4), int)
+    assert wheel_to_byte(55.7) == 126  # 117 + 5.7 * 75/50 = 125.55
+    assert isinstance(wheel_to_byte(55.7), int)
 
 def test_wheel_reversed():
     assert wheel_to_byte(0, reversed_=True) == 0xC0
     assert wheel_to_byte(100, reversed_=True) == 0x40
-    assert wheel_to_byte(50, reversed_=True) == 0x80
+    assert wheel_to_byte(50, reversed_=True) == 0x75
 
 @pytest.mark.parametrize("speed,byte", [(0, 0x80), (100, 0xA0), (60, 147)])
 def test_speed_to_byte_without_a_floor(speed, byte):
-    assert speed_to_byte(speed, floor_byte=0x80) == byte
+    assert speed_to_byte(speed, max_byte=0xA0, floor_byte=0x80) == byte
 
 def test_speed_to_byte_custom_max():
     assert speed_to_byte(100, max_byte=0xC0) == 0xC0
@@ -24,7 +24,7 @@ def test_speed_to_byte_custom_max():
 def test_stop_packet_is_template_with_checksum():
     p = build_packet(Command.stop())
     assert len(p) == 16
-    assert p[9] == 0x80 and p[10] == 0x80
+    assert p[9] == 0x75 and p[10] == 0x80
     assert p[14] == p[9] ^ p[10] ^ p[11]
 
 def _load_starter():
@@ -56,7 +56,7 @@ def test_calibration_constants_are_read_at_call_time(monkeypatch):
 def test_wheel_90_is_center_even_with_asymmetric_range(monkeypatch):
     monkeypatch.setattr(controls, "STEERING_BYTE_LEFT", 0x48)
     assert wheel_to_byte(0) == 0x48
-    assert wheel_to_byte(50) == 0x80
+    assert wheel_to_byte(50) == 0x75
     assert wheel_to_byte(100) == 0xC0
     assert wheel_to_byte(0, reversed_=True) == 0xC0
     assert wheel_to_byte(100, reversed_=True) == 0x48
@@ -69,8 +69,8 @@ def test_wheel_90_follows_calibrated_center(monkeypatch):
     assert wheel_to_byte(180) == 0xC0
 
 
-@pytest.mark.parametrize("speed,byte", [(-50, 0x80), (500, 0xA0)])
-def test_speed_to_byte_never_reverses_or_exceeds_max(speed, byte):
+@pytest.mark.parametrize("speed,byte", [(-500, 0x01), (500, 0xFF)])
+def test_speed_to_byte_stays_within_full_throttle_both_ways(speed, byte):
     assert speed_to_byte(speed) == byte
 
 
@@ -78,24 +78,22 @@ def test_speed_to_byte_never_reverses_or_exceeds_max(speed, byte):
 def test_wheel_to_byte_stays_within_lock(wheel, byte):
     assert wheel_to_byte(wheel) == byte
 
-def test_negative_speed_sends_stop_without_allow_reverse():
-    assert speed_to_byte(-25) == 0x80
-
-def test_negative_speed_reverses_with_allow_reverse():
-    assert speed_to_byte(-100, max_byte=0xA0, allow_reverse=True, floor_byte=0x80) == 0x60
-    assert speed_to_byte(-50, max_byte=0xA0, allow_reverse=True, floor_byte=0x80) == 0x70
+def test_negative_speed_always_reverses():
+    assert speed_to_byte(-25) < 0x80
+    assert speed_to_byte(-100, max_byte=0xA0, floor_byte=0x80) == 0x60
+    assert speed_to_byte(-50, max_byte=0xA0, floor_byte=0x80) == 0x70
 
 
 # --- The speed floor: every positive speed moves the real car (#39) --------
 
 def test_speed_zero_is_stop():
     assert speed_to_byte(0) == 0x80
-    assert speed_to_byte(0, allow_reverse=True) == 0x80
+    assert speed_to_byte(-0.0) == 0x80
 
 
 def test_smallest_positive_speed_is_the_floor():
-    assert speed_to_byte(0.51, floor_byte=0x88) == 0x88
-    assert speed_to_byte(1, floor_byte=0x88) == 0x88
+    assert speed_to_byte(0.51, max_byte=0xA0, floor_byte=0x88) == 0x88
+    assert speed_to_byte(1, max_byte=0xA0, floor_byte=0x88) == 0x88
 
 
 def test_full_speed_is_max():
@@ -109,8 +107,8 @@ def test_speed_is_monotonic_above_the_floor():
 
 
 def test_reverse_gets_the_mirrored_floor():
-    assert speed_to_byte(-0.51, allow_reverse=True, floor_byte=0x88) == 0x78
-    assert speed_to_byte(-100, max_byte=0xA0, allow_reverse=True, floor_byte=0x88) == 0x60
+    assert speed_to_byte(-0.51, max_byte=0xA0, floor_byte=0x88) == 0x78
+    assert speed_to_byte(-100, max_byte=0xA0, floor_byte=0x88) == 0x60
 
 
 def test_floor_above_max_is_clamped():
@@ -119,12 +117,26 @@ def test_floor_above_max_is_clamped():
 
 def test_default_floor_is_read_at_call_time(monkeypatch):
     monkeypatch.setattr(controls, "SPEED_FLOOR_BYTE", 0x90)
-    assert speed_to_byte(1) == 0x90
+    assert speed_to_byte(1, max_byte=0xA0) == 0x90
 
 
 @pytest.mark.parametrize("speed", [0.4, 0.5, -0.4, -0.5, 1e-9])
 def test_a_speed_the_gauge_shows_as_zero_is_stop(speed):
     # The gauge and the overlay show round(speed): "0%" must not crawl at the floor
     # (e.g. Manual after Auto, slowed with S down to 0.4 %).
-    assert speed_to_byte(speed, allow_reverse=True, floor_byte=0x88) == 0x80
     assert speed_to_byte(speed, floor_byte=0x88) == 0x80
+
+
+def test_full_speed_is_the_cars_full_throttle():
+    # raised from 0xA0 (2026-12-15): 100 % is the most the car takes
+    assert controls.SPEED_MAX_BYTE == 0xFF
+    assert speed_to_byte(100) == 0xFF
+
+
+def test_straight_is_the_byte_the_wheels_point_straight_at():
+    # 2026-12-16: the car turned right at wheel 50 (0x80); trimmed on the mat to 0x75. The full
+    # locks (19 deg at 0xC0, 13.9 at 0x40) still give about the same degrees per byte both sides
+    assert controls.STEERING_BYTE_CENTER == 0x75
+    per_byte_right = 19.0 / (0xC0 - controls.STEERING_BYTE_CENTER)
+    per_byte_left = 13.9 / (controls.STEERING_BYTE_CENTER - 0x40)
+    assert per_byte_right == pytest.approx(per_byte_left, rel=0.05)
