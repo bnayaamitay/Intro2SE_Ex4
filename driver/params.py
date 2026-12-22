@@ -119,6 +119,8 @@ class Params:
     corner_turn_cm: float = 14.0      # ...and at this distance (from the lens) turn at full lock to that side
     corner_side_keep_s: float = 2.0   # a side seen this recently still counts (up close a slanted line seems to go both ways)
     corner_side_votes: bool = False   # the side most of those frames saw, not the last one's (#50)
+    corner_exit_hold_s: float = 0.0   # out of a corner turn on its outer side, stay there this long (0 = off;
+                                      # needs far_point): the right U-turn comes 30 cm after a right corner (#50)
     corner_speed: float = 30.0        # speed % meanwhile
     corner_slow_cm: float = 30.0      # a line across this near (any side, or none yet; up to corner_side_keep_s ago): no faster than corner_speed
     corner_done_deg: float = 25.0     # the turn ends on a lane within this of straight ahead, no line across,
@@ -314,7 +316,8 @@ _NON_NEGATIVE = {"turn_commit_cm", "turn_commit_wheel", "turn_commit_ramp", "mar
                  "curve_sure_sigmas", "wide_sure_sigmas", "wide_margin_cm", "steer_lookahead_per_speed_s",
                  "line_far_threshold", "line_far_from_cm", "line_far_cm", "poly_line_span_cm", "dash_first_rows", "corner_done_out_cm", "corner_done_out_s",
                  "corner_turn_left_cm", "corner_out_right_cm", "corner_pre_right_wheel", "corner_done_line_cm",
-                 "corner_out_right_wheel", "far_bend_min_cm", "far_out_wheel", "corner_done_one_edge_s"}
+                 "corner_out_right_wheel", "far_bend_min_cm", "far_out_wheel", "corner_done_one_edge_s",
+                 "corner_exit_hold_s"}
 
 
 def _check(name: str, value, default):

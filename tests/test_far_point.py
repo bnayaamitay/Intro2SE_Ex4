@@ -1,6 +1,7 @@
 """The far point on the classic driver's center line, and the outside line taken early before a
 turn it shows (issue #50)."""
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -309,3 +310,45 @@ def test_votes_follow_a_side_that_lasts():
     p = traced_params(corner=True, corner_side_votes=True)
     c = _approach(p, [1] * 3 + [-1] * 8)
     assert c.in_corner and c.corner_side == -1
+
+
+# --- out of a corner turn, the car stays on the side it came out on ----------------------
+
+def _exit_left_corner(p, x_cm, seconds):
+    """A left corner turn, then a straight lane x_cm to the side (the car came out on the
+    other side of it), for `seconds`; the wheels after the turn ended."""
+    c = Controller(p)
+    run(c, [lane(0.0, corner_cm=p.corner_turn_left_cm - 1.0, corner_side=-1, p=p)], t0=0.0)
+    assert c.corner_since is not None
+    out = run(c, [lane(0.0, x_cm=x_cm, p=p)] * int(seconds / 0.04), t0=0.04)
+    assert c.corner_since is None
+    return c, [cmd.wheel for cmd, _ in out]
+
+
+EXIT = traced_params(far_point=True, corner=True, corner_turn_left_cm=16.0, corner_min_s=1.0,
+                     corner_exit_hold_s=2.0)
+
+
+def test_out_of_a_corner_the_car_stays_on_its_outer_side():
+    # Run 161323, 13.4 s: out of a right corner the car was 2.2 cm to its outer side, just where
+    # the right U-turn 30 cm on wants it, then steered back to the middle and started the
+    # U-turn from there. With corner_exit_hold_s it keeps that side for a while.
+    # A left corner: the car came out on the right, the road's center 2.2 cm to its left.
+    _, held = _exit_left_corner(EXIT, -2.2, 2.6)
+    _, plain = _exit_left_corner(replace(EXIT, corner_exit_hold_s=0.0), -2.2, 2.6)
+    after = slice(int(1.3 / 0.04), int(2.2 / 0.04))       # the first second after the turn
+    assert min(plain[after]) < WHEEL_CENTER - 5            # without: back to the middle
+    assert all(abs(w - WHEEL_CENTER) < 2 for w in held[after])
+
+
+def test_the_hold_ends_after_corner_exit_hold_s():
+    _, held = _exit_left_corner(EXIT, -2.2, 6.0)
+    assert held[-1] < WHEEL_CENTER - 5
+
+
+def test_out_on_the_inner_side_is_not_held():
+    # came out on the corner's inner side (the road's center to the right of a left turn's
+    # car): that is no place to keep
+    _, held = _exit_left_corner(EXIT, 2.2, 2.6)
+    _, plain = _exit_left_corner(replace(EXIT, corner_exit_hold_s=0.0), 2.2, 2.6)
+    assert held == plain

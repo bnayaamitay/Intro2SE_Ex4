@@ -117,6 +117,7 @@ class Controller:
         self._corner_done = 0       # frames in a row with the road straight ahead during a corner turn
         self._corner_end_t: Optional[float] = None   # when the last corner turn ended
         self._corner_end_side = 0   # and to which side it went
+        self._exit_shift = 0.0      # the shift that keeps the car where it came out of that turn
         self._corner_near_t: Optional[float] = None   # when a line across was last seen within corner_slow_cm
         self._seen_side = 0         # the side of the last corner seen with one, and when
         self._seen_side_t = 0.0
@@ -177,6 +178,7 @@ class Controller:
         self.corner_since, self.corner_side, self._corner_done = None, 0, 0
         self._seen_side, self._seen_side_t, self._corner_near_t = 0, 0.0, None
         self._side_votes.clear()
+        self._exit_shift = 0.0
         self._doubting, self._trusted = False, 0
         self._jolt.clear()
         self._interrupted()
@@ -363,6 +365,25 @@ class Controller:
         side, strength = self._turn_ahead(lane, t)
         return -side * strength * self._wide_room(lane)
 
+    def _exit_keep(self, lane: LaneEstimate) -> float:
+        """At the end of a corner turn: the shift that keeps the car where it is, when that is
+        to the turn's outer side (up to the room); else 0.
+        The car comes out of a corner turn on its outer side. On this mat the right U-turn
+        comes 30 cm after a right corner: steering back to the middle first, the car started
+        the U-turn from the middle (run 161323, 13.4 s and 86.2 s; it had come out 2.2 cm to
+        the outer side, just where the U-turn wants it)."""
+        if self.p.corner_exit_hold_s <= 0 or not self.p.far_point or lane.target_cm is None:
+            return 0.0
+        keep = -lane.target_cm[0]
+        if keep * self.corner_side >= 0:
+            return 0.0                                  # came out on the inner side
+        room = self._wide_room(lane)
+        return max(-room, min(room, keep))
+
+    def _exit_held(self, t: float) -> bool:
+        return (self._exit_shift != 0.0 and self._corner_end_t is not None
+                and t - self._corner_end_t <= self.p.corner_exit_hold_s)
+
     def _gentle_out(self, wheel: float, plain: float) -> float:
         """While the shift pulls the wheel outward, it goes at most far_out_wheel from straight,
         unless the road alone asks for more (an S-bend before the turn).
@@ -517,6 +538,8 @@ class Controller:
             self._corner_done = self._corner_done + 1 if straight else 0
             if held > p.corner_max_s or (held >= p.corner_min_s and self._corner_done >= p.corner_done_frames):
                 self._corner_end_side = self.corner_side
+                self._exit_shift = self._exit_keep(lane)
+                self.wide_offset_cm = self._exit_shift
                 self.corner_since, self.corner_side, self._corner_end_t = None, 0, t
                 self.lost_since, self.tight_frames, self.turn_blocked = None, 0, True
                 return None
@@ -610,6 +633,8 @@ class Controller:
                 wanted = wanted if wanted != 0.0 else self._loop_wanted(lane)
             if self.p.far_point:
                 far = self._far_wanted(lane, t)
+                if far == 0.0 and self._exit_held(t):
+                    far = self._exit_shift
                 wanted = far if abs(far) > abs(wanted) else wanted
             self._wide_update(wanted)
             wheel = steer_to_wheel(self._wide_target(lane), self.p)
