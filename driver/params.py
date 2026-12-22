@@ -107,6 +107,11 @@ class Params:
     one_edge_dash_side: bool = False  # one edge line in view and dashes half a road beyond it (in at least
     one_edge_flip_rows: int = 3       # one_edge_flip_rows rows, more than on the near side): the road is
                                       # beyond the line (the car crossed it, deep in a tight turn)
+    one_edge_color_side: bool = False  # one edge line in view: the side of it with the road's color (learned
+                                      # between both edges) is the road; flips like one_edge_dash_side (#50)
+    color_side_margin: float = 30.0   # a side counts when its color is this much closer (sum over B, G, R) to
+                                      # the road's than the other side's (real mat: pink to gray floor ~70)
+    road_color_rate: float = 0.2      # the learned road color moves this part toward each both-edge frame's
     corner: bool = False              # sharp 90 degree corners: find the line across the road ahead and
     corner_max_cm: float = 40.0       # the side the road goes on (rays up to this far ahead)...
     corner_max_angle_deg: float = 35.0  # ...a line at most this far from across the road...
@@ -168,6 +173,8 @@ class Params:
 
     # --- steering (cm) ---
     steer_lookahead_cm: float = 9.0
+    steer_fixed: bool = False         # the steering point always at its distance: a line that ends nearer
+                                      # goes on straight in its own direction (off: the line's far end)
     steer_lookahead_per_speed_s: float = 0.0  # the steering point moves this many cm farther per cm/s of
                                       # speed (a fixed point close ahead over-corrects at speed); 0 = off
     steer_lookahead_max_cm: float = 25.0  # ...up to this far
@@ -292,7 +299,7 @@ _POSITIVE = {
     "dash_gap_cm", "dash_gap_piece_cm", "dash_chain_cm", "dash_chain_angle_deg", "one_edge_flip_rows", "corner_max_cm", "corner_max_angle_deg", "corner_side_toward_deg", "corner_turn_cm", "corner_side_keep_s",
     "corner_speed", "corner_slow_cm", "corner_done_deg", "corner_done_cm", "corner_done_frames", "corner_min_s", "corner_max_s", "corner_rest_s", "speed_max",
     "corner_out_from_cm", "corner_done_confidence",
-    "far_point_cm", "far_dir_cm", "far_bend_full_cm", "far_min_gap_cm",
+    "far_point_cm", "far_dir_cm", "far_bend_full_cm", "far_min_gap_cm", "color_side_margin", "road_color_rate",
 }
 EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0

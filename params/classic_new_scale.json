@@ -1,5 +1,5 @@
 {
-  "steer_lookahead_per_speed_s": 0.1,
+  "steer_lookahead_per_speed_s": 0.0,
   "steer_lookahead_max_cm": 20.0,
   "cap_dashes": 6.05,
   "cap_one_edge": 5.04,
@@ -43,5 +43,6 @@
   "corner_speed": 6.05,
   "cap_dashes_top": 14.12,
   "speed_rise_per_frame": 0.61,
-  "far_point": true
+  "far_point": true,
+  "steer_fixed": true
 }

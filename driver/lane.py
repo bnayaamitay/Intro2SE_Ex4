@@ -95,6 +95,35 @@ def far_point(center_cm: np.ndarray, along_cm: float, dir_cm: float,
     return (float(far[0]), float(far[1])), float((u[1] * v[0] - u[0] * v[1]) / n)
 
 
+def extend_to(points_cm: np.ndarray, ahead_cm: float, dir_cm: float = 3.0) -> Tuple[float, float]:
+    """The first point of a (lateral, forward) cm line at least ahead_cm from the camera's ground
+    point; if the line ends nearer, it goes on straight in the direction of its last dir_cm until
+    it is ahead_cm away. A steering point at the line's end comes close to the car when the line
+    is short (often ~7 cm on the real mat with one edge, 2026-12-22), and the steering twitches."""
+    c = np.asarray(points_cm, float).reshape(-1, 2)
+    dist = np.hypot(c[:, 0], c[:, 1])
+    far_enough = np.flatnonzero(dist >= ahead_cm)
+    if len(far_enough):
+        k = int(far_enough[0])
+        return float(c[k, 0]), float(c[k, 1])
+    end = c[-1]
+    back = c[0]
+    for k in range(len(c) - 2, -1, -1):
+        back = c[k]
+        if math.hypot(*(end - back)) >= dir_cm:
+            break
+    u = end - back
+    n = math.hypot(u[0], u[1])
+    if n < 1e-9:
+        return float(end[0]), float(end[1])
+    u = u / n
+    # |end + t u| = ahead: t^2 + 2 (end . u) t + |end|^2 - ahead^2 = 0, the positive root
+    b = float(end @ u)
+    disc = b * b - (float(end @ end) - ahead_cm ** 2)
+    t = -b + math.sqrt(max(disc, 0.0))
+    return float(end[0] + t * u[0]), float(end[1] + t * u[1])
+
+
 def _runs(row: np.ndarray) -> List[Tuple[int, int]]:
     """Runs of True in a 1-D bool array -> [(start, end), ...], end inclusive."""
     if not row.any():
@@ -148,6 +177,7 @@ class LaneFinder:
         self.odd_widths = 0                     # width measurements ignored in a row
         self.edge_points: List[Tuple[int, str, float]] = []   # this frame's picked (row, side, x)
         self.line_cm: Optional[float] = None    # usual edge line thickness, learned in both-edge frames
+        self.road_color: Optional[np.ndarray] = None   # the road's color (B, G, R), learned between both edges
         self.pursuit_cm: Optional[float] = None  # distance of the steering point (None: steer_lookahead_cm),
                                                  # set by the driver from the speed
 
@@ -313,6 +343,81 @@ class LaneFinder:
             edge, sign = (r.left, -1.0) if r.left is not None else (r.right, 1.0)
             r.center = far.get(r.y, edge + sign * W / 2)
             r.flipped = 2 if r.y in far else 1
+
+    def _learn_road_color(self, rows: List[_Row], bev: np.ndarray, mask: np.ndarray) -> None:
+        """The road's color: the median of the pixels between both edges that are not line
+        (dashes, markings), moved toward this frame's by road_color_rate."""
+        samples = []
+        for r in rows:
+            if r.left is None or r.right is None or r.right - r.left < 4:
+                continue
+            a, b = int(r.left) + 2, int(r.right) - 1
+            keep = ~mask[r.y, a:b]
+            samples.append(bev[r.y, a:b][keep])
+        if not samples:
+            return
+        pix = np.concatenate(samples)
+        if len(pix) < 20:
+            return
+        now = np.median(pix.reshape(-1, 3), axis=0).astype(np.float64)
+        rate = self.p.road_color_rate
+        self.road_color = now if self.road_color is None else (1 - rate) * self.road_color + rate * now
+
+    def _color_side(self, rows: List[_Row], bev: np.ndarray, valid: np.ndarray, W: float) -> None:
+        """One edge line in view: the side of it whose color is the road's is the road. A quarter
+        of a road into each side of the line (along its normal, clear of the dashes), the side
+        clearly closer (color_side_margin) to the learned road color votes; when the far side
+        wins in at least one_edge_flip_rows rows, and in more rows than the near side, the line
+        is the other edge: the one-edge rows move half a road beyond it, as _flip_one_edge does.
+        A car at the mat's border sees the pink road on one side of a black line and the gray
+        floor on the other; by the line's place in the view alone it took the wrong edge after
+        a frame with no lines (2026-12-22 run 120538)."""
+        if self.road_color is None:
+            return
+        h, w = valid.shape
+        road = self.road_color
+
+        def color_gap(x: float, y: float) -> Optional[float]:
+            xi, yi = int(round(x)), int(round(y))
+            if not (1 <= xi < w - 1 and 1 <= yi < h - 1) or not valid[yi - 1:yi + 2, xi - 1:xi + 2].all():
+                return None
+            patch = bev[yi - 1:yi + 2, xi - 1:xi + 2].reshape(-1, 3).astype(np.float64)
+            return float(np.abs(np.median(patch, axis=0) - road).sum())
+
+        near_votes = far_votes = 0
+        for side, sign in (("left", 1.0), ("right", -1.0)):
+            edge = [(q.y, getattr(q, side)) for q in rows if getattr(q, side) is not None]
+            if len(edge) < 3:
+                continue
+            ey = np.array([y for y, _ in edge], float)
+            ex = np.array([x for _, x in edge], float)
+            for q in rows:
+                x_edge = getattr(q, side)
+                other = q.right if side == "left" else q.left
+                if q.rule != Confidence.ONE_EDGE or x_edge is None or other is not None or q.flipped:
+                    continue
+                nearest = np.argsort(np.abs(ey - q.y))[:5]
+                if len(np.unique(ey[nearest])) < 2:
+                    continue
+                slope = np.polyfit(ey[nearest], ex[nearest], 1)[0]
+                forward = np.array([-slope, -1.0]) / math.hypot(slope, 1.0)
+                right = np.array([-forward[1], forward[0]])
+                into = sign * W / 4 * right                    # toward where we think the road is
+                g_near = color_gap(x_edge + into[0], q.y + into[1])
+                g_far = color_gap(x_edge - into[0], q.y - into[1])
+                if g_near is None or g_far is None:
+                    continue
+                if g_far + self.p.color_side_margin < g_near:
+                    far_votes += 1
+                elif g_near + self.p.color_side_margin < g_far:
+                    near_votes += 1
+        if far_votes < self.p.one_edge_flip_rows or far_votes <= near_votes:
+            return
+        for r in rows:
+            if r.rule != Confidence.ONE_EDGE or r.flipped:
+                continue
+            edge_x, sign = (r.left, -1.0) if r.left is not None else (r.right, 1.0)
+            r.center, r.flipped = edge_x + sign * W / 2, 1
 
     def _has_close_piece(self, labels, stats, i: int, x: int, y: int, w: int, h: int) -> bool:
         """True if another blob at least dash_gap_piece_cm long lies within dash_gap_cm of blob i:
@@ -850,6 +955,8 @@ class LaneFinder:
             rows.append(r)
 
         self._flip_one_edge(rows, dash_px, frame_width if frame_width is not None else width)
+        if p.one_edge_color_side:
+            self._color_side(rows, bev, valid, frame_width if frame_width is not None else width)
         narrow_widths = self._drop_false_pairs(rows, self.width_px) if known_width else []
         self._bridge_dash_gaps(rows, (frame_width or width) * p.dash_max_len_frac)
         halves = self._dash_halves(rows, frame_width if frame_width is not None else width)
@@ -921,6 +1028,8 @@ class LaneFinder:
 
         if checking and confidence == Confidence.BOTH_EDGES:
             self._learn_line(thick)
+        if p.one_edge_color_side and confidence == Confidence.BOTH_EDGES:
+            self._learn_road_color(rows, bev, mask)
 
         # smooth over frames; a sharp jump is not followed (likely a wrong lock)
         if self.prev_coeffs is not None:
@@ -994,12 +1103,15 @@ class LaneFinder:
     def _target(self, coeffs, ys, h, w, extra) -> Tuple[float, float]:
         """The steering point: walking the center curve outward from the car, the first
         point at least steer_lookahead_cm away from the camera (pure pursuit). If the
-        curve we have data for is shorter, its farthest point; never an extrapolation."""
+        curve we have data for is shorter, its farthest point (with steer_fixed it goes on
+        straight to that distance instead: extend_to)."""
         rows = np.arange(ys.max(), ys.min() - 1, -1.0)
         curve = np.stack([np.polyval(coeffs, rows), rows], axis=1)
         cm = self._to_cm(np.vstack([curve, extra]), h, w)
         dist = np.hypot(cm[:, 0], cm[:, 1])
         ahead = self.p.steer_lookahead_cm if self.pursuit_cm is None else self.pursuit_cm
+        if self.p.steer_fixed:
+            return extend_to(cm, ahead)
         far_enough = np.flatnonzero(dist >= ahead)
         k = int(far_enough[0]) if len(far_enough) else int(np.argmax(dist))
         return float(cm[k, 0]), float(cm[k, 1])

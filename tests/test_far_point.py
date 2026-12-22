@@ -199,3 +199,30 @@ def test_lane_finder_far_point_lies_beyond_the_target():
     est = LaneFinder(P, PPC, P.bev_near_cm).find(img, np.ones(img.shape[:2], bool))
     gap = math.hypot(est.far_point_cm[0] - est.target_cm[0], est.far_point_cm[1] - est.target_cm[1])
     assert gap >= P.far_min_gap_cm
+
+
+# --- the steering point at a fixed distance ----------------------------------------------
+
+from driver.lane import extend_to
+
+
+def test_short_line_is_extended_straight_to_the_distance():
+    pts = line(lambda f: 0.5 * (f - 6.5), f1=12.0)       # slanted, ends ~6 cm from the camera's ground point
+    x, f = extend_to(pts, 15.0)
+    assert math.hypot(x, f) == pytest.approx(15.0, abs=1e-6)
+    assert (x - pts[-1, 0]) / (f - pts[-1, 1]) == pytest.approx(0.5, abs=0.02)   # the line's own direction
+
+
+def test_line_reaching_the_distance_is_not_extended():
+    pts = line(lambda f: 0.0, f1=30.0)
+    x, f = extend_to(pts, 15.0)
+    assert (x, f) == pytest.approx((0.0, 15.0), abs=0.5)
+
+
+def test_steer_fixed_keeps_the_target_at_the_lookahead():
+    p = traced_params(steer_fixed=True)
+    img = make_bev(p, center_cm=lambda f: 0.0)
+    img[: int(img.shape[0] * 0.8)] = img[-1, 0]              # only the nearest rows of road show
+    est = LaneFinder(p, PPC, p.bev_near_cm).find(img, np.ones(img.shape[:2], bool))
+    assert est.target_cm is not None
+    assert math.hypot(*est.target_cm) == pytest.approx(p.steer_lookahead_cm, abs=0.3)
