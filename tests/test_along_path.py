@@ -75,3 +75,50 @@ def test_forget_motion_clears_the_path_memory():
     d.forget_motion(Command(50, 0))
     assert len(d.path_finder.memory.carried()[0]) == 0
     assert d.path_finder.surface is None
+
+
+# --- just out of a corner turn, one edge: the path steers ---------------------------------
+
+class _StraightPath:
+    """A path along a straight road whose center is 6 cm to the left."""
+    xy = np.array([[-6.0, f] for f in np.arange(0.0, 30.0, 1.0)])
+    seen_any = True
+    length = 30.0
+
+    def nearest_s(self, pts):
+        return np.asarray(pts, float)[:, 1]
+
+    def heading_at(self, s):
+        return 0.0
+
+
+def _one_edge(conf=None):
+    from driver.lane import Confidence, LaneEstimate
+    return LaneEstimate(np.zeros((5, 2)), conf or Confidence.ONE_EDGE, 0.4, (16.9, 9.0), 0.0, 12.4, 0.0)
+
+
+AFTER = dataclasses.replace(ON, path_after_corner_s=2.0)
+
+
+def test_just_out_of_a_corner_one_edge_steers_by_the_path():
+    # Run 162323, 31.5 s: just out of a left corner one edge was read on the wrong side and put
+    # the road 16.9 cm to the right; the path along the road had it 6 cm to the left, as it was
+    d = Driver(AFTER, "car")
+    d.controller._corner_end_t, d.controller._corner_end_side = 10.0, -1
+    lane = d._with_path(_one_edge(), _StraightPath(), 10.5)
+    assert lane.target_cm[0] == pytest.approx(-6.0, abs=0.5)
+
+
+def test_later_or_with_both_edges_the_lane_steers():
+    from driver.lane import Confidence
+    d = Driver(AFTER, "car")
+    d.controller._corner_end_t, d.controller._corner_end_side = 10.0, -1
+    assert d._with_path(_one_edge(), _StraightPath(), 12.5).target_cm == (16.9, 9.0)
+    assert d._with_path(_one_edge(Confidence.BOTH_EDGES), _StraightPath(), 10.5).target_cm == (16.9, 9.0)
+    off = Driver(ON, "car")
+    off.controller._corner_end_t, off.controller._corner_end_side = 10.0, -1
+    assert off._with_path(_one_edge(), _StraightPath(), 10.5).target_cm == (16.9, 9.0)
+    # out of a right corner the road to the right is where it should be: the lane steers
+    right = Driver(AFTER, "car")
+    right.controller._corner_end_t, right.controller._corner_end_side = 10.0, 1
+    assert right._with_path(_one_edge(), _StraightPath(), 10.5).target_cm == (16.9, 9.0)

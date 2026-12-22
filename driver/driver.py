@@ -87,7 +87,7 @@ class Driver:
         self._last_t = t
         lane = self.lane_finder.find(bev, valid)
         if path is not None:
-            lane = self._with_path(lane, path)
+            lane = self._with_path(lane, path, t)
         command = self.controller.step(lane, t)
 
         center = np.zeros((0, 2))
@@ -101,7 +101,7 @@ class Driver:
         return DriveResult(command, center, lane.center_offset, lane.confidence, bev, lane, target,
                            road, road_bev, far)
 
-    def _with_path(self, lane: LaneEstimate, path) -> LaneEstimate:
+    def _with_path(self, lane: LaneEstimate, path, t: float = 0.0) -> LaneEstimate:
         """The lane with what the path along the road knows better. Always the far point: the
         path follows a turn that leaves the view sideways, which the row-by-row center cannot.
         In a corner turn or the turn memory (the state at this frame's start), with lines seen
@@ -116,7 +116,7 @@ class Driver:
         changes = {}
         target = lane.target_cm
         turning = self.controller.in_corner or self.controller.turn_since is not None
-        if turning and path.seen_any:
+        if (turning and path.seen_any) or self._just_out(lane, extend_to(ahead, p.steer_lookahead_cm), t):
             if lane.confidence == Confidence.LOST:          # the rows found nothing in a road across the view
                 changes.update(confidence=Confidence.ONE_EDGE,
                                road_width_cm=lane.road_width_cm or self.path_finder.width.value)
@@ -131,6 +131,24 @@ class Driver:
             far, side = far_point(path.xy, p.far_point_cm, p.far_dir_cm, on_path + p.far_min_gap_cm)
             changes.update(far_point_cm=far, far_side_cm=side)
         return replace(lane, **changes) if changes else lane
+
+    def _just_out(self, lane: LaneEstimate, path_target: Tuple[float, float], t: float) -> bool:
+        """Within path_after_corner_s after a corner turn, one edge (or none) putting the road
+        more than half a road width to that turn's outer side, where the path does not: the
+        path steers. The car comes out of a turn on its outer side, so the road cannot lie
+        there: the edge was read as the other side's. Run 162323, 31.5 s, out of a left corner:
+        one edge put the road 16.9 cm to the right and the car followed it off the mat, while
+        the path had it 6-11 cm to the left. (Using the path for every one-edge frame then
+        changed the good runs' commands too much.)"""
+        c = self.controller
+        if (self.params.path_after_corner_s <= 0 or c._corner_end_t is None
+                or not 0 <= t - c._corner_end_t <= self.params.path_after_corner_s
+                or lane.confidence > Confidence.ONE_EDGE):
+            return False
+        half = (lane.road_width_cm or self.path_finder.width.value or 12.0) / 2
+        side = c._corner_end_side
+        lane_out = lane.target_cm is None or side * lane.target_cm[0] < -half
+        return lane_out and side * path_target[0] >= -half
 
     def _cm_to_frame(self, point_cm: Optional[Tuple[float, float]], w: int, h: int) -> Optional[Tuple[float, float]]:
         """A (lateral, forward) cm point -> its pixel in a w x h frame, or None when outside it."""
