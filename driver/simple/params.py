@@ -36,6 +36,8 @@ class SimpleParams:
     gap_cm: float = 4.0                # ... and stops after this much road without any estimate
                                        # (about one dash gap)
     max_length_cm: float = 60.0        # ... or at this length
+    max_turn_deg: float = 0.0          # ... or after turning this much in all (0 = no limit): no road in view
+                                       # turns more than a hairpin (180); the classic driver sets 180 (#50)
     # --- stage 3: one memory ---
     memory_cm: float = 30.0            # a carried sample is forgotten after this much driving
     memory_weight: float = 0.5         # weight of a fresh carried sample (falls linearly to 0 at memory_cm)

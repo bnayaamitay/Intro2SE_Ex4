@@ -1,5 +1,6 @@
 """Stage 2: one path along the road, a chain of center points built by walking from the car."""
 
+import dataclasses
 import math
 
 import numpy as np
@@ -147,3 +148,30 @@ def test_the_gap_trim_keeps_the_last_supported_point():
     carried = straight_chain(0.0, 6.0, 20.0)
     path = walk_path(Points.empty(), carried, np.ones(len(carried)), SP)
     assert path.xy[-1, 1] >= 19.0
+
+
+# --- the walk does not curl back (#50) ---------------------------------------------------
+
+def _total_turn_deg(path):
+    seg = np.diff(path.xy, axis=0)
+    h = np.unwrap(np.arctan2(seg[:, 0], seg[:, 1]))
+    return float(np.degrees(np.abs(np.diff(h)).sum()))
+
+
+def test_walk_stops_after_turning_max_turn_deg():
+    # a loop of radius 8 cm turning 300 degrees: on the real mat (run 142131) the walk curled
+    # back like this, past what any road there does (a hairpin is 180 degrees)
+    loop = corner_chain(8.0, 300.0, 1, 2.0, after_cm=0.5, f0=0.0)
+    free = walk_path(Points.empty(), loop, np.ones(len(loop)), SP)
+    assert _total_turn_deg(free) > 220
+    sp = dataclasses.replace(SP, max_turn_deg=180.0)
+    cut = walk_path(Points.empty(), loop, np.ones(len(loop)), sp)
+    assert cut is not None and _total_turn_deg(cut) <= 185
+
+
+def test_a_hairpin_is_kept_whole():
+    hairpin = corner_chain(9.0, 180.0, -1, 4.0, after_cm=10.0, f0=0.0)
+    sp = dataclasses.replace(SP, max_turn_deg=180.0)
+    a = walk_path(Points.empty(), hairpin, np.ones(len(hairpin)), sp)
+    b = walk_path(Points.empty(), hairpin, np.ones(len(hairpin)), SP)
+    assert a.length == pytest.approx(b.length, abs=2.0)

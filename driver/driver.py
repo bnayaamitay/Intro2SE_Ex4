@@ -47,7 +47,7 @@ class Driver:
         if params.along_path:
             from driver.simple.params import SimpleParams       # here: driver.simple imports this module
             from driver.simple.perception import PathFinder
-            self.path_finder = PathFinder(params, SimpleParams())
+            self.path_finder = PathFinder(params, SimpleParams(max_turn_deg=params.path_max_turn_deg))
         self._ran: Optional[Command] = None      # the command that really moved the car (a replay)
         self._last_t: Optional[float] = None
 

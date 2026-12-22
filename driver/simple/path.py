@@ -176,6 +176,8 @@ def walk_path(points, carried_xy: np.ndarray, carried_w: np.ndarray, sp: SimpleP
             heading = _unit(axis if way >= 0 else -axis)
 
     max_turn = sp.step_cm / sp.min_radius_cm
+    turned = 0.0                                               # total turning so far (rad, both ways)
+    turn_limit = math.radians(sp.max_turn_deg) if sp.max_turn_deg > 0 else math.inf
     step, reach2 = sp.step_cm, sp.reach_cm ** 2
     # every estimate and carried point in one array (a carried point has no tangent: it never
     # turns around); the per-step work is then a few array operations (2026-12-20: the walk ran
@@ -210,6 +212,9 @@ def walk_path(points, carried_xy: np.ndarray, carried_w: np.ndarray, sp: SimpleP
             wy = float(np.dot(w, ry[idx])) / float(w.sum())
             turn = math.atan2(hx * wy - hy * wx, hx * wx + hy * wy)
             turn = max(-max_turn, min(max_turn, turn))
+            turned += abs(turn)
+            if turned > turn_limit:                            # curling back past any road in view
+                break
             c, s_ = math.cos(turn), math.sin(turn)
             hx, hy = c * hx - s_ * hy, s_ * hx + c * hy
             norm = math.hypot(hx, hy)

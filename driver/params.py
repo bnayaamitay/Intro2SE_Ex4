@@ -242,6 +242,8 @@ class Params:
     far_point: bool = False           # on/off: move to the outside of the road while a turn is ahead
     along_path: bool = False          # on/off: the path walked along the road (driver/simple/perception.py)
                                       # gives the far point, and in a corner turn the lane (a road across the view)
+    path_max_turn_deg: float = 180.0  # ...walked no farther than this much turning in all: on run 142131 it
+                                      # curled back 215 degrees against the car's turn (a hairpin is 180)
     far_bend_min_cm: float = 2.0      # the far point this far to a side is a turn ahead (a little shift)...
     far_bend_full_cm: float = 6.0     # ...and this far is the full shift (a line across is always full)
     far_out_wheel: float = 15.0       # while moving out, the wheel stays this close to straight on the outer
@@ -303,7 +305,7 @@ _POSITIVE = {
     "dash_gap_cm", "dash_gap_piece_cm", "dash_chain_cm", "dash_chain_angle_deg", "one_edge_flip_rows", "corner_max_cm", "corner_max_angle_deg", "corner_side_toward_deg", "corner_turn_cm", "corner_side_keep_s",
     "corner_speed", "corner_slow_cm", "corner_done_deg", "corner_done_cm", "corner_done_frames", "corner_min_s", "corner_max_s", "corner_rest_s", "speed_max",
     "corner_out_from_cm", "corner_done_confidence",
-    "far_point_cm", "far_dir_cm", "far_bend_full_cm", "far_min_gap_cm", "color_side_margin", "road_color_rate",
+    "far_point_cm", "far_dir_cm", "far_bend_full_cm", "far_min_gap_cm", "path_max_turn_deg", "color_side_margin", "road_color_rate",
 }
 EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0
