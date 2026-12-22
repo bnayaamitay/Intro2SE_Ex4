@@ -226,3 +226,31 @@ def test_steer_fixed_keeps_the_target_at_the_lookahead():
     est = LaneFinder(p, PPC, p.bev_near_cm).find(img, np.ones(img.shape[:2], bool))
     assert est.target_cm is not None
     assert math.hypot(*est.target_cm) == pytest.approx(p.steer_lookahead_cm, abs=0.3)
+
+
+# --- a corner turn ends on one edge once it has gone on long enough ----------------------
+
+def _corner_then_straight(p, conf, seconds):
+    c = Controller(p)
+    run(c, [lane(0.0, corner_cm=p.corner_turn_left_cm - 1.0, corner_side=-1, p=p)], t0=0.0)
+    assert c.corner_since is not None
+    n = int(seconds / 0.04)
+    run(c, [lane(0.0, conf=conf, p=p)] * n, t0=0.04)
+    return c
+
+
+def test_one_edge_does_not_end_the_turn_early():
+    p = traced_params(corner=True, corner_turn_left_cm=16.0, corner_done_confidence=2, corner_done_one_edge_s=5.0,
+                      corner_max_s=20.0)
+    assert _corner_then_straight(p, Confidence.ONE_EDGE, 4.0).corner_since is not None
+
+
+def test_one_edge_ends_the_turn_after_corner_done_one_edge_s():
+    p = traced_params(corner=True, corner_turn_left_cm=16.0, corner_done_confidence=2, corner_done_one_edge_s=5.0,
+                      corner_max_s=20.0)
+    assert _corner_then_straight(p, Confidence.ONE_EDGE, 6.0).corner_since is None
+
+
+def test_without_the_setting_one_edge_never_ends_the_turn():
+    p = traced_params(corner=True, corner_turn_left_cm=16.0, corner_done_confidence=2, corner_max_s=20.0)
+    assert _corner_then_straight(p, Confidence.ONE_EDGE, 10.0).corner_since is not None

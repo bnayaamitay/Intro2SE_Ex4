@@ -135,6 +135,8 @@ class Params:
     corner_pre_right_wheel: float = 50.0  # ...and steer at most this far (wheel units) toward it: the full lock turns
     corner_out_right_wheel: float = 50.0  # ...and at most this far away from it (a gentle move out, not a swerve)
     corner_done_confidence: int = 1   # a corner turn ends only on a lane at least this sure (1 one edge, 2 dashes, 3 both)
+    corner_done_one_edge_s: float = 0.0  # ...but on one edge after this long in the turn (0 = never): a long
+                                      # turn has turned enough, and one edge straight ahead is the road after it
     corner_done_line_cm: float = 0.0  # a line across farther than this does not hold a corner turn (the next corner; 0 = any)
     speed_max: float = 100.0          # top speed %, in any case
 
@@ -307,7 +309,7 @@ _NON_NEGATIVE = {"turn_commit_cm", "turn_commit_wheel", "turn_commit_ramp", "mar
                  "curve_sure_sigmas", "wide_sure_sigmas", "wide_margin_cm", "steer_lookahead_per_speed_s",
                  "line_far_threshold", "line_far_from_cm", "line_far_cm", "poly_line_span_cm", "dash_first_rows", "corner_done_out_cm", "corner_done_out_s",
                  "corner_turn_left_cm", "corner_out_right_cm", "corner_pre_right_wheel", "corner_done_line_cm",
-                 "corner_out_right_wheel", "far_bend_min_cm", "far_out_wheel"}
+                 "corner_out_right_wheel", "far_bend_min_cm", "far_out_wheel", "corner_done_one_edge_s"}
 
 
 def _check(name: str, value, default):

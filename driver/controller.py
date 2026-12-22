@@ -502,7 +502,7 @@ class Controller:
         else:
             held = t - self.corner_since
             line_far = lane.corner_cm is None or 0 < p.corner_done_line_cm < lane.corner_cm
-            straight = (lane.confidence != Confidence.LOST and lane.confidence >= p.corner_done_confidence and line_far
+            straight = (lane.confidence != Confidence.LOST and lane.confidence >= self._done_confidence(held) and line_far
                         and lane.heading_deg is not None and abs(lane.heading_deg) <= p.corner_done_deg
                         and lane.target_cm is not None
                         and -self._done_out(held) <= self.corner_side * lane.target_cm[0] <= p.corner_done_cm)
@@ -522,6 +522,16 @@ class Controller:
         return (p.corner and self.corner_since is None and lane.corner_cm is not None
                 and lane.corner_cm <= p.corner_out_from_cm
                 and self._seen_side > 0 and t - self._seen_side_t <= p.corner_side_keep_s)
+
+    def _done_confidence(self, held: float) -> int:
+        """How sure the lane must be to end the turn: corner_done_confidence, but one edge
+        after corner_done_one_edge_s (when set). On the real mat the car circled at full lock
+        for 15-20 s three times, the road straight ahead with one edge in view, while the turn
+        waited for the dashes or both edges (2026-12-22 run 131048); good turns took 5-11 s."""
+        p = self.p
+        if 0 < p.corner_done_one_edge_s <= held:
+            return min(p.corner_done_confidence, int(Confidence.ONE_EDGE))
+        return p.corner_done_confidence
 
     def _done_out(self, held: float) -> float:
         """How far to the turn's outer side the road may be for the turn to end."""
