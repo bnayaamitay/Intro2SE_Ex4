@@ -4,6 +4,8 @@
   "cap_dashes": 6.05,
   "cap_one_edge": 5.04,
   "lost_speed": 4.44,
+  "rewind_speed": 5.04,
+  "search_speed": 5.04,
   "turn_commit_speed": 4.44,
   "dash_gap_check": true,
   "dash_chain": true,

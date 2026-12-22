@@ -69,3 +69,18 @@ def test_steady_dashes_params_are_checked(tmp_path, key, value):
     path.write_text(json.dumps({key: value}), encoding="utf-8")
     with pytest.raises(ValueError):
         _load(path)
+
+
+NEW_SCALE_MAX = 10.0   # since the 0xFF speed byte a set's top speed is ~7 % (old % x 24/119)
+
+
+@pytest.mark.parametrize("path", sorted(__import__("glob").glob("params/*.json")))
+def test_a_new_scale_set_backs_up_and_searches_no_faster_than_it_drives(path):
+    # Run 202324, 31.5-34.7 s: the classic set drove at 6 % but backed up at the old-scale
+    # default -25 % and searched at 15 % (about 45 and 31 cm/s against 6): the car jumped back
+    # 35 cm and then drove off the mat
+    raw = json.load(open(path))
+    if not isinstance(raw.get("speed_max"), (int, float)) or raw["speed_max"] > NEW_SCALE_MAX:
+        return
+    p = load_params(path)
+    assert p.rewind_speed <= p.speed_max and p.search_speed <= p.speed_max
