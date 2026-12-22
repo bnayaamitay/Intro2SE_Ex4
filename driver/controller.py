@@ -118,6 +118,7 @@ class Controller:
         self._corner_end_t: Optional[float] = None   # when the last corner turn ended
         self._corner_end_side = 0   # and to which side it went
         self._exit_shift = 0.0      # the shift that keeps the car where it came out of that turn
+        self._next_side, self._next_side_t = 0, 0.0   # a turn the other way seen during the corner turn
         self._corner_near_t: Optional[float] = None   # when a line across was last seen within corner_slow_cm
         self._seen_side = 0         # the side of the last corner seen with one, and when
         self._seen_side_t = 0.0
@@ -178,7 +179,7 @@ class Controller:
         self.corner_since, self.corner_side, self._corner_done = None, 0, 0
         self._seen_side, self._seen_side_t, self._corner_near_t = 0, 0.0, None
         self._side_votes.clear()
-        self._exit_shift = 0.0
+        self._exit_shift, self._next_side = 0.0, 0
         self._doubting, self._trusted = False, 0
         self._jolt.clear()
         self._interrupted()
@@ -365,7 +366,7 @@ class Controller:
         side, strength = self._turn_ahead(lane, t)
         return -side * strength * self._wide_room(lane)
 
-    def _exit_keep(self, lane: LaneEstimate) -> float:
+    def _exit_keep(self, lane: LaneEstimate, t: float) -> float:
         """At the end of a corner turn: the shift that keeps the car where it is, when that is
         to the turn's outer side (up to the room); else 0.
         The car comes out of a corner turn on its outer side. On this mat the right U-turn
@@ -374,10 +375,16 @@ class Controller:
         the outer side, just where the U-turn wants it)."""
         if self.p.corner_exit_hold_s <= 0 or not self.p.far_point or lane.target_cm is None:
             return 0.0
+        room = self._wide_room(lane)
+        if (self._next_side == -self.corner_side
+                and t - self._next_side_t <= self.p.corner_side_keep_s):
+            # a turn the other way seen during this one: across to its outer side at once (run
+            # 165146, 36.3 s: out of the second left on the right, kept there, the right U-turn
+            # just after it began from its inner side)
+            return -self._next_side * room
         keep = -lane.target_cm[0]
         if keep * self.corner_side >= 0:
             return 0.0                                  # came out on the inner side
-        room = self._wide_room(lane)
         return max(-room, min(room, keep))
 
     def _exit_held(self, t: float) -> bool:
@@ -526,10 +533,15 @@ class Controller:
                     and not (p.corner_rest_same_side and side != self._corner_end_side)):
                 return None
             self.corner_since, self.corner_side, self._seen_side, self._corner_done = t, side, 0, 0
+            self._next_side = 0
             self._side_votes.clear()
             self._doubting, self._trusted = False, 0   # our own turn: no push check, so no doubt either
         else:
             held = t - self.corner_since
+            if self.p.corner_exit_hold_s > 0 and lane.far_point_cm is not None:
+                d = lane.far_side_cm
+                if abs(d) >= p.far_bend_full_cm and (1 if d > 0 else -1) == -self.corner_side:
+                    self._next_side, self._next_side_t = -self.corner_side, t
             line_far = lane.corner_cm is None or 0 < p.corner_done_line_cm < lane.corner_cm
             straight = (lane.confidence != Confidence.LOST and lane.confidence >= self._done_confidence(held) and line_far
                         and lane.heading_deg is not None and abs(lane.heading_deg) <= p.corner_done_deg
@@ -538,7 +550,7 @@ class Controller:
             self._corner_done = self._corner_done + 1 if straight else 0
             if held > p.corner_max_s or (held >= p.corner_min_s and self._corner_done >= p.corner_done_frames):
                 self._corner_end_side = self.corner_side
-                self._exit_shift = self._exit_keep(lane)
+                self._exit_shift = self._exit_keep(lane, t)
                 self.wide_offset_cm = self._exit_shift
                 self.corner_since, self.corner_side, self._corner_end_t = None, 0, t
                 self.lost_since, self.tight_frames, self.turn_blocked = None, 0, True

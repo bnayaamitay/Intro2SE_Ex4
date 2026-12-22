@@ -352,3 +352,18 @@ def test_out_on_the_inner_side_is_not_held():
     _, held = _exit_left_corner(EXIT, 2.2, 2.6)
     _, plain = _exit_left_corner(replace(EXIT, corner_exit_hold_s=0.0), 2.2, 2.6)
     assert held == plain
+
+
+def test_out_of_a_corner_toward_an_opposite_turn_seen_in_it():
+    # Run 165146, 36.3 s: out of the second left corner the car was on the right, and kept
+    # there, while the right U-turn just after it (seen to the right during the left turn, the
+    # far point 14 cm to the side) wants it on the left: it started the U-turn from the inner
+    # side. A turn the other way seen during the corner sends the car across at the exit.
+    c = Controller(EXIT)
+    run(c, [lane(0.0, corner_cm=EXIT.corner_turn_left_cm - 1.0, corner_side=-1)], t0=0.0)
+    run(c, [lane(10.0, x_cm=-2.2)] * int(0.9 / 0.04), t0=0.04)      # the right turn ahead, in view
+    assert c.corner_since is not None
+    out = run(c, [lane(0.0, x_cm=-2.2)] * int(1.5 / 0.04), t0=1.0)   # then out of view
+    assert c.corner_since is None
+    assert c.wide_offset_cm < -2.0                                   # toward the U-turn's outer side
+    assert min(cmd.wheel for cmd, _ in out) < WHEEL_CENTER - 10
