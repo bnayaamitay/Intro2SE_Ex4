@@ -266,6 +266,11 @@ class Params:
     uturn_cue: bool = False           # on/off (with along_path): an island's tip ahead, a line that turns back,
                                       # is a U-turn to its side, held until the turn (#50: the far point and
                                       # the line across both failed before the real mat's second right U-turn)
+    uturn_done_one_edge_s: float = 0.0  # a corner turn begun with an island's tip of its side ahead (a U-turn)
+                                      # ends on one edge only after this long (0 = as any turn, by
+                                      # corner_done_one_edge_s). Runs 221846/221944 (2026-12-22): the second
+                                      # right U-turn's lock ended on one edge at 5 s, ~90 deg round (phone);
+                                      # it turns ~16 deg/s, so its 173 deg take 10-11 s
     far_bend_min_cm: float = 2.0      # the far point this far to a side is a turn ahead (a little shift)...
     far_bend_full_cm: float = 6.0     # ...and this far is the full shift (a line across is always full)
     far_out_wheel: float = 15.0       # while moving out, the wheel stays this close to straight on the outer

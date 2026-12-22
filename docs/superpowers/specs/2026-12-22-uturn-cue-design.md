@@ -132,3 +132,16 @@ the memory), the switch on and off side by side:
   (204554, 20-46 s).
 - **The 60 s `real_mat` race** with this set ends at 0.42 of a lap with the switch on and off alike
   (two exits, the first at 31 s). It does not reach the second U-turn, so it shows no change.
+
+## The U-turn's full lock (runs 221846, 221944)
+
+With the cue on, the car came to the second right U-turn on its outer side in both runs (shift
+-2.6 cm) and began the lock there. Both times the lock ended after 5 s, on one edge
+(`corner_done_one_edge_s`), with the car only about 90 degrees round. The phone video shows it
+heading across the U-turn's bottom, just below the island's tip. The one edge was the U-turn's
+straight outer line. The car then steered left and the next line across read as a left corner.
+
+A corner turn that begins with a tip of its side ahead is now marked as a U-turn, and one edge
+ends it only after `uturn_done_one_edge_s` (10 s on the car). The right lock turns about 16
+degrees per second (90 degrees in 5.7 s), so the 173 degrees take 10-11 s. The first U-turn,
+which has no tip in view, ended at `corner_max_s` (12 s) and came out right.

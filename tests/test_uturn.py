@@ -130,3 +130,38 @@ def test_without_the_switch_a_tip_changes_nothing():
     ra = run(a, [ulane(1, p=p)] * 20 + [ulane(1, corner_cm=p.corner_turn_cm - 1.0, corner_side=0, p=p)] * 2)
     rb = run(b, [ulane(0, p=p)] * 20 + [ulane(0, corner_cm=p.corner_turn_cm - 1.0, corner_side=0, p=p)] * 2)
     assert [x[0] for x in ra] == [x[0] for x in rb] and a.corner_since is None
+
+
+# --- a U-turn's full lock: one edge ends it only later ---------------------------------------
+
+from driver.lane import Confidence                                            # noqa: E402
+
+LONG = dataclasses.replace(U, corner_done_confidence=2, corner_done_one_edge_s=5.0, corner_max_s=20.0,
+                           uturn_done_one_edge_s=10.0)
+
+
+def _right_turn_then_one_edge(p, seconds, tip=True):
+    """A right corner turn begun with a tip of its side held (a U-turn) or none, then a straight
+    lane of one edge for `seconds`; the controller after."""
+    c = Controller(p)
+    run(c, [ulane(1 if tip else 0, corner_cm=p.corner_turn_cm - 1.0, corner_side=1, p=p)], t0=0.0)
+    assert c.corner_since is not None and c.corner_side == 1
+    run(c, [ulane(0, conf=Confidence.ONE_EDGE, p=p)] * int(seconds / 0.04), t0=0.04)
+    return c
+
+
+def test_a_u_turn_does_not_end_on_one_edge_at_corner_done_one_edge_s():
+    # runs 221846 (27.3 s) and 221944 (57.6 s): the second right U-turn's lock, begun from the
+    # outer side, ended on one edge after 5 s, half way round (the phone: ~90 deg), and the car
+    # turned left off the mat
+    assert _right_turn_then_one_edge(LONG, 6.0).corner_since is not None
+    assert _right_turn_then_one_edge(LONG, 10.5).corner_since is None
+
+
+def test_a_corner_without_a_tip_keeps_corner_done_one_edge_s():
+    assert _right_turn_then_one_edge(LONG, 6.0, tip=False).corner_since is None
+
+
+def test_without_uturn_done_one_edge_s_a_u_turn_ends_as_any_turn():
+    p = dataclasses.replace(LONG, uturn_done_one_edge_s=0.0)
+    assert _right_turn_then_one_edge(p, 6.0).corner_since is None

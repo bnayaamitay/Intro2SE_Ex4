@@ -124,6 +124,7 @@ class Controller:
         self._seen_side = 0         # the side of the last corner seen with one, and when
         self._seen_side_t = 0.0
         self._side_votes: Deque[Tuple[float, int]] = deque()   # (t, side) of the corners seen lately
+        self._uturn_turn = False    # this corner turn began with an island's tip of its side ahead
         self._line_side_t = -math.inf   # when a line across last showed its own side
         self.agree_frames = 0
         self.turn_blocked = False   # after a turn memory, no new one before a normal command
@@ -563,6 +564,7 @@ class Controller:
                 return None
             self.corner_since, self.corner_side, self._seen_side, self._corner_done = t, side, 0, 0
             self._next_side = 0
+            self._uturn_turn = p.uturn_cue and lane.uturn_side == side
             self._side_votes.clear()
             self._line_side_t = -math.inf
             self._doubting, self._trusted = False, 0   # our own turn: no push check, so no doubt either
@@ -612,11 +614,14 @@ class Controller:
 
     def _done_confidence(self, held: float) -> int:
         """How sure the lane must be to end the turn: corner_done_confidence, but one edge
-        after corner_done_one_edge_s (when set). On the real mat the car circled at full lock
+        after corner_done_one_edge_s (when set; in a U-turn, uturn_done_one_edge_s). On the real mat the car circled at full lock
         for 15-20 s three times, the road straight ahead with one edge in view, while the turn
         waited for the dashes or both edges (2026-12-22 run 131048); good turns took 5-11 s."""
         p = self.p
-        if 0 < p.corner_done_one_edge_s <= held:
+        one_edge_s = p.corner_done_one_edge_s
+        if self._uturn_turn and p.uturn_done_one_edge_s > 0:
+            one_edge_s = p.uturn_done_one_edge_s       # a U-turn: one edge ends it only near its end
+        if 0 < one_edge_s <= held:
             return min(p.corner_done_confidence, int(Confidence.ONE_EDGE))
         return p.corner_done_confidence
 
