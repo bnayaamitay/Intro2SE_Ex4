@@ -79,8 +79,9 @@ def band_maps(K: np.ndarray, dist: np.ndarray, horizon_row: float,
 class CameraYaw:
     """The yaw between consecutive 640x360 frames, + to the right, from the room above the horizon.
 
-    update() gives None for the first frame, for a frame more than max_gap_s after the last (the
-    band reads up to ~25-30 deg between two frames), for a match whose phase-correlation peak is
+    update() gives None for the first frame, for a frame more than max_gap_s after the last (past
+    2 s without video the car session ends Auto; across a shorter gap the car stands once its
+    newest frame is 0.5 s old, so the band still reads the turn), for a match whose phase-correlation peak is
     below min_response (a plain or changing view, a hand on the car), and for a turn faster than
     max_deg_s over the frame's time (at least MIN_STEP_S).
 
@@ -95,7 +96,7 @@ class CameraYaw:
     the commands of a corner turn are at most ~25 deg/s."""
 
     def __init__(self, calibration: Calibration, deg_px: float = 0.2, min_response: float = 0.2,
-                 max_deg_s: float = 250.0, max_gap_s: float = 0.5):
+                 max_deg_s: float = 250.0, max_gap_s: float = 2.0):
         K, dist, horizon = camera_model(calibration)
         self.deg_px, self.min_response, self.max_deg_s = deg_px, min_response, max_deg_s
         self.max_gap_s = max_gap_s

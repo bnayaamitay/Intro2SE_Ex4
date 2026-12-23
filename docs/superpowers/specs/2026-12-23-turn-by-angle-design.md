@@ -50,8 +50,10 @@ Per frame, on the driver's 640x360 gray frame:
 
 A frame counts when the response is at least `yaw_min_response` (0.2; a NaN fails), the yaw is
 plausible (at most `yaw_max_deg_s`, 250 deg/s, times the frame's time step, and that step at
-least one camera frame, 1/30 s), and the frame came at most `yaw_max_gap_s` (0.5 s) after the
-last; otherwise the frame has no camera yaw.
+least one camera frame, 1/30 s), and the frame came at most `yaw_max_gap_s` (2 s, where the car
+session ends Auto) after the last; otherwise the frame has no camera yaw. Across a shorter gap the
+car stands once its newest frame is 0.5 s old, so the band still reads the turn: over 0.5-2.0 s
+spans of 161323's first U-turn it read within 0.68 deg, and its misreads peaked at 0.07 or less.
 
 - The response gate is tied to the band's size: the peak of a match between unrelated views
   shrinks roughly as 1 / sqrt(band pixels). On the 350 x 100 band, frames of 161323 more than
@@ -65,7 +67,8 @@ last; otherwise the frame has no camera yaw.
   reverse; a corner turn's are at most about 25 deg/s. 250 deg/s over at least 1/30 s drops one
   good frame in the recordings; 120 deg/s over the raw step dropped 143.
 - The band reads up to about 25-30 deg of turn between two frames; the car's video has had gaps
-  of 1.2-2.0 s, which Auto rides out.
+  of 1.2-2.0 s, which Auto rides out. A frame without a camera yaw counts at most 0.6 s of a gap
+  (the car stood the rest): the gap's whole 1.5 s over-counted 32 deg in an injected outage.
 
 Checked offline on the recordings (a scratch tool at the full 1280x720 frame and 0.1 deg a
 pixel): 0.0 deg while the car stands; 1451 frames of run 161323 with no weak frame; over a full
@@ -97,9 +100,12 @@ tool (median), so the gates below are given in this implementation's own degrees
   frames; before that, the last turn's to the same side) times its step, else the yaw the
   commands predict. The commands are a poor stand-in: over the recorded locks they read the right
   lock 0.42-0.85x the camera's at 6.05 % and the left 1.09-1.30x at 7.06 %.
-- A turn whose frames lacked a camera yaw more than `yaw_missing_max` (30 %) of the time, after
-  its first 10 frames, is judged by the seconds again (the `_s` gates and no angle cap): its
-  angle is mostly guessed. In 10 runs the camera missed at most 4 frames of a turn.
+- A turn whose frames the commands' yaw filled (no camera yaw and no camera rate) more than
+  `yaw_missing_max` (30 %) of the time, after its first 10 frames, is judged by the seconds for
+  the rest of the turn (the `_s` gates and no angle cap): its angle is mostly guessed. Frames the
+  camera's rate filled do not count, and the rule does not swap back. In 10 runs the camera
+  missed at most 4 frames of a turn. A turn that ends at `corner_max_s` (a stuck car) leaves no
+  rate for its side.
 
 ### The gates
 
@@ -146,7 +152,8 @@ videos then show what the turn measured when it ended.
   headings, through the pinhole and through the car's lens; the yaw between two frames comes back
   within 0.2 deg (from -5 to +5 deg a frame); a plain gray room gives None; a floor that changes
   below the horizon does not move it; a frame 2 ms after the last still reads its turn; a frame
-  after a 0.6 s gap, a NaN match and an implausible turn give None; the band lies inside the frame.
+  1.5 s after the last reads its turn, one after 2.5 s, a NaN match and an implausible turn give
+  None; the band lies inside the frame.
 - The controller: in a U-turn, one edge straight ahead does not end the turn before 150 deg,
   whatever the time, and does after it, but only with the road on its inner side; a normal turn
   after 60 deg, a right one after its own

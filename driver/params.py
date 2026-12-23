@@ -179,14 +179,16 @@ class Params:
                                              # still holds): a corner is ~90 deg, past 150 the lock heads back
     uturn_max_deg: float = 195.0             # ...a U-turn past this one (0 = corner_max_deg): 173-176 deg;
                                              # 232852's second one needed ~30 deg more than its 165-170
-    yaw_missing_max: float = 0.3      # a turn whose frames lacked the camera's yaw more often than this
-                                      # is judged by the seconds again (its angle is mostly guessed)
+    yaw_missing_max: float = 0.3      # a turn whose frames the commands' yaw filled more often than this
+                                      # (no camera yaw, no camera rate) is judged by the seconds again
     yaw_deg_px: float = 0.2           # the camera's yaw: its band's degrees a pixel (350 x 100 at 0.2)
     yaw_min_response: float = 0.2     # a frame's yaw counts when its phase-correlation peak reaches this
                                       # (driver/yaw.py: unrelated views peak at 0.20 at the 99.9th percentile)
     yaw_max_deg_s: float = 250.0      # ...and it turns no faster than this over the frame's time (at least
                                       # one camera frame, 1/30 s): real full locks reach 175 deg/s in reverse
-    yaw_max_gap_s: float = 0.5        # ...and it came at most this long after the last frame
+    yaw_max_gap_s: float = 2.0        # ...and it came at most this long after the last frame: past 2 s
+                                      # Auto ends (LONG_OUTAGE_S); across 0.5-2.0 s spans of 161323's
+                                      # first U-turn the band read within 0.68 deg, misreads peaked <= 0.07
     speed_max: float = 100.0          # top speed %, in any case
 
     # --- checks and smoothing ---

@@ -40,5 +40,9 @@ The new tests go in `tests/test_camera_yaw.py` (the measurement) and `tests/test
 8. **After the code review.** A U-turn's one-edge end needs the road on its inner side
    (`uturn_done_inner`, on in classic_out30: 161323's first U-turn ended at 155 deg with the
    road 3.1 cm outward); the band kept for the next frame is a copy (`phaseCorrelate` windows its
-   inputs in place when no padding is needed); the simulator never draws the same noise picture
-   twice in a row (the yaw locked onto it).
+   inputs in place when no padding is needed).
+9. **After the final review.** A frame after a video gap is read up to 2 s, and a frame without a
+   camera yaw counts at most 0.6 s of a gap (the car stands); only the commands' guess counts
+   toward the seconds rule, which then holds for the rest of the turn; a stuck lock leaves no rate
+   for its side. The simulator's noise pick stays as it was: one that never repeats a picture
+   changed the seeded dark_mat lap (no lap), and repeats move the simulated yaw about 1 % in a race.

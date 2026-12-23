@@ -92,14 +92,15 @@ def test_a_frame_that_came_early_still_reads_its_turn(camera):
     assert _yaw(cal, rays, room, 0.0, 0.5, dt=0.002) == pytest.approx(0.5, abs=0.2)
 
 
-def test_a_frame_after_a_long_gap_gives_no_yaw(camera):
-    """Past half a second the room may have turned beyond what the band can read; the next frame
-    reads again."""
+def test_a_frame_after_a_video_gap_still_reads_the_turn(camera):
+    """The car stands once its newest frame is 0.5 s old (sim/car_session.py), so the band reads the
+    turn across a gap; past 2 s Auto ends (LONG_OUTAGE_S) and the frame gives no yaw."""
     cal, rays, room = camera
     yaw = CameraYaw(cal)
     yaw.update(room_frame(room, 0.0, rays, noise=2.0, seed=1), 0.07)
-    assert yaw.update(room_frame(room, 3.0, rays, noise=2.0, seed=2), 0.6) is None
-    assert yaw.update(room_frame(room, 4.0, rays, noise=2.0, seed=3), 0.07) == pytest.approx(1.0, abs=0.2)
+    assert yaw.update(room_frame(room, 9.0, rays, noise=2.0, seed=2), 1.5) == pytest.approx(9.0, abs=0.2)
+    assert yaw.update(room_frame(room, 12.0, rays, noise=2.0, seed=3), 2.5) is None
+    assert yaw.update(room_frame(room, 13.0, rays, noise=2.0, seed=4), 0.07) == pytest.approx(1.0, abs=0.2)
 
 
 def test_a_failed_match_gives_no_yaw(camera, monkeypatch):

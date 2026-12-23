@@ -69,9 +69,12 @@ from driver.params import Params
 from driver.recovery import RecoveryLadder
 
 # turn_by_angle: a corner turn's own rate from the camera counts after this many seconds of its
-# frames, and the share of frames without a camera yaw after this many frames
+# frames, and the share of frames the commands' yaw filled after this many frames
 RATE_MIN_S = 0.5
 MISSING_MIN_FRAMES = 10
+# ...and a frame counts at most this long of a video gap: the car session stops the car once its
+# newest frame is memory_timeout_s (0.5 s) old (sim/car_session.py), plus about 0.1 s of camera delay
+GAP_TURN_MAX_S = 0.6
 
 
 def steer_to_wheel(target_cm: Tuple[float, float], params: Params) -> float:
@@ -131,7 +134,8 @@ class Controller:
         self._side_votes: Deque[Tuple[float, int]] = deque()   # (t, side) of the corners seen lately
         self._uturn_turn = False    # this corner turn began with an island's tip of its side ahead
         self._turned = 0.0          # degrees this corner turn has turned toward its side (turn_by_angle)
-        self._turn_frames = self._turn_missing = 0   # its frames since the start, and those without a camera yaw
+        self._turn_frames = self._turn_missing = 0   # its frames since the start, and those the commands filled
+        self._turn_by_time = False                   # this turn fell back to the seconds rule (for good)
         self._cam_deg = self._cam_s = 0.0            # the camera's degrees toward its side, over these seconds
         self._side_rate: Dict[int, float] = {}       # deg/s of the last turn to each side, by the camera
         self._yaw_in: Optional[float] = None   # the camera's yaw handed in for the next step (take_yaw)
@@ -622,7 +626,7 @@ class Controller:
             if (held > p.corner_max_s or self._past_max_angle()
                     or (held >= p.corner_min_s and self._corner_done >= p.corner_done_frames)):
                 self._corner_end_side = self.corner_side
-                if self._cam_s >= RATE_MIN_S:
+                if self._cam_s >= RATE_MIN_S and held <= p.corner_max_s:   # not a stuck lock's ~0 deg/s
                     self._side_rate[self.corner_side] = self._cam_deg / self._cam_s
                 self._exit_shift = self._exit_keep(lane, t)
                 self.wide_offset_cm = self._exit_shift
@@ -658,28 +662,37 @@ class Controller:
         """A corner turn's angle and its camera counts start again."""
         self._turned, self._turn_frames, self._turn_missing = 0.0, 0, 0
         self._cam_deg = self._cam_s = 0.0
+        self._turn_by_time = False
 
     def _turn_step(self) -> float:
         """This frame's degrees toward the corner turn's side: the camera's yaw; in a frame without
         one, the camera's rate so far in this turn (from RATE_MIN_S of its frames; before that the
         last turn's to the same side), else the commands' yaw. The commands read the mat's right lock
-        0.42-0.85x the camera's at 6.05 %, the left 1.09-1.30x at 7.06 % (2026-12-22/23 runs)."""
-        side, dt = self.corner_side, self._step_dt
+        0.42-0.85x the camera's at 6.05 %, the left 1.09-1.30x at 7.06 % (2026-12-22/23 runs).
+        A frame after a video gap counts at most GAP_TURN_MAX_S of it: the car stood the rest."""
+        side, dt = self.corner_side, min(self._step_dt, GAP_TURN_MAX_S)
         self._turn_frames += 1
         if self._yaw is not None:
             self._cam_deg += side * self._yaw
             self._cam_s += dt
             return side * self._yaw
-        self._turn_missing += 1
         rate = self._cam_deg / self._cam_s if self._cam_s >= RATE_MIN_S else self._side_rate.get(side)
-        return rate * dt if rate is not None else side * self._own_yaw(dt)
+        if rate is not None:
+            return rate * dt
+        self._turn_missing += 1                    # only the commands' guess counts as missing
+        return side * self._own_yaw(dt)
 
     def _by_angle(self) -> bool:
-        """The corner turn's gates count degrees: turn_by_angle on, and the camera saw at least
-        1 - yaw_missing_max of the turn's frames (else its angle is mostly guessed: the seconds rule)."""
+        """The corner turn's gates count degrees: turn_by_angle on, and the commands' guess filled at
+        most yaw_missing_max of the turn's frames (else its angle is mostly guessed: the seconds rule,
+        for the rest of the turn, so the gates do not swap back and forth)."""
         p = self.p
-        return p.turn_by_angle and not (self._turn_frames >= MISSING_MIN_FRAMES
-                                        and self._turn_missing > p.yaw_missing_max * self._turn_frames)
+        if not p.turn_by_angle or self._turn_by_time:
+            return False
+        if self._turn_frames >= MISSING_MIN_FRAMES and self._turn_missing > p.yaw_missing_max * self._turn_frames:
+            self._turn_by_time = True
+            return False
+        return True
 
     def _past_max_angle(self) -> bool:
         """With turn_by_angle: the turn has gone past corner_max_deg (a U-turn: uturn_max_deg)."""

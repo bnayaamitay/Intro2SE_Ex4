@@ -143,6 +143,50 @@ def test_a_frame_without_a_camera_yaw_adds_the_turns_own_rate():
     assert c.turned_deg == pytest.approx(21.0)
 
 
+def test_a_frame_after_a_video_gap_adds_at_most_the_time_the_car_turned():
+    # the car session stops the car once its newest frame is 0.5 s old (sim/car_session.py), so
+    # across a longer gap the car turned about 0.6 s; the gap's whole time over-counted 32 deg
+    # (161323's first U-turn, a 1.5 s outage injected by the review)
+    c = turn()
+    t = feed(c, LOST, 1.0, 20)                   # 25 deg/s by the camera
+    feed(c, LOST, None, 1, t0=t + 1.5)           # no yaw across a 1.54 s step
+    assert c.turned_deg == pytest.approx(20.0 + 25.0 * 0.6)
+
+
+def test_a_camera_outage_filled_by_the_turns_own_rate_keeps_the_angle():
+    # a U-turn at 10 deg/s, the camera gone from 3 s (a person in the view): its own rate fills the
+    # frames, so one edge does not end it at 10 s, short of its 150 deg
+    c = turn()
+    t = feed(c, ONE_EDGE, 0.4, int(3.0 / DT))
+    feed(c, ONE_EDGE, None, int(8.0 / DT), t0=t)
+    assert c.corner_since is not None
+    assert c.turned_deg == pytest.approx(110.0)
+
+
+def test_a_turn_judged_by_the_seconds_stays_so():
+    # the commands' guess filled its first second; frames with a camera yaw later do not hand the
+    # gates back and forth (the review: 117 changes in 300 frames, missing 3 of 10)
+    c = turn()
+    t = feed(c, LOST, None, int(1.0 / DT))
+    feed(c, ONE_EDGE, 0.1, int(9.6 / DT), t0=t)  # 10.6 s held, 12 deg by the camera
+    assert c.corner_since is None                # one edge after uturn_done_one_edge_s (10 s)
+
+
+def test_a_stuck_lock_leaves_no_rate_for_its_side():
+    # stuck at full lock until corner_max_s, its rate near 0 (221846, 221944): the next turn to
+    # that side fills its first frames from the commands, not from 0 deg/s
+    p = dataclasses.replace(ANGLE, corner_max_s=15.0)
+    c = turn(p, tip=False)
+    t = feed(c, LOST, 0.0, int(15.2 / DT))
+    assert c.corner_since is None
+    lock = c.last
+    c.take_yaw(0.0)
+    c.step(ulane(1, corner_cm=p.corner_turn_cm - 1.0, corner_side=1, p=p), t + 10.0)
+    assert c.corner_since is not None
+    feed(c, LOST, None, 1, t0=t + 10.0 + DT)
+    assert c.turned_deg > 0.5
+
+
 def test_a_turn_starts_from_the_last_turns_rate_to_its_side():
     c = turn(tip=False)
     t = feed(c, ONE_EDGE, 1.0, 70)               # ends on one edge past 60 deg, at 25 deg/s
