@@ -33,7 +33,8 @@ from sim.params import SimParams
 from sim.session import Action, Held, ManualControl
 
 CAR_MENU_ITEMS = ("Resume", "Restart", "Quit")
-WINDOW_FPS = 30.0       # the window's loop with no new frame; a new frame wakes it at once (wait_frame)
+WINDOW_FPS = 30.0       # with no new frame the window's loop waits 1/30 s between two ticks (17-21 a second
+                        # with the drawing, 2026-12-23); a new frame wakes it at once (wait_frame)
 LONG_OUTAGE_S = 2.0     # no video for this long ends Auto: someone may be walking to the car
 _MENU_ACTIONS = {Action.TOGGLE_MENU, Action.MENU_UP, Action.MENU_DOWN, Action.MENU_SELECT, Action.QUIT}
 NOTICE_S = 4.0          # how long a notice stays on the window
@@ -254,6 +255,9 @@ class CarSession:
     # --- recording ------------------------------------------------------------------
 
     def _record(self, step: CarStep) -> None:
+        if self._recorder is not None and self._recorder.error is not None:
+            self._end_recording()           # REC off: nothing is being saved
+            return
         h, w = step.frame.shape[:2]
         if self._recorder is None:
             base = f"car_{time.strftime('%Y%m%d_%H%M%S')}"
@@ -278,9 +282,17 @@ class CarSession:
 
     def _stop_recording(self) -> None:
         self._want_record = False
-        if self._recorder is not None:
-            self._recorder.close()
-            self._recorder = None
+        recorder, self._recorder = self._recorder, None
+        if recorder is not None:
+            recorder.close()
+
+    def _end_recording(self) -> None:
+        """Stop the recording during a drive: one that failed is said on the window, and the
+        drive goes on."""
+        try:
+            self._stop_recording()
+        except Exception as exc:            # noqa: BLE001  the files, not the car
+            self.show(f"Recording failed: {exc}")
 
     def close(self) -> None:
         """Before the window goes away: stop the car (first), and finish the recording."""
@@ -310,14 +322,14 @@ class CarSession:
             self._w_blocked = True
             self.link.stop()
         elif action == Action.RESTART:
-            self._stop_recording()
+            self._end_recording()
             self.paused = self.menu_open = False
             self._reset()
             self.mode = "manual"
             self.link.stop()
         elif action == Action.TOGGLE_RECORD:
             if self.recording:
-                self._stop_recording()
+                self._end_recording()
             else:
                 self._want_record = True
         elif action == Action.CALIBRATE:

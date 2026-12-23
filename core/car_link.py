@@ -88,8 +88,9 @@ class CarLink:
         """Stop the car and end the thread (safe to call more than once)."""
         if self.closed:
             return
+        # The thread sees closed at its next packet. No wake-up here: a Ctrl+C inside send() can
+        # leave the Event locked, and the stop below must go out all the same.
         self.closed = True
-        self._new.set()                     # the thread may be waiting for its next packet
         if self._thread is not None:
             self._thread.join(timeout=1.0)
         self.stop()

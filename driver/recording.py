@@ -77,7 +77,7 @@ class BackgroundRecorder:
     def __init__(self, recorder: Recorder, max_waiting: int = 60):
         self._recorder = recorder
         self._waiting: queue.Queue = queue.Queue(max_waiting)
-        self._error: Optional[Exception] = None
+        self.error: Optional[Exception] = None      # why the saving ended early, if it did
         self._closed = False
         self._thread = threading.Thread(target=self._run, name="recorder", daemon=True)
         self._thread.start()
@@ -93,17 +93,17 @@ class BackgroundRecorder:
         self._waiting.put(None)
         self._thread.join()
         self._recorder.close()
-        if self._error is not None:
-            raise self._error
+        if self.error is not None:
+            raise self.error
 
     def _run(self) -> None:
         while (item := self._waiting.get()) is not None:
-            if self._error is not None:
+            if self.error is not None:
                 continue                    # keep taking them, or write() would wait forever
             try:
                 self._recorder.write(*item)
             except Exception as exc:        # noqa: BLE001  whatever it was: close() raises it
-                self._error = exc
+                self.error = exc
                 print(f"The recording stopped: {exc}")
 
     def __enter__(self) -> "BackgroundRecorder":

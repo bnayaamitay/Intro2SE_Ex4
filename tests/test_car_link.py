@@ -219,3 +219,19 @@ def test_wait_newer_returns_when_the_next_frame_arrives():
     assert not cam.wait_newer(1, 0.05)                               # no more frames: the time is up
     assert 0.03 < time.monotonic() - at < 0.5
     cam.close()
+
+
+def test_close_does_not_need_the_wake_signal_to_stop_the_car():
+    """A Ctrl+C inside send() can leave the wake Event locked for good: close() must still send
+    its stop (the review of 2026-12-23: 93 of 700 stress rounds hung when it set the Event)."""
+    import threading
+    s = FakeSock()
+    link = CarLink(sock=s).start()
+    link.send(Command(60, 30))
+    time.sleep(0.1)
+    link._new._cond.acquire()                                        # as the interrupt left it
+    closing = threading.Thread(target=link.close, daemon=True)
+    closing.start()
+    closing.join(timeout=3.0)
+    assert not closing.is_alive()
+    assert [d for d, _ in s.sent[-STOP_REPEATS:]] == [build_packet(Command.stop())] * STOP_REPEATS

@@ -1,4 +1,5 @@
 import csv
+import time
 
 import numpy as np
 
@@ -615,3 +616,45 @@ def test_the_recording_is_written_in_the_background(tmp_path):
     s.tick(Held())
     assert isinstance(s._recorder, BackgroundRecorder)
     s.close()
+
+
+def _failing_recording(tmp_path, monkeypatch):
+    """A session in Auto whose recording fails on its second frame (a full disk)."""
+    import sim.car_session as cs
+
+    class Full(cs.Recorder):
+        def write(self, frame, result, t, index):
+            if index == 1:
+                raise OSError("disk full")
+            return super().write(frame, result, t, index)
+
+    monkeypatch.setattr(cs, "Recorder", Full)
+    s, cam, link, now = setup(record=True, tmp=tmp_path)
+    s.handle(Action.TOGGLE_MODE)
+    for i in range(2):
+        now[0] = i * 0.05
+        feed(cam, now, i, np.zeros((360, 640, 3), np.uint8))
+        s.tick(Held())
+    until = time.monotonic() + 5.0
+    while s._recorder.error is None and time.monotonic() < until:
+        time.sleep(0.01)
+    assert s._recorder.error is not None
+    return s, cam, link, now
+
+
+def test_a_failed_recording_turns_rec_off_and_says_so_while_the_car_drives_on(tmp_path, monkeypatch):
+    s, cam, link, now = _failing_recording(tmp_path, monkeypatch)
+    now[0] = 0.1
+    feed(cam, now, 2, np.zeros((360, 640, 3), np.uint8))
+    assert s.tick(Held()) is not None
+    assert not s.recording and "disk full" in s.notice
+    assert s.mode == "auto" and not s.quit
+    s.close()
+
+
+def test_the_record_and_restart_keys_do_not_end_the_drive_on_a_failed_recording(tmp_path, monkeypatch):
+    for action in (Action.TOGGLE_RECORD, Action.RESTART):
+        s, cam, link, now = _failing_recording(tmp_path, monkeypatch)
+        s.handle(action)                         # before the next frame saw the failure
+        assert not s.recording and "disk full" in s.notice
+        s.close()
