@@ -20,6 +20,9 @@ from driver.controller import Controller
 from driver.lane import Confidence, LaneEstimate, LaneFinder, extend_to, far_point
 from driver.params import Calibration, Params
 from driver.road_view import RoadView
+from driver.simple.params import SimpleParams
+from driver.simple.path import cm_to_bev
+from driver.simple.perception import PathFinder
 
 
 @dataclass
@@ -33,8 +36,8 @@ class DriveResult:
     target_image: Optional[Tuple[float, float]] = None   # steering point in the frame's pixels
     road: Optional[RoadView] = None        # the road the driver believes in, the frame's pixels
     road_bev: Optional[RoadView] = None    # ... and in the bird's-eye view
-    far_image: Optional[Tuple[float, float]] = None      # the far point (the blue dot): sets the simple
-                                                         # driver's speed; the classic one's early outside line
+    far_image: Optional[Tuple[float, float]] = None      # the far point (the blue dot): a turn ahead shows
+                                                         # there first, for the outside line taken early
     uturn_image: Optional[Tuple[float, float]] = None    # an island's tip ahead (a U-turn coming, uturn_cue)
     turned_deg: Optional[float] = None    # the corner turn's angle so far (turn_by_angle), None out of a turn
 
@@ -49,8 +52,6 @@ class Driver:
         self.controller = Controller(params)
         self.path_finder = None                  # with along_path: the path along the road (#50)
         if params.along_path:
-            from driver.simple.params import SimpleParams       # here: driver.simple imports this module
-            from driver.simple.perception import PathFinder
             self.path_finder = PathFinder(params, SimpleParams(max_turn_deg=params.path_max_turn_deg))
         self._ran: Optional[Command] = None      # the command that really moved the car (a replay)
         self._last_t: Optional[float] = None
@@ -122,8 +123,7 @@ class Driver:
         target = self._cm_to_frame(lane.target_cm, w, h)
         far = self._cm_to_frame(lane.far_point_cm, w, h) if lane.confidence != Confidence.LOST else None
         road_bev = self._road_bev(lane)
-        road = RoadView(self._project(road_bev.left, w, h), self._project(road_bev.right, w, h),
-                        road_bev.seen, {}, road_bev.state)
+        road = RoadView(self._project(road_bev.left, w, h), self._project(road_bev.right, w, h))
         return DriveResult(command, center, lane.center_offset, lane.confidence, bev, lane, target,
                            road, road_bev, far, self._cm_to_frame(tip.apex, w, h) if tip is not None else None,
                            self.controller.turned_deg)
@@ -135,7 +135,6 @@ class Driver:
         on the path, also the center line, the steering point and the heading: the car looks at
         the road from the side, and the road runs across the view (run 132636: 58% of the time
         at full lock). Where the rows found nothing there, the lane counts as one edge."""
-        from driver.simple.path import cm_to_bev
         p = self.params
         ahead = path.xy[path.xy[:, 1] > 0]
         if len(ahead) < 2:
@@ -192,11 +191,10 @@ class Driver:
 
     def _road_bev(self, lane: LaneEstimate) -> RoadView:
         """The road this driver believes in, for the overlay only: its center line with half the
-        road's width to each side (the width it measured, or the one it starts with). It has
-        no memory of the road: all of it is this frame's (solid borders)."""
+        road's width to each side (the width it measured, or the one it starts with)."""
         c = np.asarray(lane.center_bev, float)
         if len(c) < 2:
-            return RoadView.empty(lane.confidence.name)
+            return RoadView.empty()
         if lane.road_width_cm is not None:
             width_px = lane.road_width_cm * self.birdseye.px_per_cm
         else:
@@ -212,7 +210,7 @@ class Driver:
         left, right_border = c - half, c + half
         left[:, 1] = np.clip(left[:, 1], *rows)
         right_border[:, 1] = np.clip(right_border[:, 1], *rows)
-        return RoadView(left, right_border, np.ones(len(c), bool), {}, lane.confidence.name)
+        return RoadView(left, right_border)
 
     def _project(self, bev_px: np.ndarray, w: int, h: int) -> np.ndarray:
         """BEV pixels -> pixels of a w x h frame, all of them (the band may reach past the frame)."""

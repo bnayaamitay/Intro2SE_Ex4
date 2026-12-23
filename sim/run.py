@@ -21,7 +21,6 @@ from core.controls import FRAME_HEIGHT, FRAME_WIDTH
 from driver.params import load_params
 from driver.recording import Recorder
 from sim.params import load_sim_params
-from driver.choose import DRIVER_NAMES
 from sim.race import Race, RaceResult
 from sim.track import TRACK_NAMES, load_track
 
@@ -50,7 +49,6 @@ def main(argv=None) -> int:
     ap.add_argument("--seconds", type=float, default=None, help="race length (default 60)")
     ap.add_argument("--record", action="store_true", help="save original video, overlay video and CSV")
     ap.add_argument("--out-dir", default="output", help="where recordings go (default: output)")
-    ap.add_argument("--driver", choices=DRIVER_NAMES, default="classic", help="classic (default) or simple (driver/simple/)")
     args = ap.parse_args(argv)
 
     try:
@@ -66,7 +64,7 @@ def main(argv=None) -> int:
             return _fail(f"--seconds must be a number greater than 0, got {args.seconds}")
         sim = replace(sim, race_seconds=args.seconds)
 
-    race = Race(track, sim, params, seed=args.seed, driver=args.driver)
+    race = Race(track, sim, params, seed=args.seed)
     started = time.perf_counter()
     if args.record:
         stem = f"{track.name.replace(':', '_')}_{args.seed}"

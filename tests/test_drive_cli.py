@@ -36,6 +36,14 @@ def test_bad_params_is_a_clean_error(tmp_path):
     res = run("--video", str(tmp_path / "clip.mp4"), "--params", str(tmp_path / "p.json"))
     assert res.returncode == 2 and "stear_gain" in res.stderr and "Traceback" not in res.stderr
 
+def test_replays_a_recordings_commands(tmp_path):
+    make_video(tmp_path / "clip.mp4", n=3)
+    (tmp_path / "p.json").write_text('{"along_path": true}')
+    (tmp_path / "rec.csv").write_text("time,frame,wheel,speed,center_offset\n0.0,0,60.0,40.0,0.0\n0.05,1,60.0,40.0,0.0\n")
+    args = ["--video", str(tmp_path / "clip.mp4"), "--params", str(tmp_path / "p.json"), "--out-dir", str(tmp_path / "out")]
+    assert drive.main([*args, "--commands", str(tmp_path / "rec.csv")]) == 0
+    assert drive.main([*args, "--commands", str(tmp_path / "none.csv")]) == 2
+
 def test_frame_time_falls_back_to_25_fps(capsys):
     assert drive.frame_time(50, 0) == 2.0
     assert drive.frame_time(50, math.nan) == 2.0

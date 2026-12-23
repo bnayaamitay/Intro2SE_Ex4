@@ -192,11 +192,11 @@ def test_the_put_back_makes_the_driver_forget_its_motion():
     assert seen == [Command.stop()]
 
 
-def test_a_controlled_car_tells_the_simple_driver_what_ran():
+def test_a_controlled_car_tells_the_driver_what_ran():
     """Manual driving in the window: the driver's memory moves by the manual command."""
     from core.controls import Command
     from sim.car import ManualCommand
     from sim.track import load_track
-    race = Race(load_track("oval"), control=lambda result: ManualCommand(55.0, -10.0), driver="simple")
+    race = Race(load_track("oval"), control=lambda result: ManualCommand(55.0, -10.0))
     race.step()
-    assert race.driver.last == Command(55.0, -10.0)
+    assert race.driver._ran == Command(55.0, -10.0)      # taken by the next step

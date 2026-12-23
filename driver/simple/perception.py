@@ -1,6 +1,5 @@
 """
-The road seen as a path along it: the simple driver's stages 1-3, shared with the classic
-driver (#50).
+The road seen as a path along it, in three stages (Params.along_path, #50).
 
 1. typed points on the left edge, the right edge and the dashes (points.py), with the road
    color kept between frames;

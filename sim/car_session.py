@@ -25,8 +25,7 @@ from core.controls import WHEEL_CENTER, Command
 from core.lens import LENS_PATH, Lens, load_lens
 from driver.camera import Mount, car_calibration, save_camera
 from driver.mount import MountCalibration, road_points
-from driver.choose import make_driver
-from driver.driver import DriveResult
+from driver.driver import Driver, DriveResult
 from driver.params import Params
 from driver.recording import BackgroundRecorder, Recorder
 from sim.params import SimParams
@@ -65,7 +64,7 @@ class CarSession:
     menu_items = CAR_MENU_ITEMS
 
     def __init__(self, camera, link, params: Optional[Params] = None, out_dir: str = "output",
-                 record: bool = False, clock: Callable[[], float] = time.monotonic, driver: str = "classic",
+                 record: bool = False, clock: Callable[[], float] = time.monotonic,
                  lens: Optional[Lens] = None):
         self.camera, self.link = camera, link
         self.lens = lens                    # the measured lens (None: a pinhole, as before)
@@ -73,7 +72,6 @@ class CarSession:
         self._notice: Optional[str] = None
         self._notice_until = 0.0
         self.params = params or Params()
-        self.driver_name = driver          # classic or simple (driver/choose.py)
         self.out_dir = out_dir
         self._clock = clock
         self.mode = "manual"
@@ -85,7 +83,7 @@ class CarSession:
         self._reset()
 
     def _reset(self) -> None:
-        self.driver = make_driver(self.driver_name, self.params, "car")
+        self.driver = Driver(self.params, "car")
         self.driver.set_calibration(car_calibration(self.mount, self.lens))
         self.manual = ManualControl(SimParams())
         self.last: Optional[CarStep] = None
@@ -167,9 +165,7 @@ class CarSession:
             if self.speed_lock is not None and self.wanted.speed > 0:
                 self.wanted = Command(self.wanted.wheel, self.speed_lock)
         self.link.send(self.wanted)
-        ran = getattr(self.driver, "ran", None)      # the simple driver moves its memory by what really ran
-        if ran is not None:
-            ran(self.wanted)
+        self.driver.ran(self.wanted)                 # its memory of the path moves by what really ran
         if step is not None and self.recording:
             self._record(step)
         return step

@@ -253,11 +253,10 @@ def _lens():
 
 
 def test_the_car_session_builds_the_car_calibration_with_the_lens():
-    for name in ("classic", "simple"):
-        s = CarSession(FakeCamera(), FakeLink(), driver=name, lens=_lens())
-        assert s.driver.birdseye.lens is not None and s.driver.birdseye.lens.size == (640, 360)
-        s.handle(Action.RESTART)
-        assert s.driver.birdseye.lens is not None
+    s = CarSession(FakeCamera(), FakeLink(), lens=_lens())
+    assert s.driver.birdseye.lens is not None and s.driver.birdseye.lens.size == (640, 360)
+    s.handle(Action.RESTART)
+    assert s.driver.birdseye.lens is not None
 
 
 def test_without_a_lens_the_session_drives_as_today():
@@ -314,7 +313,7 @@ def test_c_calibrates_and_rebuilds_the_drivers_view():
     from tests.test_mount import road_frame
     now = [0.0]
     cam, link = FakeCamera(), FakeLink()
-    s = CarSession(cam, link, clock=lambda: now[0], driver="simple")
+    s = CarSession(cam, link, clock=lambda: now[0])
     before = s.driver.birdseye
     _calibrate(s, cam, now, road_frame(Mount(horizon_row=206.0)))
     assert s.notice.startswith("Calibrated: pitch +")
@@ -325,25 +324,11 @@ def test_c_calibrates_and_rebuilds_the_drivers_view():
     assert abs(s.mount.horizon_row - 206.0) < 1.0          # a restart keeps the mount
 
 
-def test_c_calibrates_with_the_classic_driver_too():
-    from driver.camera import Mount
-    from tests.test_mount import road_frame
-    now = [0.0]
-    cam, link = FakeCamera(), FakeLink()
-    s = CarSession(cam, link, clock=lambda: now[0], driver="classic")
-    before = s.driver.birdseye
-    _calibrate(s, cam, now, road_frame(Mount(horizon_row=206.0)))
-    assert s.notice.startswith("Calibrated: pitch +")
-    assert abs(s.mount.horizon_row - 206.0) < 1.0
-    assert s.driver.birdseye is not before
-    assert all(c == Command.stop() for c in link.sent)
-
-
 def test_c_while_driving_is_refused_and_does_not_move_the_car():
     from tests.test_mount import road_frame
     now = [0.0]
     cam, link = FakeCamera(), FakeLink()
-    s = CarSession(cam, link, clock=lambda: now[0], driver="simple")
+    s = CarSession(cam, link, clock=lambda: now[0])
     feed(cam, now, 0, road_frame())
     s.handle(Action.TOGGLE_MODE)                       # auto
     s.tick(Held())
@@ -357,7 +342,7 @@ def test_the_car_stays_stopped_while_calibrating():
     from tests.test_mount import road_frame
     now = [0.0]
     cam, link = FakeCamera(), FakeLink()
-    s = CarSession(cam, link, clock=lambda: now[0], driver="simple")
+    s = CarSession(cam, link, clock=lambda: now[0])
     feed(cam, now, 0, road_frame())
     s.handle(Action.CALIBRATE)
     now[0] += 0.05
@@ -371,14 +356,14 @@ def test_a_recording_keeps_its_camera_next_to_it(tmp_path):
     from tests.test_mount import road_frame
     now = [0.0]
     cam, link = FakeCamera(), FakeLink()
-    s = CarSession(cam, link, out_dir=str(tmp_path), record=True, clock=lambda: now[0], driver="simple",
+    s = CarSession(cam, link, out_dir=str(tmp_path), record=True, clock=lambda: now[0],
                    lens=_lens())
     feed(cam, now, 0, road_frame())
     s.tick(Held())
     path = next(tmp_path.glob("car_*_camera.json"))
     mount, lens = load_camera(path)
     assert mount.horizon_row == 199.0 and lens is not None
-    s2 = CarSession(cam, link, out_dir=str(tmp_path / "b"), record=True, clock=lambda: now[0], driver="simple")
+    s2 = CarSession(cam, link, out_dir=str(tmp_path / "b"), record=True, clock=lambda: now[0])
     (tmp_path / "b").mkdir()
     feed(cam, now, 1, road_frame())
     s2.tick(Held())
@@ -405,7 +390,7 @@ def test_c_measures_a_full_second_of_frames_taken_after_the_key():
     from core.car_specs import CAMERA_DELAY_S
     now = [0.0]
     cam, link = FakeCamera(), FakeLink()
-    s = CarSession(cam, link, clock=lambda: now[0], driver="simple")
+    s = CarSession(cam, link, clock=lambda: now[0])
     _still_road(s, cam, now, 0.2, start_index=0)
     s.handle(Action.CALIBRATE)
     pressed = now[0]
@@ -419,7 +404,7 @@ def test_c_measures_a_full_second_of_frames_taken_after_the_key():
 def test_c_without_video_is_refused():
     now = [0.0]
     cam, link = FakeCamera(), FakeLink()
-    s = CarSession(cam, link, clock=lambda: now[0], driver="simple")
+    s = CarSession(cam, link, clock=lambda: now[0])
     s.handle(Action.CALIBRATE)
     assert "video" in s.notice
     _still_road(s, cam, now, 2.0)
@@ -429,7 +414,7 @@ def test_c_without_video_is_refused():
 def test_c_ends_when_the_video_stops():
     now = [0.0]
     cam, link = FakeCamera(), FakeLink()
-    s = CarSession(cam, link, clock=lambda: now[0], driver="simple")
+    s = CarSession(cam, link, clock=lambda: now[0])
     _still_road(s, cam, now, 0.2, start_index=0)
     s.handle(Action.CALIBRATE)
     _still_road(s, cam, now, 0.5)

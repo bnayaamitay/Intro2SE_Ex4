@@ -8,9 +8,9 @@ import pytest
 from core import car_specs
 from driver.birdseye import BirdsEye
 from driver.camera import Mount, car_calibration
-from driver.mount import MountCalibration, line_core, vanishing_point
+from driver.mount import MountCalibration, line_core, road_points, vanishing_point
 from driver.params import Params
-from driver.simple.driver import SimpleDriver
+from driver.simple.points import DASH
 from tests.synth import STYLES, make_bev, render_frame
 
 P = Params()
@@ -26,16 +26,14 @@ def road_frame(mount=Mount(), width_cm=12.0, **kw):
 
 
 def measure(frames, seconds=1.0, dt=0.05, all_dashes=False):
-    """Drive the simple driver (default calibration) on the frames, feeding each frame's points.
-    all_dashes: every point labelled a dash, as stage 1 does on the real mat at times."""
+    """Feed each frame's points, seen through the default calibration, as the car session does.
+    all_dashes: every point labelled a dash, as the points are on the real mat at times."""
     from dataclasses import replace
-    from driver.simple.points import DASH
-    d = SimpleDriver(P, "car")
-    cal = MountCalibration(d.birdseye, P)
+    be = BirdsEye(P, P.calibration("car"))
+    cal = MountCalibration(be, P)
     t = 0.0
     for img in frames:
-        d.step(img, t)
-        pts = d.last_points
+        pts = road_points(img, be, P)
         if all_dashes:
             pts = replace(pts, kind=np.full_like(pts.kind, DASH))
         cal.add(pts, t)
@@ -101,10 +99,9 @@ def test_a_road_too_wide_after_calibration_is_refused():
 
 
 def test_not_done_before_its_second():
-    d = SimpleDriver(P, "car")
-    cal = MountCalibration(d.birdseye, P)
-    d.step(road_frame(), 0.0)
-    cal.add(d.last_points, 0.0)
+    be = BirdsEye(P, P.calibration("car"))
+    cal = MountCalibration(be, P)
+    cal.add(road_points(road_frame(), be, P), 0.0)
     assert not cal.done(0.5) and cal.done(1.0)
 
 

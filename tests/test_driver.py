@@ -79,7 +79,7 @@ def test_reverse_cannot_be_switched_off():
         Driver(P, can_reverse=False)
 
 
-# --- the road the classic driver believes in (drawn like the simple driver's) -----------------
+# --- the road the driver believes in ----------------------------------------------------------
 
 _R = 50.0
 _ROADS = {
@@ -88,7 +88,7 @@ _ROADS = {
     "left": dict(center_cm=lambda f: -(_R - math.sqrt(max(_R * _R - (f - 8) ** 2, 0)))),
     "offset": dict(center_cm=lambda f: 4.0),
 }
-# the classic driver's commands on these roads before it gave its road to the overlay (2026-12-16):
+# the driver's commands on these roads before it gave its road to the overlay (2026-12-16):
 # drawing the road must not change the driving
 _COMMANDS = {
     "straight": [50.0] * 8,
@@ -108,25 +108,25 @@ def test_the_road_drawing_does_not_change_the_commands(name):
     assert [c.speed for c in cmds] == [3.0 * (i + 1) for i in range(8)]
 
 
-def test_the_classic_driver_gives_the_road_it_believes_in():
+def test_the_driver_gives_the_road_it_believes_in():
     d = Driver(P)
     r = drive(d, frame(width_cm=30.0))
     road, bev = r.road, r.road_bev
     assert road is not None and bev is not None
-    assert road.state == r.confidence.name == "BOTH_EDGES"
-    assert len(road.left) == len(road.right) == len(road.seen) >= 2 and road.seen.all()
+    assert r.confidence.name == "BOTH_EDGES"
+    assert len(road.left) == len(road.right) >= 2
     assert (road.left[:, 0] < road.right[:, 0]).all()
     ppc, mid = d.birdseye.px_per_cm, d.birdseye.width_px / 2
     assert (bev.left[:, 0] - mid) / ppc == pytest.approx(np.full(len(bev.left), -15.0), abs=2.0)
     assert (bev.right[:, 0] - mid) / ppc == pytest.approx(np.full(len(bev.right), 15.0), abs=2.0)
 
 
-def test_the_classic_driver_with_no_road_gives_an_empty_road():
+def test_the_driver_with_no_road_gives_an_empty_road():
     r = drive(Driver(P), np.zeros((360, 640, 3), np.uint8))
-    assert r.road is not None and len(r.road.left) == 0 and r.road.state == "LOST"
+    assert r.road is not None and len(r.road.left) == 0
 
 
-def test_the_classic_drivers_road_is_drawn_as_a_band():
+def test_the_drivers_road_is_drawn_as_a_band():
     from dataclasses import replace
     from driver.overlay import draw_center
     img = frame()

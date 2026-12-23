@@ -26,8 +26,7 @@ from typing import Callable, Dict, List, Optional, Union
 import numpy as np
 
 from core.controls import Command
-from driver.choose import make_driver
-from driver.driver import DriveResult
+from driver.driver import Driver, DriveResult
 from driver.lane import Confidence
 from driver.params import Params
 from driver.recording import Recorder
@@ -76,8 +75,7 @@ class RaceResult:
 class Race:
     def __init__(self, track: Track, sim: Optional[SimParams] = None, params: Optional[Params] = None,
                  seed: int = 0, mode: str = "headless",
-                 control: Optional[Callable[[DriveResult], Union[Command, ManualCommand]]] = None,
-                 driver: str = "classic"):
+                 control: Optional[Callable[[DriveResult], Union[Command, ManualCommand]]] = None):
         if mode not in ("headless", "marshal"):
             raise ValueError(f"mode must be 'headless' or 'marshal', got {mode!r}")
         self.track = track
@@ -89,7 +87,7 @@ class Race:
         self.camera = Camera(self.sim, render_texture(track, self.sim.texture_px_per_cm, seed), rng)
         x, y, h = track.pose_at(track.start_cm)
         self.car = Car(self.sim, CarState(x, y, h), rng)
-        self.driver = make_driver(driver, self.params, DRIVER_CAMERA)
+        self.driver = Driver(self.params, DRIVER_CAMERA)
 
         self.index = 0
         self._frames: deque = deque()
@@ -228,9 +226,8 @@ class Race:
         if result.center_offset is not None:
             self._offsets.append(abs(result.center_offset))
         wanted = self.control(result) if self.control is not None else result.command
-        ran = getattr(self.driver, "ran", None)
-        if self.control is not None and ran is not None:      # the simple driver's memory moves by it
-            ran(Command(wanted.wheel, wanted.speed))
+        if self.control is not None:                 # the driver's memory of the path moves by it
+            self.driver.ran(Command(wanted.wheel, wanted.speed))
         self._commands.append(wanted)
         applied = self._commands.popleft()
 

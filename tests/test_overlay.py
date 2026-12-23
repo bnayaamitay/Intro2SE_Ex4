@@ -58,18 +58,14 @@ def test_draw_center_scales_x_and_y_apart():
     assert near(out, (58, 54, 216), tol=20)[375, 660]      # the dot at (330 x 2, 250 x 1.5)
 
 
-# --- the road view (the simple driver) ------------------------------------------------
+# --- the road view ----------------------------------------------------------------------
 
-def _road(seen_above=None, points=None):
+def _road():
     from driver.road_view import RoadView
     rows = np.arange(350.0, 199.0, -10.0)
     left = np.stack([np.full(len(rows), 200.0), rows], axis=1)
     right = np.stack([np.full(len(rows), 440.0), rows], axis=1)
-    seen = np.ones(len(rows), bool) if seen_above is None else rows >= seen_above
-    none = np.zeros((0, 2))
-    pts = {"left": none, "right": none, "dash": none}
-    pts.update(points or {})
-    return RoadView(left, right, seen, pts, "SEEN" if seen.all() else "MEMORY")
+    return RoadView(left, right)
 
 
 def _with_road(view):
@@ -84,12 +80,6 @@ def test_road_band_tints_between_the_borders():
     assert (out[300, 100] == 0).all()
 
 
-def test_band_has_one_color_seen_or_memory():
-    seen = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(_road()))
-    memory = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(_road(seen_above=400)))
-    assert np.abs(seen[300, 320].astype(int) - memory[300, 320].astype(int)).max() <= 10
-
-
 def test_band_fades_toward_the_far_end():
     out = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(_road()))
     assert out[340, 320].astype(int).sum() > out[210, 320].astype(int).sum() > 0
@@ -100,28 +90,9 @@ def _border_share(out):
     return near(out, BORDER, tol=60)[205:346, 198:203].any(axis=1).mean()
 
 
-def test_seen_border_is_solid():
+def test_the_borders_are_solid():
     out = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(_road()))
     assert _border_share(out) > 0.9
-
-
-def test_memory_border_is_dashed():
-    out = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(_road(seen_above=400)))
-    assert 0.3 < _border_share(out) < 0.8
-
-
-def test_draw_center_has_no_line_points():
-    from driver.overlay import DASH_POINT
-    view = _road(points={"dash": np.array([[320.0, 280.0]])})
-    out = draw_center(np.zeros((360, 640, 3), np.uint8), _with_road(view))
-    assert not near(out, DASH_POINT, tol=30)[275:286, 315:326].any()
-
-
-def test_points_are_drawn_in_their_colors():
-    from driver.overlay import DASH_POINT, draw_road
-    out = np.zeros((360, 640, 3), np.uint8)
-    draw_road(out, _road(points={"dash": np.array([[320.0, 280.0]])}), points=True)
-    assert near(out, DASH_POINT, tol=30)[280, 320]
 
 
 def test_yellow_center_line_stays():
@@ -140,7 +111,6 @@ def test_no_road_view_draws_as_before():
 
 def test_state_text():
     from driver.overlay import state_text
-    assert state_text(_with_road(_road(seen_above=260))) == "MEMORY"
     assert state_text(result()) == "DASHES"
 
 
@@ -153,10 +123,10 @@ def test_state_text_shows_a_turns_angle():
 
 
 def test_draw_shows_the_state():
+    from dataclasses import replace
     frame = np.zeros((360, 640, 3), np.uint8)
-    a = draw(frame, _with_road(_road()))
-    b = draw(frame, _with_road(_road(seen_above=260)))
-    assert (a[300:, 500:] != b[300:, 500:]).any()       # SEEN vs MEMORY in the text corner
+    a, b = draw(frame, result()), draw(frame, replace(result(), confidence=Confidence.LOST))
+    assert (a[300:, 500:] != b[300:, 500:]).any()       # DASHES vs LOST in the text corner
 
 
 def test_draw_debug_draws_the_bev_road():
@@ -174,8 +144,7 @@ def test_road_drawing_is_cheap_at_window_size():
     from driver.road_view import RoadView
     rows = np.linspace(1079.0, 480.0, 22)                # about a real road on the window
     view = RoadView(np.stack([np.linspace(300, 900, 22), rows], axis=1),
-                    np.stack([np.linspace(1600, 1000, 22), rows], axis=1),
-                    np.arange(22) < 18, {}, "SEEN")
+                    np.stack([np.linspace(1600, 1000, 22), rows], axis=1))
     r = _with_road(view)
     frame = np.full((1080, 1920, 3), 120, np.uint8)
     draw_center(frame, r)

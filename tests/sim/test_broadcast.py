@@ -314,14 +314,10 @@ def test_b_key_is_push():
 
 
 def test_top_chip_shows_the_drivers_state():
-    from dataclasses import replace
-    from driver.road_view import RoadView
     from sim.broadcast import _top_texts
     s = Session(sim=SimParams(effects=False, race_seconds=20.0))
     s.tick(Held())
-    assert _top_texts(s)[-1] == s.last.result.confidence.name      # the old driver: its confidence
-    s.last = replace(s.last, result=replace(s.last.result, road=RoadView.empty("MEMORY")))
-    assert _top_texts(s)[-1] == "MEMORY"
+    assert _top_texts(s)[-1] == s.last.result.confidence.name
 
 
 def test_two_digits_typed_quickly_lock_that_speed():

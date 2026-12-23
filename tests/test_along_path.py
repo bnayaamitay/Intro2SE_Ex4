@@ -77,6 +77,20 @@ def test_forget_motion_clears_the_path_memory():
     assert d.path_finder.surface is None
 
 
+def test_ran_moves_the_path_memory_by_the_given_command():
+    """A replay (and the car session) tells the driver the command that really moved the car since the
+    last frame: standing, the remembered road stays; driving, it comes nearer."""
+    img, blank = frame(straight_chain()), np.full((360, 640, 3), 40, np.uint8)
+    far = []
+    for cmd in (Command(50, 0), Command(50, 20)):
+        d = Driver(ON, "car")
+        drive(d, img)
+        d.ran(cmd)
+        d.step(blank, 8 * DT + 0.2)
+        far.append(d.path_finder.memory.carried()[0][:, 1].max())
+    assert far[1] < far[0] - 3.0
+
+
 # --- just out of a corner turn, one edge: the path steers ---------------------------------
 
 class _StraightPath:

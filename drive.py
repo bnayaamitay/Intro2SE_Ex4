@@ -2,7 +2,7 @@
 Run the driver on a video and save what it decided.
 
     python drive.py --video path/to/video.mp4
-    python drive.py --driver simple --video output/car_X_original.mp4 --commands output/car_X.csv
+    python drive.py --video output/car_X_original.mp4 --params params/classic_out30.json --commands output/car_X.csv
 
 Writes, into output/:
     <name>_overlay.mp4   the video with the lane center in yellow and Wheel / Speed
@@ -22,7 +22,7 @@ from pathlib import Path
 
 import cv2
 
-from driver.choose import DRIVER_NAMES, make_driver
+from driver.driver import Driver
 from driver.lane import Confidence
 from driver.overlay import draw_debug
 from driver.params import load_params
@@ -54,13 +54,11 @@ def run(args: argparse.Namespace) -> int:
         return _fail(f"video not found: {video}")
     try:
         params = load_params(args.params)
-        driver = make_driver(args.driver, params, args.camera)
+        driver = Driver(params, args.camera)
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         return _fail(f"bad parameters: {exc}")
     commands = None
     if args.commands is not None:
-        if args.driver != "simple":
-            return _fail("--commands needs --driver simple (it moves the simple driver's memory)")
         try:
             commands = read_commands(args.commands)
         except (OSError, ValueError, KeyError) as exc:
@@ -127,10 +125,8 @@ def main(argv=None) -> int:
     parser.add_argument("--out-dir", default="output", help="where to write the outputs (default: output)")
     parser.add_argument("--show", action="store_true", help="show the overlay live (ESC stops)")
     parser.add_argument("--debug", action="store_true", help="also write the bird's-eye debug video")
-    parser.add_argument("--driver", choices=DRIVER_NAMES, default="classic",
-                        help="classic (default) or simple (driver/simple/)")
     parser.add_argument("--commands", default=None,
-                        help="a recorded run's CSV: the simple driver's memory moves by its commands")
+                        help="a recorded run's CSV: the memory of the path (along_path) moves by its commands")
     return run(parser.parse_args(argv))
 
 
