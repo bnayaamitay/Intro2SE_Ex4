@@ -123,6 +123,7 @@ class Controller:
         self._seen_side = 0         # the side of the last corner seen with one, and when
         self._seen_side_t = 0.0
         self._side_votes: Deque[Tuple[float, int]] = deque()   # (t, side) of the corners seen lately
+        self._far_votes: Deque[Tuple[float, int]] = deque()    # ...and of the far point
         self._uturn_turn = False    # this corner turn began with an island's tip of its side ahead
         self._turned = 0.0          # degrees this corner turn has turned toward its side (turn_by_angle)
         self._turn_frames = self._turn_missing = 0   # its frames since the start, and those the commands filled
@@ -200,6 +201,7 @@ class Controller:
         self._yaw_in = None
         self._seen_side, self._seen_side_t, self._corner_near_t = 0, 0.0, None
         self._side_votes.clear()
+        self._far_votes.clear()
         self._line_side_t = -math.inf
         self._exit_shift, self._next_side, self._far_side = 0.0, 0, 0
         self._doubting, self._trusted = False, 0
@@ -536,9 +538,11 @@ class Controller:
         p = self.p
         if self.corner_since is None:
             if lane.far_point_cm is not None and abs(lane.far_side_cm) >= p.far_bend_full_cm:
-                self._far_side, self._far_side_t = (1 if lane.far_side_cm > 0 else -1), t
-            if lane.corner_cm is not None and lane.corner_side != 0:
-                self._seen_side, self._seen_side_t = self._vote_side(lane.corner_side, t), t
+                self._far_side = self._vote_side(self._far_votes, 1 if lane.far_side_cm > 0 else -1, t)
+                self._far_side_t = t
+            if (lane.corner_cm is not None and lane.corner_side != 0
+                    and not 0 < p.corner_side_max_cm < lane.corner_cm):
+                self._seen_side, self._seen_side_t = self._vote_side(self._side_votes, lane.corner_side, t), t
                 self._line_side_t = t
             elif (lane.corner_cm is not None and p.uturn_cue and lane.uturn_side != 0
                   and t - self._line_side_t > p.corner_side_keep_s):
@@ -565,6 +569,7 @@ class Controller:
             self._next_side = 0
             self._uturn_turn = p.uturn_cue and lane.uturn_side == side
             self._side_votes.clear()
+            self._far_votes.clear()
             self._line_side_t = -math.inf
             self._doubting, self._trusted = False, 0   # our own turn: no push check, so no doubt either
         else:
@@ -597,18 +602,18 @@ class Controller:
         wheel = float(WHEEL_CENTER + self.corner_side * (WHEEL_MAX - WHEEL_CENTER))
         return Command(wheel=wheel, speed=min(p.corner_speed, p.speed_max))
 
-    def _vote_side(self, side: int, t: float) -> int:
-        """The corner's side: this frame's, or with corner_side_votes the side most of the frames
-        within corner_side_keep_s saw (a tie: this frame's). On run 152404 a right corner was
-        seen for 0.9 s; at the turn the car turned left at full lock off the board, so one frame
-        must have read the side as left (the replay does not show which)."""
+    def _vote_side(self, votes: Deque[Tuple[float, int]], side: int, t: float) -> int:
+        """The corner's side, or the far point's: this frame's, or with corner_side_votes the side
+        most of the frames within corner_side_keep_s saw (a tie: this frame's). On run 152404 a
+        right corner was seen for 0.9 s; at the turn the car turned left at full lock off the
+        board, so one frame must have read the side as left (the replay does not show which)."""
         if not self.p.corner_side_votes:
             return side
         keep = self.p.corner_side_keep_s
-        self._side_votes.append((t, side))
-        while self._side_votes and t - self._side_votes[0][0] > keep:
-            self._side_votes.popleft()
-        total = sum(s for _, s in self._side_votes)
+        votes.append((t, side))
+        while votes and t - votes[0][0] > keep:
+            votes.popleft()
+        total = sum(s for _, s in votes)
         return side if total == 0 else (1 if total > 0 else -1)
 
     def _right_corner_ahead(self, lane: LaneEstimate, t: float) -> bool:

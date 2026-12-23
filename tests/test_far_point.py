@@ -69,7 +69,7 @@ def test_lane_finder_straight_road_has_no_side():
 # --- the outside line, early -------------------------------------------------------------
 
 from core.car_specs import CAR_WIDTH_CM
-from core.controls import WHEEL_CENTER
+from core.controls import WHEEL_CENTER, Command
 from driver.controller import Controller
 from driver.lane import Confidence, LaneEstimate
 
@@ -361,6 +361,18 @@ def test_votes_follow_a_side_that_lasts():
     assert c.in_corner and c.corner_side == -1
 
 
+@pytest.mark.parametrize("max_cm, side", [(26.0, -1), (0.0, 1)])
+def test_a_line_too_far_ahead_names_no_side(max_cm, side):
+    # run 20261223_230502 replayed with the camera's measured angle, 51.4-51.8 s: the rays hit the
+    # floor behind the mat 33-35 cm ahead, on the right, and its votes outweighed the left corner's
+    # own line 1.4 s later
+    p = traced_params(corner=True, corner_side_votes=True, corner_side_max_cm=max_cm)
+    c = Controller(p)
+    run(c, [lane(0.0, corner_cm=33.0, corner_side=1, p=p)] * 12, t0=0.0)
+    run(c, [lane(0.0, corner_cm=p.corner_turn_cm - 1.0, corner_side=-1, p=p)], t0=0.5)
+    assert c.in_corner and c.corner_side == side
+
+
 # --- out of a corner turn, the car stays on the side it came out on ----------------------
 
 def _exit_left_corner(p, x_cm, seconds):
@@ -446,6 +458,41 @@ def test_an_old_far_side_does_not_count():
     run(c, [lane(0.0)] * 2, t0=0.5)
     run(c, [lane(0.0, corner_cm=p.corner_turn_cm - 1.0, corner_side=0)] * 2, t0=0.5 + p.corner_side_keep_s + 0.5)
     assert c.corner_since is None
+
+
+def test_one_odd_frame_does_not_flip_the_far_points_side():
+    # run 20261222_193052 with the broken lines mended: the far point lay 6-10 cm to the left for a
+    # second, then 9 cm to the right in one frame (59.7 s); 0.8 s later the left corner's line across
+    # showed no side, and the car would have turned right
+    p = traced_params(far_point=True, corner=True, corner_side_from_far=True, corner_side_votes=True)
+    c = Controller(p)
+    run(c, [lane(-10.0)] * 10 + [lane(10.0)], t0=0.0)
+    run(c, [lane(0.0, corner_cm=p.corner_turn_cm - 1.0, corner_side=0)] * 2, t0=0.5)
+    assert c.corner_since is not None and c.corner_side == -1
+
+
+def test_the_far_point_before_a_turn_does_not_vote_after_it():
+    # a short turn (0.6 s) to the right; the frames before it, within corner_side_keep_s, say
+    # nothing of the next corner, which the few frames since show to the left
+    p = traced_params(far_point=True, corner=True, corner_side_from_far=True, corner_side_votes=True,
+                      corner_max_s=0.5, corner_rest_s=0.0)
+    c = Controller(p)
+    run(c, [lane(10.0)] * 10 + [lane(10.0, corner_cm=p.corner_turn_cm - 1.0, corner_side=1)] * 2, t0=0.0)
+    assert c.corner_side == 1
+    run(c, [lane(0.0)] * 2, t0=1.2)                                                 # the turn ends
+    assert c.corner_since is None
+    run(c, [lane(-10.0)] * 4, t0=1.3)
+    run(c, [lane(0.0, corner_cm=p.corner_turn_cm - 1.0, corner_side=0)] * 2, t0=1.5)
+    assert c.corner_since is not None and c.corner_side == -1
+
+
+def test_a_put_back_forgets_the_far_points_votes():
+    p = traced_params(far_point=True, corner=True, corner_side_from_far=True, corner_side_votes=True)
+    c = Controller(p)
+    run(c, [lane(10.0)] * 10, t0=0.0)
+    c.forget_motion(Command.stop())
+    run(c, [lane(-10.0)] * 4 + [lane(0.0, corner_cm=p.corner_turn_cm - 1.0, corner_side=0)] * 2, t0=0.5)
+    assert c.corner_since is not None and c.corner_side == -1
 
 
 def test_a_line_that_shows_its_side_outweighs_the_far_point():
