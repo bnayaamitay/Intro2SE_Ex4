@@ -127,3 +127,16 @@ def test_reset_forgets_the_last_frame(camera):
     yaw.update(room_frame(room, 0.0, rays), 0.07)
     yaw.reset()
     assert yaw.update(room_frame(room, 3.0, rays), 0.07) is None
+
+
+def test_the_band_kept_for_the_next_frame_is_not_windowed(camera):
+    """cv2.phaseCorrelate windows its inputs in place when the band needs no padding (0.28 deg a
+    pixel: 250 x 72); the band kept for the next match must stay as it was."""
+    cal, rays, room = camera
+    yaw = CameraYaw(cal, deg_px=0.28)
+    yaw.update(room_frame(room, 0.0, rays), 0.07)
+    frame = room_frame(room, 1.0, rays)
+    yaw.update(frame, 0.07)
+    fresh = CameraYaw(cal, deg_px=0.28)
+    fresh.update(frame, 0.07)                    # a first frame: kept, no match
+    assert np.array_equal(yaw._prev, fresh._prev)

@@ -9,8 +9,10 @@ between two frames' bands finds that shift to a fraction of a pixel.
 
 Checked on the car's recordings (2026-12-22/23, a scratch tool at the full 1280x720 frame and
 0.1 deg a pixel): 0.0 deg while the car stands; over a full lap of run 161323, from one R81 full
-lock to the next, +369.5 deg against 360 (2.6 %), 1451 frames with no weak one; the full locks of
-232852 read R81 73, R176 162, L95 82, L90 89, R173 162 deg. See
+lock to the next, +369.5 deg, 1451 frames with no weak one (the lane's heading at the lap's ends
+puts the true lap at about 362 deg: the lens, 3.9 cm ahead of the rear axle, moves sideways as the
+car turns, so near objects slide more); the full locks of 232852 read R81 73, R176 162, L95 82,
+L90 89, R173 162 deg. See
 docs/superpowers/specs/2026-12-23-turn-by-angle-design.md.
 """
 
@@ -117,7 +119,9 @@ class CameraYaw:
         prev, self._prev = self._prev, band
         if prev is None or (dt is not None and dt > self.max_gap_s):
             return None
-        (dx, _), response = cv2.phaseCorrelate(prev, band, self._window)
+        # a copy: phaseCorrelate windows its inputs in place when the band needs no padding
+        # (0.28 deg a pixel), and this band is the next frame's match
+        (dx, _), response = cv2.phaseCorrelate(prev, band.copy(), self._window)
         self.response = float(response)
         yaw = -dx * self.deg_px                  # the room slides left when the car turns right
         if not (response >= self.min_response and math.isfinite(yaw)):    # NaN fails too
