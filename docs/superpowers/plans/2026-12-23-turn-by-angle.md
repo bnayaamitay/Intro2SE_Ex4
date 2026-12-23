@@ -37,3 +37,8 @@ The new tests go in `tests/test_camera_yaw.py` (the measurement) and `tests/test
    - Set `turn_by_angle` and `corner_max_s` 15 s in `params/classic_out30.json`.
    - The related suites; a short `real_mat` race (the simulator's room turns with the car).
    - Then a fresh review, and the user drives.
+8. **After the code review.** A U-turn's one-edge end needs the road on its inner side
+   (`uturn_done_inner`, on in classic_out30: 161323's first U-turn ended at 155 deg with the
+   road 3.1 cm outward); the band kept for the next frame is a copy (`phaseCorrelate` windows its
+   inputs in place when no padding is needed); the simulator never draws the same noise picture
+   twice in a row (the yaw locked onto it).

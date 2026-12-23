@@ -120,10 +120,20 @@ yaw near 0, as at the end of 232852); classic_out30 raises it to 15 s, so that t
 the slowest U-turn rate seen, 13.3 deg/s, reaches 195 deg at 14.7 s. With `turn_by_angle` off,
 nothing changes.
 
+A U-turn ends on one edge only with the road on its inner side (`uturn_done_inner`, on in
+classic_out30): its steering point between 0 and `corner_done_cm` toward the turn, where a turn
+may otherwise end with it up to `corner_done_cm` outward. In run 161323 the first U-turn showed
+one edge at 155 deg, read on the wrong side of the road: the steering point 3.1 cm to the outer
+side, the heading 22.8 deg. Ended there, the car would have steered outward for about 1.4 s, the
+way run 155009 left the mat; held, the turn ends on both edges at 186.7 deg, as the time gates
+ended it. The good one-edge ends of six U-turns (223430, 204554, 231518, 232852) had the point
+0.6-3.5 cm to the inner side. Ends on both edges keep their outward tolerance.
+
 The gates were checked against replays of 10 runs (2026-12-22/23) in which each recorded full
-lock was judged frame by frame: at 6.05 % the angle gates decide almost as the time gates did,
-except that 161323's first U-turn ends at its real end (159 deg, 7.8 s) instead of overturning to
-188, and the second U-turns that needed more lock (232852) are no longer cut by the 12 s cap.
+lock was judged frame by frame: at 6.05 % the angle gates decide almost as the time gates did.
+The second U-turns that needed more lock (232852) are no longer cut by the 12 s cap, and a first
+U-turn whose island tip was missed (204554) no longer ends at about 75 deg but turns on to the
+150 deg cap.
 
 ### The overlay
 
@@ -138,7 +148,8 @@ videos then show what the turn measured when it ended.
   below the horizon does not move it; a frame 2 ms after the last still reads its turn; a frame
   after a 0.6 s gap, a NaN match and an implausible turn give None; the band lies inside the frame.
 - The controller: in a U-turn, one edge straight ahead does not end the turn before 150 deg,
-  whatever the time, and does after it; a normal turn after 60 deg, a right one after its own
+  whatever the time, and does after it, but only with the road on its inner side; a normal turn
+  after 60 deg, a right one after its own
   angle; the outer side in a U-turn only from 150 deg; the caps at 150 and 195 deg; a frame
   without a camera yaw adds the turn's camera rate, or the last turn's to that side, else the
   commands' yaw; a turn the camera mostly missed is judged by the seconds; with `turn_by_angle`
@@ -153,7 +164,8 @@ videos then show what the turn measured when it ended.
   validation runs had the user there; the response gate and the plausibility cap drop frames
   that disagree, and the commands fill them in.
 - Near objects slide more than far ones while the car drives forward (parallax). The band starts
-  above the horizon and the car moves at most about 1 cm a frame; the full-lap check reads 2.6 %.
+  above the horizon and the car moves at most about 1 cm a frame; a full lap over-reads about
+  3.4 % (the lens sits 3.9 cm ahead of the rear axle), and the gates are set in these degrees.
 - The synthetic test frames show a plain gray room: there the commands' yaw stands in, as in any
   frame without a camera yaw.
 - A U-turn whose island tip was missed is judged as a plain right turn; `corner_done_one_edge_right_deg`

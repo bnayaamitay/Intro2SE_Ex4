@@ -170,6 +170,11 @@ class Params:
                                              # one-edge views reached 110-112 deg (single frames 144-146),
                                              # its real end showed from 153-159 deg
     corner_done_out_deg: float = 65.0        # ...corner_done_out_s (a U-turn: not before uturn_done_one_edge_deg)
+    uturn_done_inner: bool = False           # on/off: a U-turn ends on one edge only with its steering point
+                                             # on the inner side (0..corner_done_cm). Run 161323, 23.4 s: at
+                                             # 155 deg one edge read on the wrong side put the road 3.1 cm
+                                             # outward; held, the turn ended on both edges at 187 deg as the
+                                             # real run did. Good ends: 0.6-3.5 cm inward (6 U-turns)
     corner_max_deg: float = 150.0            # a corner turn ends past this angle (0 = no cap; corner_max_s
                                              # still holds): a corner is ~90 deg, past 150 the lock heads back
     uturn_max_deg: float = 195.0             # ...a U-turn past this one (0 = corner_max_deg): 173-176 deg;

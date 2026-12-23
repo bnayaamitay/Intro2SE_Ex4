@@ -611,10 +611,13 @@ class Controller:
                 if abs(d) >= p.far_bend_full_cm and (1 if d > 0 else -1) == -self.corner_side:
                     self._next_side, self._next_side_t = -self.corner_side, t
             line_far = lane.corner_cm is None or 0 < p.corner_done_line_cm < lane.corner_cm
+            out = -self._done_out(held, lane.confidence)
+            if p.uturn_done_inner and self._uturn_turn and lane.confidence < p.corner_done_confidence:
+                out = 0.0                              # a U-turn's one-edge end: the road on its inner side
             straight = (lane.confidence != Confidence.LOST and lane.confidence >= self._done_confidence(held) and line_far
                         and lane.heading_deg is not None and abs(lane.heading_deg) <= p.corner_done_deg
                         and lane.target_cm is not None
-                        and -self._done_out(held, lane.confidence) <= self.corner_side * lane.target_cm[0] <= p.corner_done_cm)
+                        and out <= self.corner_side * lane.target_cm[0] <= p.corner_done_cm)
             self._corner_done = self._corner_done + 1 if straight else 0
             if (held > p.corner_max_s or self._past_max_angle()
                     or (held >= p.corner_min_s and self._corner_done >= p.corner_done_frames)):

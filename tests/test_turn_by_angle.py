@@ -97,6 +97,25 @@ def test_in_a_u_turn_the_outer_side_counts_only_past_its_one_edge_angle():
     assert c.corner_since is None
 
 
+def test_a_u_turns_one_edge_end_needs_the_road_on_its_inner_side():
+    # run 161323, 23.4 s: at 155 deg one edge read on the wrong side put the road 3.1 cm to the
+    # U-turn's outer side; held, the turn went on to 187 deg and ended on both edges, as the real
+    # run did. Good one-edge ends of U-turns had the steering point 0.6-3.5 cm to the inner side.
+    p = dataclasses.replace(ANGLE, uturn_done_inner=True)
+    outer = ulane(0, x_cm=-3.1, conf=Confidence.ONE_EDGE, p=p)
+    c = turn(p)
+    t = feed(c, outer, 1.0, 170)                 # 170 deg, the road to the outer side
+    assert c.corner_since is not None
+    feed(c, ulane(0, x_cm=1.0, conf=Confidence.ONE_EDGE, p=p), 1.0, 5, t0=t)
+    assert c.corner_since is None
+    off = turn(ANGLE)                            # without it, as before
+    feed(off, outer, 1.0, 160)
+    assert off.corner_since is None
+    plain = turn(p, tip=False)                   # not a U-turn: as before
+    feed(plain, outer, 1.0, 70)
+    assert plain.corner_since is None
+
+
 @pytest.mark.parametrize("tip, cap", [(False, 150.0), (True, 195.0)])
 def test_a_turn_ends_past_its_angle_cap_whatever_the_lane(tip, cap):
     c = turn(tip=tip)
