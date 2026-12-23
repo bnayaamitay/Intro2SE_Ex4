@@ -1,0 +1,92 @@
+"""The car's yaw from the room above the horizon (driver/yaw.py), on synthetic frames: a
+textured room drawn at known headings through the pinhole and through the car's lens."""
+import numpy as np
+import pytest
+
+from core import car_specs
+from core.lens import load_lens
+from driver.camera import Mount, car_calibration
+from driver.yaw import CameraYaw, camera_model
+from tests.synth import room_frame, room_panorama, room_rays
+
+HORIZON = 193.0          # the mount measured on the car (2026-12-22 recordings: 192.7)
+
+
+@pytest.fixture(scope="module", params=["pinhole", "lens"])
+def camera(request):
+    """(calibration, rays, room) of one camera."""
+    lens = None
+    if request.param == "lens":
+        lens = load_lens()
+        if lens is None:
+            pytest.skip("no measured lens (core/camera_lens.json)")
+    cal = car_calibration(Mount(horizon_row=HORIZON), lens)
+    return cal, room_rays(cal.lens, HORIZON), room_panorama(seed=3)
+
+
+def _yaw(cal, rays, room, a_deg, b_deg, dt=0.07, **frame_kw):
+    """The yaw read between a frame at heading a_deg and one at b_deg."""
+    yaw = CameraYaw(cal)
+    assert yaw.update(room_frame(room, a_deg, rays, noise=2.0, seed=1, **frame_kw), dt) is None
+    return yaw.update(room_frame(room, b_deg, rays, noise=2.0, seed=2, **frame_kw), dt)
+
+
+def test_the_camera_model_is_the_calibrations():
+    """The horizon row is where the A4 sheet's sides meet; without a lens the focal length comes
+    from the sheet's near edge."""
+    K, dist, horizon = camera_model(car_calibration(Mount(horizon_row=HORIZON)))
+    assert horizon == pytest.approx(HORIZON, abs=0.3)
+    assert K[0, 0] == pytest.approx(car_specs.FOCAL_PX, rel=0.01)
+    assert not np.any(dist)
+    lens = load_lens()
+    if lens is not None:
+        cal = car_calibration(Mount(horizon_row=HORIZON), lens)
+        K, dist, horizon = camera_model(cal)
+        assert horizon == pytest.approx(HORIZON, abs=0.3)
+        assert np.allclose(K, cal.lens.K) and np.allclose(dist, cal.lens.dist)
+
+
+@pytest.mark.parametrize("turn", [-5.0, -2.0, -0.5, 0.5, 2.0, 5.0])
+def test_a_turn_reads_its_angle(camera, turn):
+    """+ is a turn to the right: the room slides left."""
+    cal, rays, room = camera
+    assert _yaw(cal, rays, room, 10.0, 10.0 + turn) == pytest.approx(turn, abs=0.2)
+
+
+def test_a_standing_car_has_not_turned(camera):
+    cal, rays, room = camera
+    assert abs(_yaw(cal, rays, room, 200.0, 200.0)) < 0.1
+
+
+def test_the_floor_does_not_count(camera):
+    """Below the horizon the view changes all the time (the road): it must not move the yaw."""
+    cal, rays, room = camera
+    rng = np.random.default_rng(5)
+    yaw = CameraYaw(cal)
+    yaw.update(room_frame(room, 90.0, rays, floor=rng.integers(0, 255, (360, 640)), noise=2.0, seed=1), 0.07)
+    turned = yaw.update(room_frame(room, 91.0, rays, floor=rng.integers(0, 255, (360, 640)), noise=2.0, seed=2),
+                        0.07)
+    assert turned == pytest.approx(1.0, abs=0.2)
+
+
+def test_a_plain_room_gives_no_yaw(camera):
+    """The synthetic road frames (tests/synth.py render_frame) show a plain gray room; with video
+    noise alone the match must not count."""
+    cal, rays, _ = camera
+    plain = np.full((500, 3600), 150, np.uint8)
+    assert _yaw(cal, rays, plain, 0.0, 2.0) is None
+
+
+def test_a_turn_faster_than_the_car_can_is_no_yaw(camera):
+    """8 deg in 0.02 s is 400 deg/s: a mismatch, not the car (its full lock: 10-45 deg/s)."""
+    cal, rays, room = camera
+    assert _yaw(cal, rays, room, 0.0, 8.0, dt=0.02) is None
+    assert _yaw(cal, rays, room, 0.0, 8.0, dt=0.1) == pytest.approx(8.0, abs=0.3)
+
+
+def test_reset_forgets_the_last_frame(camera):
+    cal, rays, room = camera
+    yaw = CameraYaw(cal)
+    yaw.update(room_frame(room, 0.0, rays), 0.07)
+    yaw.reset()
+    assert yaw.update(room_frame(room, 3.0, rays), 0.07) is None

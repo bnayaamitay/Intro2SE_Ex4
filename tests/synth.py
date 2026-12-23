@@ -220,3 +220,57 @@ def make_bev_chain(params, center_xy: np.ndarray, *, width_cm: float = 12.0, lin
             if b > a:
                 cv2.polylines(img, [_to_px(cv, pts[a:b + 1])], False, line, thick)
     return img
+
+
+# --- the room above the horizon (the camera's own yaw, driver/yaw.py) ------------------------
+
+ROOM_TOP_DEG, ROOM_BOTTOM_DEG = 40.0, -10.0     # the panorama's rows: elevation above the horizon
+
+
+def room_panorama(seed: int = 0, deg_px: float = 0.1) -> np.ndarray:
+    """A gray 360-degree room as the camera's upper view sees it: random blocks on a wall.
+    Columns are azimuth (deg_px each, from 0 deg), rows elevation from ROOM_TOP_DEG down to
+    ROOM_BOTTOM_DEG."""
+    rng = np.random.default_rng(seed)
+    w, h = int(round(360 / deg_px)), int(round((ROOM_TOP_DEG - ROOM_BOTTOM_DEG) / deg_px))
+    img = np.full((h, w), 110, np.uint8)
+    for _ in range(w * h // 4000):
+        x, y = int(rng.integers(0, w)), int(rng.integers(0, h))
+        bw, bh = int(rng.integers(8, 150)), int(rng.integers(8, 250))
+        cv2.rectangle(img, (x, y), (x + bw, y + bh), int(rng.integers(15, 240)), -1)
+    return cv2.GaussianBlur(img, (0, 0), 0.8)
+
+
+def room_rays(lens, horizon_row: float):
+    """(azimuth, elevation) in degrees of the ray each pixel of the 640x360 frame sees: azimuth +
+    to the right of the camera's axis, elevation above the horizon. lens: core.lens.Lens at
+    640x360 (its distortion included), or None for today's pinhole (driver.camera.pinhole)."""
+    from core.controls import FRAME_HEIGHT, FRAME_WIDTH
+    from driver.camera import pinhole
+    xs, ys = np.meshgrid(np.arange(FRAME_WIDTH, dtype=np.float64), np.arange(FRAME_HEIGHT, dtype=np.float64))
+    px = np.stack([xs.ravel(), ys.ravel()], axis=1)
+    fx, fy, cx, cy = pinhole(lens)
+    if lens is not None:
+        px = lens.undistort(px)
+    x, y = (px[:, 0] - cx) / fx, (px[:, 1] - cy) / fy
+    e = np.arctan2(horizon_row - cy, fy)          # the camera's axis points this far above the horizon
+    yw, zw = y * np.cos(e) - np.sin(e), y * np.sin(e) + np.cos(e)
+    az = np.degrees(np.arctan2(x, zw))
+    el = np.degrees(np.arctan2(-yw, np.hypot(x, zw)))
+    return az.reshape(xs.shape), el.reshape(xs.shape)
+
+
+def room_frame(pano: np.ndarray, heading_deg: float, rays, floor=150, noise: float = 0.0,
+               seed: int = 0, deg_px: float = 0.1) -> np.ndarray:
+    """The BGR 640x360 frame of the room seen at this heading (+ = the car turned right), through
+    the rays of room_rays; below the horizon the floor (a gray level or a 360x640 gray image).
+    noise: the standard deviation of the video's noise (gray levels)."""
+    az, el = rays
+    col = (((az + heading_deg) % 360.0) / deg_px).astype(np.float32)
+    row = ((ROOM_TOP_DEG - el) / deg_px).astype(np.float32)
+    img = cv2.remap(pano, col, row, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP).astype(np.float64)
+    img = np.where(el > 0, img, floor)
+    if noise > 0:
+        img = img + np.random.default_rng(seed).normal(0, noise, img.shape)
+    gray = np.clip(np.round(img), 0, 255).astype(np.uint8)
+    return cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
