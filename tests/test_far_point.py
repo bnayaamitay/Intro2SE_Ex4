@@ -1,5 +1,6 @@
 """The far point on the classic driver's center line, and the outside line taken early before a
 turn it shows (issue #50)."""
+import json
 import math
 from dataclasses import replace
 
@@ -7,6 +8,7 @@ import numpy as np
 import pytest
 
 from driver.lane import LaneFinder, far_point
+from driver.params import load_params
 from tests.synth import make_bev
 from tests.traced_world import traced_params
 
@@ -224,6 +226,21 @@ def test_shift_starts_over_when_the_road_is_lost_or_someone_else_drove():
     assert c.wide_offset_cm < 0
     c.forget_motion(c.last)
     assert c.wide_offset_cm == 0.0
+
+
+def test_the_turn_memory_sets_the_shift_back():
+    c = Controller(ON)
+    run(c, [lane(10.0, x_cm=12.0, conf=Confidence.ONE_EDGE)] * 10)       # in a tight right turn, moved out
+    assert c.wide_offset_cm < 0 and not c.in_turn_memory
+    run(c, [lane(10.0, x_cm=0.0, conf=Confidence.ONE_EDGE)], t0=0.4)     # suddenly "straight": its exit is out of view
+    assert c.in_turn_memory and c.wide_offset_cm == 0.0
+
+
+@pytest.mark.parametrize("key, value", [("wide_step_cm", 0), ("wide_return_cm", 0), ("wide_margin_cm", -1), ("far_point", 1)])
+def test_the_shifts_params_are_checked(tmp_path, key, value):
+    (tmp_path / "p.json").write_text(json.dumps({key: value}), encoding="utf-8")
+    with pytest.raises(ValueError, match=key):
+        load_params(tmp_path / "p.json")
 
 
 # --- the far point is never the steering point -------------------------------------------

@@ -9,7 +9,7 @@ from driver.birdseye import BirdsEye
 from driver.params import Params
 from driver.simple.params import SimpleParams
 from driver.simple.path import Path
-from driver.simple.points import DASH, LEFT, RIGHT, center_estimates, find_points
+from driver.simple.points import DASH, LEFT, RIGHT, _by_place, center_estimates, find_points
 from tests.synth import make_bev
 
 P = Params()
@@ -138,6 +138,20 @@ def test_an_edge_in_pieces_beside_the_dashes_is_an_edge():
     assert len(left) > 5 and np.median(left) == pytest.approx(-6.0, abs=0.5)
     assert np.all(np.abs(pts.xy[pts.kind == DASH, 0]) < 2.0)
     assert not np.any(pts.kind == RIGHT)
+
+
+@pytest.mark.parametrize("lines, kinds", [
+    ({-6.0: 8, 0.0: 8, 6.0: 8}, [LEFT, DASH, RIGHT]),
+    ({-3.0: 8, 0.0: 8, 6.5: 8}, [DASH, DASH, DASH]),       # 3 cm apart is no half road...
+    ({-6.5: 8, 0.0: 8, 3.0: 8}, [DASH, DASH, DASH]),       # ...on either side
+    ({-6.0: 8, -3.0: 4, 6.0: 8}, [LEFT, DASH, RIGHT]),     # a few stray points are no line: two edges
+])
+def test_lines_become_edges_by_their_places_across_the_road(lines, kinds):
+    """Dash-shaped points on straight lines at these places (cm across a 12 cm road: how many)."""
+    xy = np.concatenate([np.stack([np.full(n, x), 10.0 + 2.0 * np.arange(n)], axis=1) for x, n in lines.items()])
+    ahead = np.tile([0.0, 1.0], (len(xy), 1))
+    out = _by_place(xy, np.full(len(xy), DASH), ahead, np.full(len(xy), 2.0), None, 12.0)
+    assert [set(out[xy[:, 0] == x]) for x in lines] == [{k} for k in kinds]
 
 
 def test_an_edge_in_pieces_beyond_half_a_road_from_the_guide_is_kept():

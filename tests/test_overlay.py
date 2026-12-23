@@ -36,6 +36,15 @@ def test_draw_center_draws_the_steering_dot():
     assert near(out, (255, 255, 255), tol=30)[238:263, 318:343].any()
 
 
+def test_draw_center_draws_the_far_point():
+    from dataclasses import replace
+    from driver.overlay import FAR_DOT
+    black = np.zeros((720, 1280, 3), np.uint8)
+    out = draw_center(black, replace(result(), far_image=(200.0, 100.0)), scale=(2.0, 1.5))
+    assert near(out, FAR_DOT, tol=20)[150, 400]            # (200 x 2, 100 x 1.5)
+    assert not near(draw_center(black, result(), scale=(2.0, 1.5)), FAR_DOT, tol=20).any()
+
+
 def test_no_dot_without_a_target():
     out = draw_center(np.zeros((360, 640, 3), np.uint8), result())
     assert not near(out, (58, 54, 216), tol=20).any()

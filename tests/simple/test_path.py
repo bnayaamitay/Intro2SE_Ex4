@@ -132,6 +132,13 @@ def test_nothing_gives_no_path():
     assert walk_path(Points.empty(), NONE, np.zeros(0), SP) is None
 
 
+def test_two_remembered_points_give_the_walk_no_direction():
+    """They lie across the view here: with their direction the walk set out sideways."""
+    chain = straight_chain(0.0, 3.0, 40.0)
+    path, _ = _walk(chain, carried=np.array([[-1.0, 8.0], [1.0, 8.0]]))
+    assert _error(path, chain, 20) <= 0.5
+
+
 def test_a_walked_straight_path_stays_straight_to_its_end():
     """Past the last estimates their mean falls behind the walk: it must not curl there (a
     hook of curvature 0.04 at the end read as a turn ahead)."""
