@@ -22,7 +22,5 @@ def test_real_mat_road():
 def test_real_mat_is_one_clean_loop():
     t = load_track("real_mat")
     assert check_track(t, min_radius_cm=0.1, gap_cm=-0.5 * float(t.widths.max()), margin_cm=0.0) == []
-    half = t.widths / 2
-    w, h = t.sheet_cm
-    assert np.all(t.points[:, 0] - half >= 1.0) and np.all(t.points[:, 0] + half <= w - 1.0)
-    assert np.all(t.points[:, 1] - half >= 1.0) and np.all(t.points[:, 1] + half <= h - 1.0)
+    for line in (t.left_line, t.right_line):                 # as drawn, more than 1 cm inside the sheet
+        assert np.all(line >= 1.0) and np.all(line <= np.array(t.sheet_cm) - 1.0)

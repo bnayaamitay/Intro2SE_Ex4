@@ -23,7 +23,7 @@ from driver.driver import DriveResult
 from driver.params import Params
 from driver.recording import Recorder
 from sim.car import ManualCommand
-from sim.params import SimParams
+from sim.params import SimParams, sim_for
 from sim.race import Race, StepInfo
 from sim.track import load_track
 
@@ -123,7 +123,7 @@ class Session:
     def __init__(self, track: str = FIRST_TRACK, sim: Optional[SimParams] = None,
                  params: Optional[Params] = None, seed: int = 0, out_dir: str = "output",
                  record: bool = False):
-        self.sim = sim or SimParams()
+        self._sim_given = sim       # None: every track's own (sim.params.sim_for)
         self.params = params or Params()
         self.seed = seed
         self._rng = np.random.default_rng(seed)     # the bumps
@@ -189,6 +189,7 @@ class Session:
         same = getattr(self, "race", None) is not None and track == self.track_name
         loaded = self.race.track if same else load_track(track)
         self.track_name = track
+        self.sim = sim_for(loaded, self._sim_given)
         self.race = Race(loaded, self.sim, self.params, seed=self.seed,
                          mode="marshal", control=self._control)
         self.manual = ManualControl(self.sim)

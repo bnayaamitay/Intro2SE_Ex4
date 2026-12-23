@@ -15,7 +15,7 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from driver.params import Params
-from sim.params import SimParams
+from sim.params import SimParams, sim_for
 from sim.race import Race
 from sim.track import load_track
 
@@ -63,9 +63,10 @@ def run_scenario(params: Params, scenario: Scenario, race_seconds: Optional[floa
                  mode: str = "headless") -> Summary:
     """One race in the scenario (each exit costs a penalty). "headless": 5 s off the road ends
     it; "marshal": the car is put back on the road and the race goes on."""
-    sim = replace(SimParams(), **scenario.sim)
+    track = load_track(scenario.track)
+    sim = replace(sim_for(track), **scenario.sim)
     if race_seconds is not None:
         sim = replace(sim, race_seconds=race_seconds)
-    r = Race(load_track(scenario.track), sim, params, seed=scenario.seed, mode=mode).run()
+    r = Race(track, sim, params, seed=scenario.seed, mode=mode).run()
     return Summary(r.progress_laps, r.laps, r.best_lap, r.first_exit_time,
                    r.confidence_shares.get("LOST", 0.0), r.mean_abs_offset, r.exits, r.stuck, r.score)

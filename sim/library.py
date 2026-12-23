@@ -121,6 +121,28 @@ def _field_problem(d) -> Optional[str]:
         return "line_cm must be more than 0 and less than the road width"
     if not isinstance(d.get("center_line", True), bool):
         return "center_line must be true or false"
+    return _drawn_problem(d)
+
+
+def _points(v, least: int) -> bool:
+    return isinstance(v, list) and len(v) >= least and all(
+        isinstance(q, list) and len(q) == 2 and all(_number(c) for c in q) for q in v)
+
+
+def _drawn_problem(d) -> Optional[str]:
+    """What is wrong with the lines a file gives as they are drawn (None if nothing)."""
+    if d.get("surface", "tiles") not in car_specs.SURFACES:
+        return f"surface must be one of {', '.join(car_specs.SURFACES)}"
+    for key in ("left_line", "right_line"):
+        if key in d and not _points(d[key], 3):
+            return f"{key} must be at least 3 points [x, y] in cm"
+    if "dashes" in d and not (isinstance(d["dashes"], list) and all(_points(dash, 2) for dash in d["dashes"])):
+        return "dashes must be lists of at least 2 points [x, y] in cm"
+    marks = d.get("marks", [])
+    if not (isinstance(marks, list) and all(
+            isinstance(m, dict) and _points(m.get("points"), 3) and isinstance(m.get("bgr"), list)
+            and len(m["bgr"]) == 3 and all(_number(c) and 0 <= c <= 255 for c in m["bgr"]) for m in marks)):
+        return "marks must each have bgr (3 numbers 0-255) and at least 3 points"
     return None
 
 

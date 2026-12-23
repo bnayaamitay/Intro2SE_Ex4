@@ -180,9 +180,20 @@ def _paper(pen: _Pen, track: Track, rng) -> None:
     for side in (-1, 1):                                     # the two edge lines
         wobble = _smooth_noise(track.s, track.length, 0.3, rng)
         thick = track.line_cm * (1 + 0.3 * _smooth_noise(track.s, track.length, 1.0, rng))
+        drawn = track.left_line if side < 0 else track.right_line
+        if drawn is not None:                                # traced as it is drawn: no wobble of ours
+            along = np.linspace(0, len(thick) - 1, len(drawn) + 1)
+            pen.polyline(_closed(drawn), ink, np.interp(along, np.arange(len(thick)), thick))
+            continue
         pts = track.points + right * (side * track.widths / 2 + wobble)[:, None]
         pen.polyline(_closed(pts), ink, np.append(thick, thick[0]))
+    for bgr, polygon in track.marks:                         # what else is drawn on the sheet (a road sign)
+        pen.poly(polygon, bgr)
     if not track.center_line:
+        return
+    if track.dashes is not None:
+        for dash in track.dashes:
+            pen.polyline(dash, ink, track.line_cm * rng.uniform(0.8, 1.2))
         return
     wobble = _smooth_noise(track.s, track.length, 0.3, rng)
     center = track.points + right * wobble[:, None]

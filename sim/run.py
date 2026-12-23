@@ -20,7 +20,7 @@ from dataclasses import replace
 from core.controls import FRAME_HEIGHT, FRAME_WIDTH
 from driver.params import load_params
 from driver.recording import Recorder
-from sim.params import load_sim_params
+from sim.params import load_sim_params, sim_for
 from sim.race import Race, RaceResult
 from sim.track import TRACK_NAMES, load_track
 
@@ -54,7 +54,7 @@ def main(argv=None) -> int:
     try:
         track = load_track(args.track)
         params = load_params(args.params)
-        sim = load_sim_params(args.sim_params)
+        sim = load_sim_params(args.sim_params) if args.sim_params else sim_for(track)
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         return _fail(str(exc))
     if args.seed < 0:

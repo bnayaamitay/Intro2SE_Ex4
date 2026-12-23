@@ -52,7 +52,7 @@ def main(argv=None) -> int:
         if not args.car:
             if args.track is not None:
                 load_track(args.track)
-            sim = load_sim_params(args.sim_params)
+            sim = load_sim_params(args.sim_params) if args.sim_params else None    # None: the track's own
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         return _fail(str(exc))
 

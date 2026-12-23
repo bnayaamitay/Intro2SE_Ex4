@@ -11,6 +11,10 @@ from the camera's ground point. Above the horizon is a drawn stadium scene
 (sim/backdrop.py), or with backdrop="hall" a photo of the lecture hall
 (sim/assets/backdrop.jpg, cut from a real FPV frame), turning with the car.
 
+With SimParams.lens the picture is the real car's: every pixel is first undistorted through the
+measured lens (core/lens.py), and the camera may look a little to the side (cam_yaw_deg), as
+driver/camera.py models it.
+
 render() adds what makes real frames messy: the camera bounces (smoothly, more
 at speed, not at all when stopped), blurs at speed, the light changes, the corners are darker, and the video is noisy and
 JPEG-compressed. clean() is the same picture without any of that.
@@ -26,6 +30,8 @@ import cv2
 import numpy as np
 
 from core.controls import FRAME_HEIGHT, FRAME_WIDTH
+from core.lens import load_lens
+from driver.camera import pinhole
 from sim.backdrop import Stadium
 from sim.car import CarState
 from sim.draw import Texture
@@ -62,14 +68,42 @@ class Camera:
     def _build_floor_rays(self) -> None:
         p = self.p
         self.first_row = int(math.floor(p.horizon_row + 0.5)) + 1
+        if p.lens or p.cam_yaw_deg:
+            self._build_lens_rays()
+            return
+        self.sky_az_deg = np.degrees(np.arctan((np.arange(FRAME_WIDTH) - FRAME_WIDTH / 2) / p.focal_px))
         v = np.arange(self.first_row, FRAME_HEIGHT, dtype=np.float64)
         u = np.arange(FRAME_WIDTH, dtype=np.float64)
         z = np.minimum(p.focal_px * p.cam_height_cm / (v - p.horizon_row), MAX_FORWARD_CM)
         self.z = np.repeat(z[:, None], FRAME_WIDTH, axis=1).astype(np.float32)
         self.x = ((u[None, :] - FRAME_WIDTH / 2) * self.z / p.focal_px).astype(np.float32)
-        # how many texture pixels one frame pixel covers (for choosing a blur level)
-        lateral = z / p.focal_px
-        depth = z ** 2 / (p.focal_px * p.cam_height_cm)
+        self._choose_blur(z, p.focal_px)
+
+    def _build_lens_rays(self) -> None:
+        """The same rays through the car's lens and mount: a raw pixel is undistorted, then seen as
+        driver.camera.floor_to_pixel sees it, turned back."""
+        p, lens = self.p, load_lens() if self.p.lens else None
+        fx, fy, cx, _ = pinhole(lens) if lens is not None else (p.focal_px, p.focal_px, FRAME_WIDTH / 2, 0.0)
+        v, u = np.mgrid[self.first_row:FRAME_HEIGHT, 0:FRAME_WIDTH].astype(np.float64)
+        sky_u = np.arange(FRAME_WIDTH, dtype=np.float64)
+        if lens is not None:
+            small = lens.scaled(FRAME_WIDTH, FRAME_HEIGHT)
+            flat = small.undistort(np.stack([u.ravel(), v.ravel()], axis=1))
+            u, v = flat[:, 0].reshape(u.shape), flat[:, 1].reshape(v.shape)
+            sky_u = small.undistort(np.stack([sky_u, np.full(FRAME_WIDTH, p.horizon_row)], axis=1))[:, 0]
+        ahead = np.minimum(fy * p.cam_height_cm / np.maximum(v - p.horizon_row, 0.1), MAX_FORWARD_CM)
+        side = (u - cx) * ahead / fx
+        a = math.radians(p.cam_yaw_deg)
+        self.z = (ahead * math.cos(a) - side * math.sin(a)).astype(np.float32)
+        self.x = (ahead * math.sin(a) + side * math.cos(a)).astype(np.float32)
+        self.sky_az_deg = np.degrees(np.arctan((sky_u - cx) / fx)) + p.cam_yaw_deg
+        self._choose_blur(np.median(ahead, axis=1), fy)
+
+    def _choose_blur(self, z: np.ndarray, focal_px: float) -> None:
+        """For each row (seeing z cm ahead): how many texture pixels one frame pixel covers, as a
+        blur level."""
+        lateral = z / focal_px
+        depth = z ** 2 / (focal_px * self.p.cam_height_cm)
         footprint = np.sqrt(lateral * depth) * self.tex.ppc
         self.row_level = np.clip(np.floor(np.log2(np.maximum(footprint, 1.0))), 0, MIP_LEVELS - 1).astype(int)
 
@@ -83,8 +117,7 @@ class Camera:
         width = int(round(360 / hfov * FRAME_WIDTH))
         # each column's azimuth through the pinhole (as the floor's rays): the scene turns with the
         # car as a camera sees it, so the camera's own yaw (driver/yaw.py) reads the car's turn
-        # (slid evenly across the view it read 1.2-1.25x the turn)
-        self.sky_az_deg = np.degrees(np.arctan((np.arange(FRAME_WIDTH) - FRAME_WIDTH / 2) / self.p.focal_px))
+        # (slid evenly across the view it read 1.2-1.25x the turn); see _build_floor_rays
         rows = self.first_row + BLEND_ROWS
         self.scene = Stadium(width, rows) if tile is None and self.p.backdrop == "stadium" else None
         if self.scene is not None:

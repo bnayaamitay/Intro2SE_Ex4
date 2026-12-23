@@ -57,6 +57,9 @@ class SimParams:
     cam_height_cm: float = car_specs.CAMERA_HEIGHT_CM
     focal_px: float = car_specs.FOCAL_PX
     horizon_row: float = car_specs.HORIZON_ROW
+    cam_yaw_deg: float = 0.0            # + = the camera looks to the right of the car (its magnet mount)
+    lens: bool = False                  # through the car's measured lens (core/camera_lens.json) instead of a
+                                        # pinhole of focal_px; the driver gets the same lens and mount
 
     # --- drawing ---
     texture_px_per_cm: float = 16.0     # the camera is low: the floor near the car needs detail
@@ -92,6 +95,27 @@ def old_speed_params(**changes) -> SimParams:
     old.update(changes)
     return SimParams(**old)
 
+
+def real_car_params(**changes) -> SimParams:
+    """The car as it drives on the real mat: seen through its measured lens, at the height measured
+    with it, at the frame rate its driver really gets (0.07 s from frame to frame, the median of
+    twelve drives of 2026-12-22/23). With the delays of two frames and one, the driver sees half the
+    turn rate about 0.26 s after a full-lock command; on the car it was 0.25 s, and all of it after
+    0.4 s (56 locks). The car's speeds on the mat come with the track: Track.surface."""
+    real = dict(lens=True, cam_height_cm=car_specs.LENS_CAMERA_HEIGHT_CM, fps=15.0,
+                video_delay_frames=2, command_delay_frames=1)
+    real.update(changes)
+    return SimParams(**real)
+
+
+def sim_for(track, sim: Optional[SimParams] = None) -> SimParams:
+    """The settings of a race on track: the given ones, else the real car's on a track the car was
+    measured on (its surface says so), else the defaults."""
+    if sim is not None:
+        return sim
+    return real_car_params() if track.surface != "tiles" else SimParams()
+
+
 def old_car_driver(params: Optional[Params] = None) -> Params:
     """The driver's settings for the car of old_speed_params: the same full lock both ways
     and no slowing in turns; everything else as in params (default Params())."""
@@ -105,6 +129,7 @@ _MAY_BE_ZERO = {
     "brightness_jitter", "vignette", "noise_std", "video_delay_frames", "command_delay_frames",
     "speed_delay_s",
 }
+_MAY_BE_NEGATIVE = {"cam_yaw_deg"}
 
 
 def load_sim_params(path: Optional[Union[str, Path]]) -> SimParams:
@@ -121,7 +146,7 @@ def load_sim_params(path: Optional[Union[str, Path]]) -> SimParams:
         if key not in known:
             raise ValueError(f"unknown simulator parameter {key!r}")
         value = _check(key, value, getattr(params, key))
-        if not isinstance(value, (bool, str)):
+        if not isinstance(value, (bool, str)) and key not in _MAY_BE_NEGATIVE:
             if key in _MAY_BE_ZERO and value < 0:
                 raise ValueError(f"{key} must be 0 or more, got {value!r}")
             if key not in _MAY_BE_ZERO and value <= 0:
