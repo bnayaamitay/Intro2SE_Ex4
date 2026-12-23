@@ -81,6 +81,10 @@ class Camera:
     def _build_backdrop(self, tile: Optional[np.ndarray]) -> None:
         hfov = 2 * math.degrees(math.atan(FRAME_WIDTH / 2 / self.p.focal_px))
         width = int(round(360 / hfov * FRAME_WIDTH))
+        # each column's azimuth through the pinhole (as the floor's rays): the scene turns with the
+        # car as a camera sees it, so the camera's own yaw (driver/yaw.py) reads the car's turn
+        # (slid evenly across the view it read 1.2-1.25x the turn)
+        self.sky_az_deg = np.degrees(np.arctan((np.arange(FRAME_WIDTH) - FRAME_WIDTH / 2) / self.p.focal_px))
         rows = self.first_row + BLEND_ROWS
         self.scene = Stadium(width, rows) if tile is None and self.p.backdrop == "stadium" else None
         if self.scene is not None:
@@ -126,9 +130,13 @@ class Camera:
                                     borderMode=cv2.BORDER_CONSTANT, borderValue=self.tex.floor_bgr)
         frame[self.first_row:] = floor
 
-        shift = int(round(math.degrees(state.heading) / 360 * self.strip_width))
-        cols = (np.arange(FRAME_WIDTH) + shift) % self.strip_width
-        sky = self.scene.view(cols, t) if self.scene is not None else self.strip[:, cols]
+        cols = np.round((math.degrees(state.heading) + self.sky_az_deg) / 360 * self.strip_width).astype(np.int64)
+        if self.scene is not None:                       # the scene draws consecutive columns: take ours from them
+            first = int(cols[0])
+            block = self.scene.view((np.arange(int(cols[-1]) - first + 1) + first) % self.strip_width, t)
+            sky = block[:, cols - first]
+        else:
+            sky = self.strip[:, cols % self.strip_width]
         frame[:self.first_row] = sky[:self.first_row]
         a = np.linspace(1, 0, BLEND_ROWS + 2)[1:-1, None, None]     # soft horizon
         band = slice(self.first_row, self.first_row + BLEND_ROWS)
