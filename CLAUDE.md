@@ -37,7 +37,7 @@ Scripts run from outside the repo (e.g. a scratch folder) need `PYTHONPATH=.` fr
 data), plus `ran(cmd)` (the command that really ran), `forget_motion(cmd)` and
 `set_calibration(cal)`. It knows nothing about files, streams, the simulator or the car.
 
-- The lane finder is `driver/lane.py` and the controller `driver/controller.py`. Their ~149
+- The lane finder is `driver/lane.py` and the controller `driver/controller.py`. Their ~150
   parameters are in `driver/params.py` (`Params`). The defaults are the simulator's; many features
   are off there and turned on by the real car's files in `params/` (`classic_out30.json`: three
   clean laps on 2026-12-23).
