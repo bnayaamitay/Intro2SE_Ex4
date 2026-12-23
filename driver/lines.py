@@ -9,7 +9,8 @@ lines on a white board both work, and everything past the edge of the board
 
 from __future__ import annotations
 
-from typing import Optional
+import math
+from typing import List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -45,7 +46,8 @@ def line_mask(bev: np.ndarray, valid: np.ndarray, params: Params,
     sfc = [float(v) for v in surface] + [0.0]
     total = cv2.transform(cv2.absdiff(bev.astype(np.float32), tuple(sfc)), np.ones((1, 3), np.float32))
     inner = cv2.erode(valid.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=2).astype(bool)
-    return inner & (total > 3.0 * brightness_scale(surface, params) * row_thresholds(valid.shape[0], params)[:, None])
+    mask = inner & (total > 3.0 * brightness_scale(surface, params) * row_thresholds(valid.shape[0], params)[:, None])
+    return mend_lines(mask, bev, params, float(np.sum(surface))) if params.mend_gap_cm > 0 else mask
 
 
 def brightness_scale(surface: np.ndarray, params: Params) -> float:
@@ -75,3 +77,108 @@ def row_thresholds(h: int, params: Params) -> np.ndarray:
     a, b = params.line_far_from_cm, max(params.line_far_cm, params.line_far_from_cm + 1e-6)
     k = np.clip((fwd - a) / (b - a), 0.0, 1.0)
     return base + k * (params.line_far_threshold - base)
+
+
+# A line that a lamp's glare broke (mend_gap_cm). Run 20261223_230502, 65.1 s: rows of ceiling lamps
+# mirrored in the glossy marker of the road's edge, and 6-7 cm of it came as near the road's color as
+# half the threshold. The piece left near the car was as short as a dash, so the neighbouring road's
+# line became the edge, and the line across the corner ahead was not found.
+MEND_TO_CM = 26.0           # both ends of the gap are at most this far ahead (farther, dashes blur into a line)
+MEND_PIECE_CM = 1.5         # the line on each side of the gap is at least this long...
+MEND_THICK_CM = 1.2         # ...and on average at most this thick (the mat's lines are ~0.6 cm)
+MEND_END_CM = 2.0           # a piece's direction at its end is that of its last 2 cm,
+MEND_TURN_DEG = 40.0        # and the other piece starts at most this far off it
+MEND_MIN_GAP_CM = 1.0       # two of the mat's dashes lie 0.5 cm apart: a gap this short tells nothing
+MEND_DARKER = 25.0          # the line is still seen where it differs this much (the sum of B, G and R; a line in
+MEND_BESIDE_CM = 1.0        # full view: ~165) from the road this far to both its sides,
+MEND_ACROSS_CM = 0.2        # at most this far off the smooth curve from one piece to the other...
+MEND_SEEN = 0.85            # ...along this part of the gap. In 8 real drives the line in the glare was seen along
+                            # 88-94 % of its gap, the road between two dashes looked so along 80 % at most (1025
+                            # gaps); of 12,956 frames, 11 of one drive joined two dashes, 17-25 cm ahead
+
+
+def mend_lines(mask: np.ndarray, bev: np.ndarray, params: Params, surface_sum: float) -> np.ndarray:
+    """The line pixels with each line whole that a lamp's glare broke: two pieces of a line that
+    go on from one another, at most mend_gap_cm apart, are joined where the line is still seen
+    between them, too weak for the threshold. Real gaps show clean road. surface_sum: the road
+    color's B + G + R (tells whether the lines are darker or lighter)."""
+    ppc = params.bev_px_per_cm
+    top = max(0, int(mask.shape[0] - (MEND_TO_CM - params.bev_near_cm) * ppc))
+    if top >= mask.shape[0]:                             # the view starts farther ahead than that
+        return mask
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask[top:].astype(np.uint8), connectivity=8)
+    size = np.hypot(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT])
+    piece = (size >= MEND_PIECE_CM * ppc) & (stats[:, cv2.CC_STAT_AREA] <= MEND_THICK_CM * ppc * size)
+    piece[0] = False                                     # the road itself
+    ids = np.flatnonzero(piece)
+    if len(ids) < 2:
+        return mask
+    ends = [e for k in ids for e in _line_ends(labels, stats[k], k, ppc)]
+    own, at, out = np.repeat(ids, 2), np.array([e[0] for e in ends]), np.array([e[1] for e in ends])
+    i, j = np.triu_indices(len(own), 1)
+    across = at[j] - at[i]
+    gap = np.hypot(across[:, 0], across[:, 1])
+    ahead = math.cos(math.radians(MEND_TURN_DEG)) * gap
+    facing = ((own[i] != own[j]) & (gap >= MEND_MIN_GAP_CM * ppc) & (gap <= params.mend_gap_cm * ppc)
+              & (np.sum(across * out[i], axis=1) >= ahead) & (np.sum(across * out[j], axis=1) <= -ahead))
+    if not facing.any():
+        return mask
+    light = cv2.transform(bev[top:].astype(np.float32), np.ones((1, 3), np.float32))
+    if light[piece[labels]].mean() > surface_sum:        # light lines on a dark road (the floor does not count)
+        light = -light
+    road = cv2.blur(light, (3, 3))
+    mended = mask.astype(np.uint8)
+    for a, b in zip(i[facing], j[facing]):
+        curve = _joint(at[a], out[a], at[b], -out[b])
+        if _seen_share(light, road, curve, piece[_at(labels, curve)], ppc) >= MEND_SEEN:
+            cv2.polylines(mended[top:], [np.round(curve).astype(np.int32)], False, 1, max(1, round(0.4 * ppc)))
+    return mended.astype(bool)
+
+
+def _main_axis(points: np.ndarray) -> np.ndarray:
+    """The unit direction the points (N, 2) lie along."""
+    x, y = (points - points.mean(axis=0)).T
+    angle = 0.5 * math.atan2(2.0 * float(x @ y), float(x @ x - y @ y))
+    return np.array([math.cos(angle), math.sin(angle)])
+
+
+def _line_ends(labels: np.ndarray, stat: np.ndarray, k: int, ppc: float) -> List[Tuple[np.ndarray, np.ndarray]]:
+    """Both ends of the piece of line labeled k: (its middle there, the direction out of it)."""
+    x, y, w, h = (int(v) for v in stat[:4])
+    ys, xs = np.nonzero(labels[y:y + h, x:x + w] == k)
+    points = np.stack([xs + x, ys + y], axis=1).astype(float)
+    along = points @ _main_axis(points)
+    ends = []
+    for tip in (points[np.argmin(along)], points[np.argmax(along)]):
+        tail = points[np.hypot(*(points - tip).T) <= MEND_END_CM * ppc]
+        middle, axis = tail.mean(axis=0), _main_axis(tail)
+        reach = float(axis @ (tip - middle))
+        ends.append((middle + reach * axis, axis if reach >= 0 else -axis))
+    return ends
+
+
+def _joint(a: np.ndarray, a_dir: np.ndarray, b: np.ndarray, b_dir: np.ndarray) -> np.ndarray:
+    """The smooth curve (a point a pixel) from a, leaving in a_dir, to b, arriving in b_dir."""
+    length = float(np.hypot(*(b - a)))
+    s = np.linspace(0.0, 1.0, int(round(length)) + 1)[:, None]
+    return ((2 * s ** 3 - 3 * s ** 2 + 1) * a + (s ** 3 - 2 * s ** 2 + s) * length * a_dir
+            + (3 * s ** 2 - 2 * s ** 3) * b + (s ** 3 - s ** 2) * length * b_dir)
+
+
+def _at(image: np.ndarray, points: np.ndarray) -> np.ndarray:
+    """The image at the points (x, row), rounded and kept inside it."""
+    q = np.round(points).astype(int)
+    return image[np.clip(q[:, 1], 0, image.shape[0] - 1), np.clip(q[:, 0], 0, image.shape[1] - 1)]
+
+
+def _seen_share(light: np.ndarray, road: np.ndarray, curve: np.ndarray, skip: np.ndarray, ppc: float) -> float:
+    """The part of the curve along which a line is seen: darker than the road at both its sides.
+    skip: the points on other pieces of line, which tell nothing (a dash between two dashes)."""
+    if len(curve) - np.count_nonzero(skip) < MEND_MIN_GAP_CM * ppc:
+        return 0.0
+    t = np.gradient(curve, axis=0)
+    t /= np.maximum(np.hypot(t[:, 0], t[:, 1]), 1e-6)[:, None]
+    normal = np.stack([-t[:, 1], t[:, 0]], axis=1)
+    line = np.min([_at(light, curve + k * MEND_ACROSS_CM * ppc * normal) for k in (-1.0, -0.5, 0.0, 0.5, 1.0)], axis=0)
+    beside = np.min([_at(road, curve + side * MEND_BESIDE_CM * ppc * normal) for side in (-1, 1)], axis=0)
+    return float(np.mean((beside - line >= MEND_DARKER)[~skip]))

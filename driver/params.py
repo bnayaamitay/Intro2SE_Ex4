@@ -80,6 +80,8 @@ class Params:
     line_far_threshold: float = 0.0    # far rows: down to this (thin, faint far lines); 0 = off...
     line_far_from_cm: float = 12.0     # ...from line_diff_threshold at this distance from the lens...
     line_far_cm: float = 22.0          # ...to line_far_threshold at this distance and beyond
+    mend_gap_cm: float = 0.0           # a line a lamp's glare broke is one line again: gaps up to this long, where the
+                                       # line is still seen (lines.mend_lines; 0 = off; run 20261223_230502, #50)
     surface_patch_frac: float = 0.25   # bottom part of the view used to measure the road color (large enough that
                                        # stripes under the car, like the start line, are not taken for the road)
 
@@ -120,7 +122,7 @@ class Params:
     corner_side_keep_s: float = 2.0   # a side seen this recently still counts (up close a slanted line seems to go both ways)
     corner_side_votes: bool = False   # the side most of those frames saw, not the last one's (#50)
     corner_side_from_far: bool = False   # a line across with no side: the side the far point lay on (at least
-                                         # far_bend_full_cm) within corner_side_keep_s; run 190012 (#50)
+                                         # far_bend_full_cm) within corner_side_keep_s; run 190012 (#50).
     turn_dashes_any_angle: bool = False  # with along_path: in a corner turn or the turn memory, the path takes
                                       # dashes in any direction (simple/points.find_points turning, #50)
     path_after_corner_s: float = 0.0  # with along_path: this long after a corner turn, one edge (or none) in
@@ -352,7 +354,8 @@ _NON_NEGATIVE = {"turn_commit_wheel", "turn_commit_ramp", "march_min_tilt", "bac
                  "corner_out_right_wheel", "far_bend_min_cm", "far_out_wheel", "corner_done_one_edge_s",
                  "corner_exit_hold_s", "path_after_corner_s", "jolt_after_corner_s",
                  "corner_done_one_edge_deg", "uturn_done_one_edge_deg", "corner_done_out_deg", "corner_max_deg",
-                 "uturn_max_deg", "yaw_min_response", "corner_done_one_edge_right_deg", "yaw_missing_max"}
+                 "uturn_max_deg", "yaw_min_response", "corner_done_one_edge_right_deg", "yaw_missing_max",
+                 "mend_gap_cm"}
 
 
 def _check(name: str, value, default):
