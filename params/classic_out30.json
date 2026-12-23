@@ -62,6 +62,7 @@
   "corner_side_votes": true,
   "corner_side_max_cm": 26.0,
   "uturn_cue": true,
+  "uturn_keep_s": 0.5,
   "uturn_done_one_edge_s": 10.0,
   "uturn_out_wheel": 50.0,
   "corner_rest_s": 1.2,

@@ -114,7 +114,7 @@ class TipMemory:
         self.clear()
 
     def clear(self) -> None:
-        self._tip: Optional[list] = None        # [side, apex (2,), cm driven since last seen]
+        self._tip: Optional[list] = None        # [side, apex (2,), cm driven since last seen, sightings]
         self._new: Optional[list] = None        # [side, apex (2,), sightings, frames since last seen]
 
     def advance(self, cmd: Command, dt: float) -> None:
@@ -140,19 +140,19 @@ class TipMemory:
         def same(kept) -> bool:
             return kept is not None and kept[0] == tip.side and np.hypot(*(kept[1] - apex)) <= TIP_MATCH_CM
         if same(self._tip):
-            self._tip[1], self._tip[2] = apex, 0.0
+            self._tip[1], self._tip[2], self._tip[3] = apex, 0.0, self._tip[3] + 1
         elif same(self._new):
             self._new[1], self._new[2], self._new[3] = apex, self._new[2] + 1, 0
             if self._new[2] >= TIP_SIGHTINGS:
-                self._tip, self._new = [tip.side, apex, 0.0], None
+                self._tip, self._new = [tip.side, apex, 0.0, self._new[2]], None
         else:
             self._new = [tip.side, apex, 1, 0]
             if TIP_SIGHTINGS <= 1:
-                self._tip, self._new = [tip.side, apex, 0.0], None
+                self._tip, self._new = [tip.side, apex, 0.0, 1], None
 
     def active(self):
         """The tip that counts (points.Tip, its apex where it is now), or None."""
         from driver.simple.points import Tip                # points.py imports path.py, as we do
         if self._tip is None:
             return None
-        return Tip(int(self._tip[0]), (float(self._tip[1][0]), float(self._tip[1][1])))
+        return Tip(int(self._tip[0]), (float(self._tip[1][0]), float(self._tip[1][1])), int(self._tip[3]))

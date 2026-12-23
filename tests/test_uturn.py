@@ -38,6 +38,7 @@ def test_the_lane_names_a_u_turn_ahead(side):
     r = drive(Driver(P, "car"), frame(uturn(side)))
     assert r.lane.uturn_side == side
     assert r.lane.uturn_cm == pytest.approx(23.0, abs=2.0)      # the island's apex
+    assert r.lane.uturn_seen == 4                               # in every frame of the drive
 
 
 def test_without_the_switch_the_lane_names_none():
@@ -66,6 +67,7 @@ def test_the_tip_goes_once_the_car_turns_to_its_side():
 
 # --- the controller ------------------------------------------------------------------------
 
+from core.controls import Command                                          # noqa: E402
 from driver.controller import WHEEL_CENTER, Controller                      # noqa: E402
 from tests.test_far_point import ROOM, lane, run                             # noqa: E402
 from tests.traced_world import traced_params                                 # noqa: E402
@@ -77,7 +79,7 @@ U = traced_params(far_point=True, corner=True, uturn_cue=True, corner_turn_left_
 def ulane(uturn_side, side_cm=0.0, p=U, **kw):
     """A lane with the far point side_cm to the side and an island's tip ahead to uturn_side."""
     return dataclasses.replace(lane(side_cm, p=p, **kw), uturn_side=uturn_side,
-                               uturn_cm=15.0 if uturn_side else None)
+                               uturn_cm=15.0 if uturn_side else None, uturn_seen=20 if uturn_side else 0)
 
 
 @pytest.mark.parametrize("side", [1, -1])
@@ -159,6 +161,50 @@ def test_a_u_turn_does_not_end_on_one_edge_at_corner_done_one_edge_s():
 
 def test_a_corner_without_a_tip_keeps_corner_done_one_edge_s():
     assert _right_turn_then_one_edge(LONG, 6.0, tip=False).corner_since is None
+
+
+@pytest.mark.parametrize("keep_s, passed_s, side, goes_on", [
+    (0.5, 0.4, 1, True), (0.5, 0.6, 1, False), (0.5, 0.4, -1, False), (0.0, 0.08, 1, False)])
+def test_a_tip_the_car_has_just_passed_still_makes_a_u_turn(keep_s, passed_s, side, goes_on):
+    # runs 20261223_144744 and 20261223_230502: in 3 of 12 U-turns the tip was behind the car's nose
+    # 0.30-0.43 s before the full lock, and the turn ended at a corner's angle, 20-25 deg too early
+    p = dataclasses.replace(LONG, uturn_keep_s=keep_s)
+    c = Controller(p)
+    start = 0.4 + passed_s
+    run(c, [ulane(side, p=p)] * 11, t0=0.0)                          # the tip, last seen at 0.4 s
+    run(c, [ulane(0, p=p)] * (round(passed_s / 0.04) - 1), t0=0.44)
+    run(c, [ulane(0, corner_cm=p.corner_turn_cm - 1.0, corner_side=1, p=p)], t0=start)
+    assert c.corner_since is not None and c.corner_side == 1
+    run(c, [ulane(0, conf=Confidence.ONE_EDGE, p=p)] * int(6.0 / 0.04), t0=start + 0.04)
+    assert (c.corner_since is not None) == goes_on
+
+
+@pytest.mark.parametrize("seen, passed, goes_on", [(20, True, True), (3, True, False), (4, False, True)])
+def test_a_passed_tip_counts_only_when_seen_in_many_frames(seen, passed, goes_on):
+    # runs 20261223_144744, 261.4 s, and 20261223_230502, 62.6 s: just out of the first left corner
+    # the second one's inner edge met the lens's dark corner and looked like a tip in 3 frames;
+    # remembered until 0.17-0.34 s before the full lock, it would have made the corner a U-turn.
+    # A tip still ahead at the lock counts as it did (run 20261222_190012: a U-turn's, seen in 4)
+    p = dataclasses.replace(LONG, uturn_keep_s=0.5)
+    c = Controller(p)
+    tip = dataclasses.replace(ulane(1, p=p), uturn_seen=seen)
+    run(c, [tip] * 11, t0=0.0)
+    start = dataclasses.replace(ulane(0 if passed else 1, corner_cm=p.corner_turn_cm - 1.0, corner_side=1, p=p),
+                                uturn_seen=0 if passed else seen)
+    run(c, [start], t0=0.44)
+    assert c.corner_since is not None and c.corner_side == 1
+    run(c, [ulane(0, conf=Confidence.ONE_EDGE, p=p)] * int(6.0 / 0.04), t0=0.48)
+    assert (c.corner_since is not None) == goes_on
+
+
+def test_a_put_back_forgets_the_passed_tip():
+    p = dataclasses.replace(LONG, uturn_keep_s=0.5)
+    c = Controller(p)
+    run(c, [ulane(1, p=p)] * 11, t0=0.0)
+    c.forget_motion(Command.stop())
+    run(c, [ulane(0, corner_cm=p.corner_turn_cm - 1.0, corner_side=1, p=p)], t0=0.44)
+    run(c, [ulane(0, conf=Confidence.ONE_EDGE, p=p)] * int(6.0 / 0.04), t0=0.48)
+    assert c.corner_since is None                        # ended as a corner
 
 
 def test_without_uturn_done_one_edge_s_a_u_turn_ends_as_any_turn():

@@ -140,6 +140,13 @@ def test_a_tip_counts_once_seen_twice():
     assert tip.side == 1 and tip.apex == pytest.approx(AHEAD.apex)
 
 
+def test_the_tip_counts_the_frames_it_was_seen_in():
+    m = _seen(5)
+    m.advance(STRAIGHT, 0.0)
+    m.see([])                                             # remembered, not seen
+    assert m.active().seen == 5
+
+
 def test_the_tip_moves_with_the_car_and_is_kept_out_of_view():
     m = _seen()
     dt = 5.0 / travel_cm_s(STRAIGHT, P)                  # 5 cm straight on, no new sighting

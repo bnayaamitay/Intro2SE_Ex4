@@ -76,6 +76,7 @@ class Tip:
     road goes around it: a U-turn to its side."""
     side: int                       # +1: right of the guide, -1: left
     apex: Tuple[float, float]       # its farthest point ahead, (lateral, forward) cm
+    seen: int = 1                   # in how many frames it was seen (TipMemory counts)
 
 
 @dataclass

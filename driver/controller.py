@@ -67,6 +67,10 @@ MISSING_MIN_FRAMES = 10
 # ...and a frame counts at most this long of a video gap: the car session stops the car once its
 # newest frame is memory_timeout_s (0.5 s) old (sim/car_session.py), plus about 0.1 s of camera delay
 GAP_TURN_MAX_S = 0.6
+# A U-turn's tip the car has already passed (uturn_keep_s) counts when it was seen in at least this many
+# frames. In the drives of 2026-12-23 those were seen in 25-53 frames; the second left corner's inner edge,
+# which met the lens's dark corner and looked like a tip, in 3 (runs 144744, 261.4 s; 230502, 62.6 s).
+TIP_KEPT_SEEN = 10
 
 
 def steer_to_wheel(target_cm: Tuple[float, float], params: Params) -> float:
@@ -125,6 +129,7 @@ class Controller:
         self._side_votes: Deque[Tuple[float, int]] = deque()   # (t, side) of the corners seen lately
         self._far_votes: Deque[Tuple[float, int]] = deque()    # ...and of the far point
         self._uturn_turn = False    # this corner turn began with an island's tip of its side ahead
+        self._tip_side, self._tip_t = 0, -math.inf   # the side of the last tip ahead, and when it was seen
         self._turned = 0.0          # degrees this corner turn has turned toward its side (turn_by_angle)
         self._turn_frames = self._turn_missing = 0   # its frames since the start, and those the commands filled
         self._turn_by_time = False                   # this turn fell back to the seconds rule (for good)
@@ -203,7 +208,7 @@ class Controller:
         self._side_votes.clear()
         self._far_votes.clear()
         self._line_side_t = -math.inf
-        self._exit_shift, self._next_side, self._far_side = 0.0, 0, 0
+        self._exit_shift, self._next_side, self._far_side, self._tip_side = 0.0, 0, 0, 0
         self._doubting, self._trusted = False, 0
         self._jolt.clear()
         self._interrupted()
@@ -540,6 +545,8 @@ class Controller:
             if lane.far_point_cm is not None and abs(lane.far_side_cm) >= p.far_bend_full_cm:
                 self._far_side = self._vote_side(self._far_votes, 1 if lane.far_side_cm > 0 else -1, t)
                 self._far_side_t = t
+            if lane.uturn_side != 0 and lane.uturn_seen >= TIP_KEPT_SEEN:
+                self._tip_side, self._tip_t = lane.uturn_side, t
             if (lane.corner_cm is not None and lane.corner_side != 0
                     and not 0 < p.corner_side_max_cm < lane.corner_cm):
                 self._seen_side, self._seen_side_t = self._vote_side(self._side_votes, lane.corner_side, t), t
@@ -567,7 +574,8 @@ class Controller:
             self.corner_since, self.corner_side, self._seen_side, self._corner_done = t, side, 0, 0
             self._start_angle()                        # from the next frame: this one's yaw came before
             self._next_side = 0
-            self._uturn_turn = p.uturn_cue and lane.uturn_side == side
+            passed = self._tip_side == side and t - self._tip_t <= p.uturn_keep_s
+            self._uturn_turn = p.uturn_cue and (lane.uturn_side == side or passed)
             self._side_votes.clear()
             self._far_votes.clear()
             self._line_side_t = -math.inf

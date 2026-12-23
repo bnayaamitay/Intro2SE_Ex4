@@ -53,6 +53,7 @@ class LaneEstimate:
     far_side_cm: float = 0.0                  # how far it lies to the side of the line's near direction, + = right
     uturn_side: int = 0                       # an island's tip ahead (uturn_cue): a U-turn to this side, 0 = none
     uturn_cm: Optional[float] = None          # ...its apex's forward cm
+    uturn_seen: int = 0                       # ...in how many frames it was seen, not only remembered
 
 
 def _lost(road_width_cm: Optional[float]) -> LaneEstimate:
