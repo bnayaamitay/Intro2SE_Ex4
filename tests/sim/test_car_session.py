@@ -6,6 +6,7 @@ from core.car_link import Frame
 from core.controls import Command
 from driver.driver import Driver
 from driver.params import Params
+from driver.recording import BackgroundRecorder
 from sim.car_session import CarSession
 from sim.session import Action, Held
 
@@ -16,6 +17,9 @@ class FakeCamera:
 
     def latest(self):
         return self.frame
+
+    def wait_newer(self, index, timeout_s):
+        return self.frame is not None and self.frame.index != index
 
     def close(self):
         pass
@@ -590,3 +594,24 @@ def test_the_period_key_locks_5_percent():
     from sim.broadcast import SPEED_KEYS
     assert SPEED_KEYS[pygame.K_PERIOD] == 5 and SPEED_KEYS[pygame.K_KP_PERIOD] == 5
     assert len(SPEED_KEYS) == 12
+
+
+# --- the window's loop wakes on a new frame -----------------------------------------------
+
+def test_the_session_waits_for_a_frame_newer_than_the_one_it_drove_on():
+    s, cam, link, now = setup()
+    asked = []
+    cam.wait_newer = lambda index, seconds: asked.append((index, seconds)) or True
+    assert s.wait_frame(0.03)
+    feed(cam, now, 7)
+    s.tick(Held())
+    s.wait_frame(0.02)
+    assert asked == [(None, 0.03), (7, 0.02)]
+
+
+def test_the_recording_is_written_in_the_background(tmp_path):
+    s, cam, link, now = setup(record=True, tmp=tmp_path)
+    feed(cam, now, 0)
+    s.tick(Held())
+    assert isinstance(s._recorder, BackgroundRecorder)
+    s.close()

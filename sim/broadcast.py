@@ -477,7 +477,9 @@ def _resized(event, minimum: Tuple[int, int]) -> Optional[pygame.Surface]:
 
 def run_window(session: Session, size: Optional[Tuple[int, int]] = None, max_frames: Optional[int] = None) -> None:
     """Open the window and run the session in real time until Quit (or max_frames).
-    No track screen: this is the window of the real car (--car)."""
+    No track screen: this is the window of the real car (--car). A session with wait_frame
+    (the car's) is driven on as soon as a frame arrives: a loop on a clock left each frame
+    waiting for its next tick."""
     try:
         screen, minimum = _open_window(size)
         stage = stage_rect(screen.get_size())
@@ -493,7 +495,11 @@ def run_window(session: Session, size: Optional[Tuple[int, int]] = None, max_fra
                     layout = Layout(stage.size)
             _race_frame(screen, session, layout, events, stage, clock.get_time() / 1000)
             pygame.display.flip()
-            clock.tick(session.fps)
+            if hasattr(session, "wait_frame"):
+                session.wait_frame(1.0 / session.fps)
+                clock.tick()                         # only measures the time
+            else:
+                clock.tick(session.fps)
             frames += 1
     finally:
         session.close()

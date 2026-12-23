@@ -336,3 +336,72 @@ def test_two_digits_typed_quickly_lock_that_speed():
     assert k.key(4, 22.6) == 40.0               # a third digit starts again
     assert k.key(1, 30.0) == 10.0
     assert k.key(0, 30.3) is None               # 1 0 = 10 %: kept, not locked again (that unlocks)
+
+
+def _car_window(monkeypatch, gap_s, n_frames):
+    """The car's window on frames gap_s apart: how long each waited for its command."""
+    import threading
+    import time
+    from core.car_link import CarCamera
+    from sim.car_session import CarSession
+
+    class Capture:
+        def __init__(self):
+            self.n = 0
+
+        def isOpened(self):
+            return True
+
+        def read(self):
+            time.sleep(gap_s)
+            self.n += 1
+            return self.n <= n_frames, np.zeros((360, 640, 3), np.uint8)
+
+        def release(self):
+            pass
+
+    class Link:
+        def send(self, cmd):
+            pass
+
+        def close(self):
+            pass
+
+    from sim import broadcast
+    monkeypatch.setattr(broadcast, "render", lambda *a: None)        # the loop's timing, not the drawing's
+    cam = CarCamera(open_capture=lambda url: Capture(), reopen_s=99.0)
+    s = CarSession(cam, Link())
+    waits, ticks, tick = [], [], s.tick
+    s.driver.step = lambda image, t: waits.append(time.monotonic() - s._start - t) or _still()
+
+    def counted(held):
+        ticks.append(time.monotonic())
+        s.quit = len(waits) >= n_frames - 1
+        return tick(held)
+
+    s.tick = counted
+    cam.start()
+    run_window(s, size=(1280, 720), max_frames=400)
+    cam.close()
+    return waits, ticks
+
+
+def _still():
+    from core.controls import Command
+    from driver.driver import DriveResult
+    from driver.lane import Confidence, LaneEstimate
+    lane = LaneEstimate(np.zeros((0, 2)), Confidence.LOST, None, None, None, None)
+    return DriveResult(Command.stop(), np.zeros((0, 2)), None, Confidence.LOST, np.zeros((4, 4, 3), np.uint8), lane)
+
+
+def test_the_cars_window_drives_on_a_frame_as_soon_as_it_arrives(monkeypatch):
+    # a clock of 30 ticks a second left a frame waiting 0-33 ms (17 on average)
+    waits, _ = _car_window(monkeypatch, 0.05, 20)
+    assert len(waits) >= 15 and np.median(waits) < 0.008
+
+
+def test_the_cars_window_still_ticks_without_video(monkeypatch):
+    # keys, the stop on old video and the link's watchdog (0.3 s) need the loop between frames
+    _, ticks = _car_window(monkeypatch, 0.3, 4)
+    gaps = np.diff(ticks[1:])
+    assert np.median(gaps) < 0.06 and gaps.max() < 0.25

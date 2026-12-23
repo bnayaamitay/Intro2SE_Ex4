@@ -28,12 +28,12 @@ from driver.mount import MountCalibration, road_points
 from driver.choose import make_driver
 from driver.driver import DriveResult
 from driver.params import Params
-from driver.recording import Recorder
+from driver.recording import BackgroundRecorder, Recorder
 from sim.params import SimParams
 from sim.session import Action, Held, ManualControl
 
 CAR_MENU_ITEMS = ("Resume", "Restart", "Quit")
-WINDOW_FPS = 30.0       # faster than the camera, so a new frame is driven on soon after it arrives
+WINDOW_FPS = 30.0       # the window's loop with no new frame; a new frame wakes it at once (wait_frame)
 LONG_OUTAGE_S = 2.0     # no video for this long ends Auto: someone may be walking to the car
 _MENU_ACTIONS = {Action.TOGGLE_MENU, Action.MENU_UP, Action.MENU_DOWN, Action.MENU_SELECT, Action.QUIT}
 NOTICE_S = 4.0          # how long a notice stays on the window
@@ -79,7 +79,7 @@ class CarSession:
         self.paused = self.menu_open = self.quit = False
         self.menu_index = 0
         self._want_record = record
-        self._recorder: Optional[Recorder] = None
+        self._recorder: Optional[BackgroundRecorder] = None
         self._rec_size = None
         self._reset()
 
@@ -127,6 +127,10 @@ class CarSession:
         return age is None or age > self.params.memory_timeout_s
 
     # --- one window frame -----------------------------------------------------------
+
+    def wait_frame(self, seconds: float) -> bool:
+        """Wait for a frame the driver has not seen, at most this long."""
+        return self.camera.wait_newer(self._seen, seconds)
 
     def tick(self, held: Held) -> Optional[CarStep]:
         """Drive on the newest frame if it is new, and send the command. Returns the
@@ -257,7 +261,8 @@ class CarSession:
             while (Path(self.out_dir) / f"{stem}.csv").exists():   # never overwrite a recording
                 n += 1
                 stem = f"{base}_{n}"
-            self._recorder = Recorder(self.out_dir, stem, car_specs.VIDEO_FPS, (w, h), original=True)
+            self._recorder = BackgroundRecorder(
+                Recorder(self.out_dir, stem, car_specs.VIDEO_FPS, (w, h), original=True))
             self._rec_size = (w, h)
             self._rec_stem = stem
             self._save_camera()

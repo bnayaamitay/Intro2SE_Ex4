@@ -172,3 +172,50 @@ def test_link_always_sends_reverse():
 def test_the_camera_reads_through_the_low_delay_stream_by_default():
     from core.stream import open_stream
     assert CarCamera()._open is open_stream
+
+
+def test_a_new_command_leaves_at_once_not_at_the_next_packet():
+    """The packets go out every 50 ms; a new command does not wait for the next one."""
+    class Timed(FakeSock):
+        def sendto(self, data, address):
+            self.sent.append((bytes(data), time.monotonic()))
+
+    s = Timed()
+    link = CarLink(sock=s, rate_hz=2.0, watchdog_s=5.0).start()      # a packet every 500 ms
+    waits = []
+    for speed in (10, 20, 30, 40):
+        time.sleep(0.05)
+        cmd, at = Command(60, speed), time.monotonic()
+        link.send(cmd)
+        time.sleep(0.1)
+        waits.append(next((t - at for data, t in s.sent if data == build_packet(cmd)), None))
+    link.close()
+    assert None not in waits and max(waits) < 0.1
+
+
+def test_the_same_command_again_adds_no_packets():
+    s = FakeSock()
+    link = CarLink(sock=s, rate_hz=5.0).start()
+    for _ in range(100):                                             # the window calls it every tick
+        link.send(Command(60, 30))
+        time.sleep(0.005)
+    link.close()
+    assert len(s.sent) - STOP_REPEATS <= 6
+
+
+def test_wait_newer_returns_when_the_next_frame_arrives():
+    class Slow(FakeCapture):
+        def read(self):
+            time.sleep(0.1)
+            return super().read()
+
+    cam = CarCamera(open_capture=lambda url: Slow([img(1), img(2)]), reopen_s=9.0).start()
+    assert cam.wait_newer(None, 2.0) and cam.latest().index == 0
+    assert cam.wait_newer(None, 0.0)                                 # one is there already
+    at = time.monotonic()
+    assert cam.wait_newer(0, 2.0) and cam.latest().index == 1
+    assert time.monotonic() - at < 1.0
+    at = time.monotonic()
+    assert not cam.wait_newer(1, 0.05)                               # no more frames: the time is up
+    assert 0.03 < time.monotonic() - at < 0.5
+    cam.close()

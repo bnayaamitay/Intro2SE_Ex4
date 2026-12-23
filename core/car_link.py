@@ -1,8 +1,8 @@
 """
 The connection to the real car: commands out over UDP, camera frames in over RTSP.
 
-CarLink sends the current command about 20 times per second on its own thread,
-and sends stop when the program has not set a command for a moment (watchdog),
+CarLink sends the current command about 20 times per second on its own thread, a new
+command at once, and sends stop when the program has not set a command for a moment (watchdog),
 so a frozen or crashed program does not leave the car driving. Nothing is sent
 before start().
 
@@ -45,6 +45,7 @@ class CarLink:
         self._command = Command.stop()
         self._set_at: Optional[float] = None
         self._thread: Optional[threading.Thread] = None
+        self._new = threading.Event()       # a new command is set: send it now
         self.closed = False
 
     def start(self) -> "CarLink":
@@ -53,9 +54,14 @@ class CarLink:
         return self
 
     def send(self, cmd: Command) -> None:
-        """The command to send from now on (call it every frame: it also feeds the watchdog)."""
+        """The command to send from now on (call it every frame: it also feeds the watchdog).
+        A command other than the last leaves at once: waiting for the next packet of the 20 a
+        second cost 0-50 ms (about 20 on the median, measured to a fake socket, 2026-12-23)."""
         with self._lock:
+            new = cmd != self._command
             self._command, self._set_at = cmd, self._clock()
+        if new:
+            self._new.set()
 
     def pump(self) -> Command:
         """Send one packet now: the set command, or stop if it is too old."""
@@ -83,6 +89,7 @@ class CarLink:
         if self.closed:
             return
         self.closed = True
+        self._new.set()                     # the thread may be waiting for its next packet
         if self._thread is not None:
             self._thread.join(timeout=1.0)
         self.stop()
@@ -90,8 +97,9 @@ class CarLink:
 
     def _run(self) -> None:
         while not self.closed:
+            self._new.clear()               # before pump: a command set from here on wakes the wait
             self.pump()
-            time.sleep(self._period)
+            self._new.wait(self._period)
 
 
 @dataclass(frozen=True)
@@ -110,7 +118,7 @@ class CarCamera:
         self._open = open_capture
         self._reopen_s = reopen_s
         self._clock = clock
-        self._lock = threading.Lock()
+        self._lock = threading.Condition()  # notified on each new frame
         self._latest: Optional[Frame] = None
         self._count = 0
         self._first = threading.Event()
@@ -125,6 +133,13 @@ class CarCamera:
     def latest(self) -> Optional[Frame]:
         with self._lock:
             return self._latest
+
+    def wait_newer(self, index: Optional[int], timeout_s: float) -> bool:
+        """Wait (at most timeout_s) for a frame other than the one of this index (None: any
+        frame); True when there is one."""
+        with self._lock:
+            return self._lock.wait_for(
+                lambda: self._latest is not None and self._latest.index != index, timeout_s)
 
     def wait_first(self, timeout_s: float) -> bool:
         """True once a first frame has arrived (waits at most timeout_s)."""
@@ -157,4 +172,5 @@ class CarCamera:
             with self._lock:
                 self._latest = Frame(self._count, self._clock(), image)
                 self._count += 1
+                self._lock.notify_all()
             self._first.set()
