@@ -50,7 +50,6 @@ class Camera:
         self.rng = rng
         self.prev: Optional[np.ndarray] = None
         self.pitch = self.roll = 0.0                     # current bounce, degrees
-        self._last_noise: Optional[int] = None           # the noise picture of the last frame
         self.brightness = float(rng.uniform(1 - sim.brightness_jitter, 1 + sim.brightness_jitter))
         self._build_floor_rays()
         self._build_mipmaps()
@@ -106,16 +105,6 @@ class Camera:
         """A few noise pictures made once from the seeded generator; each frame uses one."""
         shape = (NOISE_FRAMES, FRAME_HEIGHT, FRAME_WIDTH, 3)
         self.noise = np.round(self.rng.normal(0, self.p.noise_std, shape)).astype(np.int16)
-
-    def _noise_index(self) -> int:
-        """One of the noise pictures, never the last frame's: a picture drawn twice in a row is a
-        still pattern above the horizon, and the camera's own yaw (driver/yaw.py) locks onto it
-        (in the hall, 6 of 240 frames of a turn on the spot read near 0 deg)."""
-        k = int(self.rng.integers(NOISE_FRAMES - 1))
-        if self._last_noise is not None and k >= self._last_noise:
-            k += 1
-        self._last_noise = k
-        return k
 
     # --- drawing ----------------------------------------------------------------
 
@@ -189,7 +178,7 @@ class Camera:
             self.prev = frame
         out = cv2.multiply(frame, self.light, dtype=cv2.CV_16S)
         if p.noise_std > 0:
-            out = cv2.add(out, self.noise[self._noise_index()], dtype=cv2.CV_16S)
+            out = cv2.add(out, self.noise[int(self.rng.integers(NOISE_FRAMES))], dtype=cv2.CV_16S)
         out = np.clip(out, 0, 255).astype(np.uint8)
         ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, p.jpeg_quality])
         return cv2.imdecode(buf, cv2.IMREAD_COLOR)
