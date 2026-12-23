@@ -78,10 +78,47 @@ def test_a_plain_room_gives_no_yaw(camera):
 
 
 def test_a_turn_faster_than_the_car_can_is_no_yaw(camera):
-    """8 deg in 0.02 s is 400 deg/s: a mismatch, not the car (its full lock: 10-45 deg/s)."""
+    """12 deg within one camera frame (1/30 s) is 360 deg/s: a mismatch, not the car (its full
+    lock: 10-45 deg/s forward, up to 175 deg/s in reverse)."""
     cal, rays, room = camera
-    assert _yaw(cal, rays, room, 0.0, 8.0, dt=0.02) is None
-    assert _yaw(cal, rays, room, 0.0, 8.0, dt=0.1) == pytest.approx(8.0, abs=0.3)
+    assert _yaw(cal, rays, room, 0.0, 12.0, dt=0.02) is None
+    assert _yaw(cal, rays, room, 0.0, 12.0, dt=0.1) == pytest.approx(12.0, abs=0.3)
+
+
+def test_a_frame_that_came_early_still_reads_its_turn(camera):
+    """The frame's time is when it arrived: 2 ms after the last one it still carries a whole camera
+    frame's turn (run 221944: 0.40 deg in 0.002 s)."""
+    cal, rays, room = camera
+    assert _yaw(cal, rays, room, 0.0, 0.5, dt=0.002) == pytest.approx(0.5, abs=0.2)
+
+
+def test_a_frame_after_a_long_gap_gives_no_yaw(camera):
+    """Past half a second the room may have turned beyond what the band can read; the next frame
+    reads again."""
+    cal, rays, room = camera
+    yaw = CameraYaw(cal)
+    yaw.update(room_frame(room, 0.0, rays, noise=2.0, seed=1), 0.07)
+    assert yaw.update(room_frame(room, 3.0, rays, noise=2.0, seed=2), 0.6) is None
+    assert yaw.update(room_frame(room, 4.0, rays, noise=2.0, seed=3), 0.07) == pytest.approx(1.0, abs=0.2)
+
+
+def test_a_failed_match_gives_no_yaw(camera, monkeypatch):
+    """phaseCorrelate's peak can come back as NaN, or its shift blow up near a response of 0."""
+    import driver.yaw
+    cal, rays, room = camera
+    for out in (((float("nan"), 0.0), float("nan")), ((float("nan"), 0.0), 0.9), ((-565.0, 340.0), -0.0)):
+        monkeypatch.setattr(driver.yaw.cv2, "phaseCorrelate", lambda *a, out=out: out)
+        assert _yaw(cal, rays, room, 0.0, 1.0) is None
+
+
+@pytest.mark.parametrize("horizon", [185.0, 193.0, 200.0])
+def test_the_band_lies_inside_the_frame(horizon):
+    """For the car's mounts (horizon rows 189.7-194.4 measured) and beyond, through the lens too."""
+    from driver.yaw import band_maps
+    for lens in (None, load_lens()):
+        K, dist, row = camera_model(car_calibration(Mount(horizon_row=horizon), lens))
+        mx, my = band_maps(K, dist, row, 0.2)
+        assert mx.min() >= 0 and mx.max() <= 639 and my.min() >= 0 and my.max() <= 359
 
 
 def test_reset_forgets_the_last_frame(camera):

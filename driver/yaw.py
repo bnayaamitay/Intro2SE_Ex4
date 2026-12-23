@@ -28,6 +28,9 @@ from driver.params import A4_WIDTH_CM, Calibration
 BAND_DEG = (1.0, 21.0)      # elevation above the horizon: the room, not the floor
 HALF_WIDTH_DEG = 35.0       # azimuth either side of the camera's axis (the frame shows ~93 deg)
 BLUR_DEG = 0.8              # high-pass: the band minus a blur this wide, so edges count, not light
+MIN_STEP_S = 1 / 30         # the camera's frame interval: a frame's time is when it arrived, and one that
+                            # came 2 ms after the last still carries a whole frame's turn (the camera
+                            # sends ~30 fps; measured from the turn per frame over 21,732 full-lock frames)
 
 
 def camera_model(calibration: Calibration) -> Tuple[np.ndarray, np.ndarray, float]:
@@ -74,19 +77,26 @@ def band_maps(K: np.ndarray, dist: np.ndarray, horizon_row: float,
 class CameraYaw:
     """The yaw between consecutive 640x360 frames, + to the right, from the room above the horizon.
 
-    update() gives None for the first frame, for a match whose phase-correlation peak is below
-    min_response (a plain or changing view), and for a turn faster than max_deg_s (the car's full
-    lock turns 10-45 deg/s).
+    update() gives None for the first frame, for a frame more than max_gap_s after the last (the
+    band reads up to ~25-30 deg between two frames), for a match whose phase-correlation peak is
+    below min_response (a plain or changing view, a hand on the car), and for a turn faster than
+    max_deg_s over the frame's time (at least MIN_STEP_S).
 
-    min_response 0.2 (2026-12-23, 640x360 at 0.2 deg a pixel): two frames of a plain room with
-    video noise peak at 0.03 typically and at most 0.135 in 300 tries; the car's recordings (161323,
-    204554, 221944, 231518, 232852: 6525 frames) peak at 0.96 typically, 1 % of frames below
-    0.28-0.85 depending on the run, and 6 frames below 0.15."""
+    min_response 0.2 (2026-12-23, 640x360 at 0.2 deg a pixel; tied to this band's size: the peak
+    of a match between unrelated views shrinks roughly as 1 / sqrt(band pixels), so a smaller band
+    needs a higher gate): frames of run 161323 more than 90 deg apart peak at 0.146 at the 99th
+    percentile and 0.20 at the 99.9th (3000 pairs); synthetic video noise alone at most 0.135; true
+    matches at full lock over 33 runs: 0.153 at the 0.1th percentile, 0.54 at the 1st. Below 0.2 a
+    lock's frames dropped 33 of 46,569 good matches (the controller fills them in); at 0.05, frames
+    of the car being lifted by hand (run 202324, 38.0-38.6 s) added up to 39 deg to its lock.
+    max_deg_s 250: real rates reach 100-120 deg/s at 15 % and 140-175 deg/s in reverse at full lock;
+    the commands of a corner turn are at most ~25 deg/s."""
 
     def __init__(self, calibration: Calibration, deg_px: float = 0.2, min_response: float = 0.2,
-                 max_deg_s: float = 120.0):
+                 max_deg_s: float = 250.0, max_gap_s: float = 0.5):
         K, dist, horizon = camera_model(calibration)
         self.deg_px, self.min_response, self.max_deg_s = deg_px, min_response, max_deg_s
+        self.max_gap_s = max_gap_s
         self.map_x, self.map_y = band_maps(K, dist, horizon, deg_px)
         h, w = self.map_x.shape
         self._window = cv2.createHanningWindow((w, h), cv2.CV_32F)
@@ -105,13 +115,14 @@ class CameraYaw:
                          borderMode=cv2.BORDER_REPLICATE).astype(np.float32)
         band -= cv2.GaussianBlur(band, (0, 0), self._blur)
         prev, self._prev = self._prev, band
-        if prev is None:
+        if prev is None or (dt is not None and dt > self.max_gap_s):
             return None
         (dx, _), response = cv2.phaseCorrelate(prev, band, self._window)
         self.response = float(response)
         yaw = -dx * self.deg_px                  # the room slides left when the car turns right
-        if response < self.min_response:
+        if not (response >= self.min_response and math.isfinite(yaw)):    # NaN fails too
             return None
-        if dt is not None and dt > 0 and abs(yaw) > self.max_deg_s * dt:
+        step = MIN_STEP_S if dt is None else max(dt, MIN_STEP_S)
+        if abs(yaw) > self.max_deg_s * step:
             return None
         return float(yaw)

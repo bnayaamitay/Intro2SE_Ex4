@@ -18,13 +18,20 @@ The new tests go in `tests/test_camera_yaw.py` (the measurement) and `tests/test
 4. **The controller.** `take_yaw`, the angle counted from the frame after the turn's start (the
    commands' yaw in a frame without one), the angle gates in `_done_confidence`, `_done_out` and
    the caps, `turned_deg`.
-   - Tests with traced lanes: a U-turn's one edge before and after 135 deg, whatever the time; a
-     normal turn's 60 deg; the outer side's 65 deg; both caps; `corner_max_s` still a backstop; a
-     frame without a camera yaw; a left turn; the angle's start and reset; the switch off.
+   - Tests with traced lanes: a U-turn's one edge before and after 150 deg, whatever the time; a
+     normal turn's 60 deg, a right one's own angle; the outer side's 65 deg (a U-turn's 150); both
+     caps; `corner_max_s` still a backstop; a frame without a camera yaw (the turn's camera rate,
+     the last turn's, the commands'); a turn the camera mostly missed; a left turn; the angle's
+     start and reset; the switch off.
 5. **Driver and overlay.** `Driver` builds the measurement with the calibration, runs it on the
    resized frame, hands the yaw on; `forget_motion` resets it. `DriveResult.turned_deg` and the
    angle in `state_text` (the window and the overlay video).
-6. **The real-car set and checks.**
+6. **After the design review** (two reviewers: the measurement, the gates against 10 runs): the
+   response gate at 0.2 with its basis, the plausibility cap over at least one camera frame at
+   250 deg/s, no yaw after a 0.5 s gap, NaN rejected; the U-turn's one-edge angle 150, a right
+   corner's own one-edge angle, the outer side in a U-turn from that angle; a missing frame filled
+   by the camera's own rate; a turn the camera mostly missed judged by the seconds.
+7. **The real-car set and checks.**
    - Replays of the real runs with and without the angle gates: each turn's end, its angle and
      why it ended, frames without a camera yaw, the time a frame.
    - Set `turn_by_angle` and `corner_max_s` 15 s in `params/classic_out30.json`.

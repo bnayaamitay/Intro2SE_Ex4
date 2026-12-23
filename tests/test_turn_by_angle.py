@@ -13,7 +13,7 @@ from tests.test_uturn import LONG, ulane
 
 # LONG: a turn ends on the dashes or both edges; on one edge only after 5 s (a U-turn: 10 s)
 ANGLE = dataclasses.replace(LONG, turn_by_angle=True, corner_max_s=100.0, corner_done_one_edge_deg=60.0,
-                            uturn_done_one_edge_deg=135.0, corner_done_out_deg=65.0,
+                            uturn_done_one_edge_deg=150.0, corner_done_out_deg=65.0,
                             corner_max_deg=150.0, uturn_max_deg=195.0)
 DT = 0.04
 ONE_EDGE = ulane(0, conf=Confidence.ONE_EDGE, p=ANGLE)      # the road straight ahead, one edge seen
@@ -43,16 +43,30 @@ def feed(c, the_lane, yaw, n, t0=DT):
 def test_a_u_turn_ends_on_one_edge_only_past_its_angle_whatever_the_time():
     # 232852's second U-turn: 162 deg by 12 s; 162323 and 165146 took 7.0-7.4 s for the same turn
     c = turn()
-    t = feed(c, ONE_EDGE, 0.4, 325)              # 13 s, 130 deg: past uturn_done_one_edge_s (10 s)
+    t = feed(c, ONE_EDGE, 0.4, 360)              # 14.4 s, 144 deg: past uturn_done_one_edge_s (10 s)
     assert c.corner_since is not None
-    feed(c, ONE_EDGE, 0.4, 20, t0=t)             # past 135 deg
+    feed(c, ONE_EDGE, 0.4, 30, t0=t)             # past 150 deg
     assert c.corner_since is None
 
 
 def test_a_fast_u_turn_ends_on_one_edge_at_its_angle():
     c = turn()
-    feed(c, ONE_EDGE, 4.0, 40)                   # 160 deg in 1.6 s
+    feed(c, ONE_EDGE, 4.0, 45)                   # 180 deg in 1.8 s
     assert c.corner_since is None
+
+
+def test_a_right_corner_ends_on_one_edge_past_its_own_angle():
+    # a right U-turn whose island tip was missed is a plain right turn: its false one-edge views
+    # (62-90 deg) must not end it; on the mat the right corners end on both edges
+    p = dataclasses.replace(ANGLE, corner_done_one_edge_right_deg=115.0)
+    c = turn(p, tip=False)
+    t = feed(c, ONE_EDGE, 0.5, 220)              # 110 deg
+    assert c.corner_since is not None
+    feed(c, ONE_EDGE, 0.5, 20, t0=t)             # past 115 deg
+    assert c.corner_since is None
+    left = turn(p, side=-1, tip=False)
+    feed(left, ONE_EDGE, -0.5, 130)              # 65 deg: a left corner keeps corner_done_one_edge_deg
+    assert left.corner_since is None
 
 
 def test_a_corner_ends_on_one_edge_past_corner_done_one_edge_deg():
@@ -70,6 +84,16 @@ def test_the_road_to_the_outer_side_ends_a_turn_only_past_corner_done_out_deg():
     t = feed(c, out, 0.5, 120)                   # 60 deg
     assert c.corner_since is not None
     feed(c, out, 0.5, 20, t0=t)
+    assert c.corner_since is None
+
+
+def test_in_a_u_turn_the_outer_side_counts_only_past_its_one_edge_angle():
+    p = dataclasses.replace(ANGLE, corner_done_cm=4.0, corner_done_out_cm=6.0)
+    c = turn(p)
+    out = lane(x_cm=-5.0, p=p)                   # both edges, 5 cm to the U-turn's outer side
+    t = feed(c, out, 1.0, 140)                   # 140 deg: past corner_done_out_deg
+    assert c.corner_since is not None
+    feed(c, out, 1.0, 15, t0=t)                  # past uturn_done_one_edge_deg
     assert c.corner_since is None
 
 
@@ -91,16 +115,42 @@ def test_a_car_that_does_not_turn_still_stops_at_corner_max_s():
     assert c.corner_since is None
 
 
-def test_a_frame_without_a_camera_yaw_adds_the_commands_yaw():
+def test_a_frame_without_a_camera_yaw_adds_the_turns_own_rate():
+    # the commands' yaw read the right lock 0.42-0.85x the camera's at 6.05 %, the left 1.09-1.30x
+    # at 7.06 % (2026-12-22/23 runs): the camera's own rate in this turn fills a frame it missed
     c = turn()
-    t = feed(c, LOST, 1.0, 10)
-    assert c.turned_deg == pytest.approx(10.0)
-    lock = c.last
+    t = feed(c, LOST, 1.0, 20)                   # 25 deg/s by the camera over 0.8 s
     feed(c, LOST, None, 1, t0=t)
+    assert c.turned_deg == pytest.approx(21.0)
+
+
+def test_a_turn_starts_from_the_last_turns_rate_to_its_side():
+    c = turn(tip=False)
+    t = feed(c, ONE_EDGE, 1.0, 70)               # ends on one edge past 60 deg, at 25 deg/s
+    assert c.corner_since is None
+    c.take_yaw(0.0)
+    c.step(ulane(1, corner_cm=ANGLE.corner_turn_cm - 1.0, corner_side=1, p=ANGLE), t + 10.0)
+    assert c.corner_since is not None
+    feed(c, LOST, None, 1, t0=t + 10.0 + DT)
+    assert c.turned_deg == pytest.approx(1.0)
+
+
+def test_without_any_camera_yaw_the_commands_yaw_counts():
+    c = turn()
+    lock = c.last
+    feed(c, LOST, None, 1)
     steer = math.radians(car_specs.steer_deg(lock.wheel, ANGLE.max_steer_deg, ANGLE.max_steer_left_deg))
     model = math.degrees(travel_cm_s(lock, ANGLE) / ANGLE.wheelbase_cm * math.tan(steer) * DT)
     assert model > 0.5
-    assert c.turned_deg == pytest.approx(10.0 + model)
+    assert c.turned_deg == pytest.approx(model)
+
+
+def test_a_turn_the_camera_mostly_missed_is_judged_by_the_seconds():
+    c = turn()                                   # a U-turn: one edge after uturn_done_one_edge_s (10 s)
+    t = feed(c, ONE_EDGE, None, int(6.0 / DT))   # the commands' yaw alone counts far past 150 deg
+    assert c.corner_since is not None
+    feed(c, ONE_EDGE, None, int(4.5 / DT), t0=t)
+    assert c.corner_since is None
 
 
 def test_a_left_turn_counts_its_own_way():

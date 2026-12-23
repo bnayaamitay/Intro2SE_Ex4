@@ -69,7 +69,7 @@ class Driver:
         if not p.turn_by_angle:
             return None
         from driver.yaw import CameraYaw
-        return CameraYaw(calibration, p.yaw_deg_px, p.yaw_min_response, p.yaw_max_deg_s)
+        return CameraYaw(calibration, p.yaw_deg_px, p.yaw_min_response, p.yaw_max_deg_s, p.yaw_max_gap_s)
 
     def forget_motion(self, running: Command) -> None:
         """The car was driven by someone else: see Controller.forget_motion."""

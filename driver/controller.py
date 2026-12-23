@@ -57,7 +57,7 @@ from __future__ import annotations
 import math
 from collections import deque
 from dataclasses import replace
-from typing import Deque, Optional, Tuple
+from typing import Deque, Dict, Optional, Tuple
 
 import numpy as np
 
@@ -67,6 +67,11 @@ from driver.lane import Confidence, LaneEstimate
 from driver.loop_memory import LoopMemory
 from driver.params import Params
 from driver.recovery import RecoveryLadder
+
+# turn_by_angle: a corner turn's own rate from the camera counts after this many seconds of its
+# frames, and the share of frames without a camera yaw after this many frames
+RATE_MIN_S = 0.5
+MISSING_MIN_FRAMES = 10
 
 
 def steer_to_wheel(target_cm: Tuple[float, float], params: Params) -> float:
@@ -126,6 +131,9 @@ class Controller:
         self._side_votes: Deque[Tuple[float, int]] = deque()   # (t, side) of the corners seen lately
         self._uturn_turn = False    # this corner turn began with an island's tip of its side ahead
         self._turned = 0.0          # degrees this corner turn has turned toward its side (turn_by_angle)
+        self._turn_frames = self._turn_missing = 0   # its frames since the start, and those without a camera yaw
+        self._cam_deg = self._cam_s = 0.0            # the camera's degrees toward its side, over these seconds
+        self._side_rate: Dict[int, float] = {}       # deg/s of the last turn to each side, by the camera
         self._yaw_in: Optional[float] = None   # the camera's yaw handed in for the next step (take_yaw)
         self._yaw: Optional[float] = None      # ...and this step's
         self._step_dt = 0.0         # seconds since the last step
@@ -193,7 +201,8 @@ class Controller:
         self._last_heading, self._last_forward_wheel = None, float(WHEEL_CENTER)
         self.lost_since, self.good_frames = None, 0
         self.turn_since, self.tight_frames, self.turn_blocked = None, 0, False
-        self.corner_since, self.corner_side, self._corner_done, self._turned = None, 0, 0, 0.0
+        self.corner_since, self.corner_side, self._corner_done = None, 0, 0
+        self._start_angle()
         self._yaw_in = None
         self._seen_side, self._seen_side_t, self._corner_near_t = 0, 0.0, None
         self._side_votes.clear()
@@ -587,7 +596,7 @@ class Controller:
                     and not (p.corner_rest_same_side and side != self._corner_end_side)):
                 return None
             self.corner_since, self.corner_side, self._seen_side, self._corner_done = t, side, 0, 0
-            self._turned = 0.0                         # from the next frame: this one's yaw came before
+            self._start_angle()                        # from the next frame: this one's yaw came before
             self._next_side = 0
             self._uturn_turn = p.uturn_cue and lane.uturn_side == side
             self._side_votes.clear()
@@ -596,8 +605,7 @@ class Controller:
         else:
             held = t - self.corner_since
             if p.turn_by_angle:
-                yaw = self._yaw if self._yaw is not None else self._own_yaw(self._step_dt)
-                self._turned += self.corner_side * yaw
+                self._turned += self._turn_step()
             if self.p.corner_exit_hold_s > 0 and lane.far_point_cm is not None:
                 d = lane.far_side_cm
                 if abs(d) >= p.far_bend_full_cm and (1 if d > 0 else -1) == -self.corner_side:
@@ -611,6 +619,8 @@ class Controller:
             if (held > p.corner_max_s or self._past_max_angle()
                     or (held >= p.corner_min_s and self._corner_done >= p.corner_done_frames)):
                 self._corner_end_side = self.corner_side
+                if self._cam_s >= RATE_MIN_S:
+                    self._side_rate[self.corner_side] = self._cam_deg / self._cam_s
                 self._exit_shift = self._exit_keep(lane, t)
                 self.wide_offset_cm = self._exit_shift
                 self.corner_since, self.corner_side, self._corner_end_t = None, 0, t
@@ -641,10 +651,37 @@ class Controller:
                 and lane.corner_cm <= p.corner_out_from_cm
                 and self._seen_side > 0 and t - self._seen_side_t <= p.corner_side_keep_s)
 
+    def _start_angle(self) -> None:
+        """A corner turn's angle and its camera counts start again."""
+        self._turned, self._turn_frames, self._turn_missing = 0.0, 0, 0
+        self._cam_deg = self._cam_s = 0.0
+
+    def _turn_step(self) -> float:
+        """This frame's degrees toward the corner turn's side: the camera's yaw; in a frame without
+        one, the camera's rate so far in this turn (from RATE_MIN_S of its frames; before that the
+        last turn's to the same side), else the commands' yaw. The commands read the mat's right lock
+        0.42-0.85x the camera's at 6.05 %, the left 1.09-1.30x at 7.06 % (2026-12-22/23 runs)."""
+        side, dt = self.corner_side, self._step_dt
+        self._turn_frames += 1
+        if self._yaw is not None:
+            self._cam_deg += side * self._yaw
+            self._cam_s += dt
+            return side * self._yaw
+        self._turn_missing += 1
+        rate = self._cam_deg / self._cam_s if self._cam_s >= RATE_MIN_S else self._side_rate.get(side)
+        return rate * dt if rate is not None else side * self._own_yaw(dt)
+
+    def _by_angle(self) -> bool:
+        """The corner turn's gates count degrees: turn_by_angle on, and the camera saw at least
+        1 - yaw_missing_max of the turn's frames (else its angle is mostly guessed: the seconds rule)."""
+        p = self.p
+        return p.turn_by_angle and not (self._turn_frames >= MISSING_MIN_FRAMES
+                                        and self._turn_missing > p.yaw_missing_max * self._turn_frames)
+
     def _past_max_angle(self) -> bool:
         """With turn_by_angle: the turn has gone past corner_max_deg (a U-turn: uturn_max_deg)."""
         p = self.p
-        if not p.turn_by_angle:
+        if not self._by_angle():
             return False
         cap = p.uturn_max_deg if self._uturn_turn and p.uturn_max_deg > 0 else p.corner_max_deg
         return 0 < cap < self._turned
@@ -657,10 +694,12 @@ class Controller:
         edge in view, while the turn waited for the dashes or both edges (2026-12-22 run 131048);
         good turns took 5-11 s."""
         p = self.p
-        if p.turn_by_angle:
+        if self._by_angle():
             gate, done = p.corner_done_one_edge_deg, self._turned
             if self._uturn_turn and p.uturn_done_one_edge_deg > 0:
                 gate = p.uturn_done_one_edge_deg
+            elif self.corner_side > 0 and p.corner_done_one_edge_right_deg > 0:
+                gate = p.corner_done_one_edge_right_deg
         else:
             gate, done = p.corner_done_one_edge_s, held
             if self._uturn_turn and p.uturn_done_one_edge_s > 0:
@@ -676,7 +715,13 @@ class Controller:
         one edge read off the mat's border put it 6.6 cm to the outer side, the turn ended on
         that, and the car drove off the mat."""
         p = self.p
-        early = self._turned < p.corner_done_out_deg if p.turn_by_angle else held < p.corner_done_out_s
+        if self._by_angle():
+            out_deg = p.corner_done_out_deg
+            if self._uturn_turn and p.uturn_done_one_edge_deg > 0:
+                out_deg = max(out_deg, p.uturn_done_one_edge_deg)   # a U-turn: not before its one-edge angle
+            early = self._turned < out_deg
+        else:
+            early = held < p.corner_done_out_s
         if p.corner_done_out_cm <= 0 or early or confidence < p.corner_done_confidence:
             return p.corner_done_cm
         return p.corner_done_out_cm
