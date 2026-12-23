@@ -94,9 +94,6 @@ class Driver:
             self.controller.take_yaw(self.yaw.update(small, yaw_dt))
         bev, valid = self.birdseye.warp(small)
         self.lane_finder.pursuit_cm = self.controller.pursuit_cm()
-        # one edge read on the wrong side is put back only out of a turn: at full lock the road
-        # really jumps across the view (the right U-turn of run 161323 ended early with it)
-        self.lane_finder.side_jumps_ok = self.controller.in_corner or self.controller.in_turn_memory
         path = None
         if self.path_finder is not None:
             dt = t - self._last_t if self._last_t is not None and t > self._last_t else 0.0

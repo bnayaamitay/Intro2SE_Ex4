@@ -188,9 +188,41 @@ def test_switch_off_changes_nothing():
     assert on.wide_offset_cm == 0.0
 
 
-def test_unknown_width_no_shift():
+@pytest.mark.parametrize("width", [None, 4.0])
+def test_no_shift_without_a_width_or_room(width):
     c = Controller(ON)
-    run(c, [lane(10.0, width=None)] * 20)
+    run(c, [lane(10.0, width=width)] * 20)
+    assert c.wide_offset_cm == 0.0
+
+
+def test_shift_moves_at_its_rates_out_across_and_back():
+    # out to the left of a right turn, across for a left one, back to the middle of a straight
+    offs = [o for _, o in run(Controller(ON), [lane(10.0)] * 30 + [lane(-10.0)] * 30 + [lane()] * 30)]
+    assert offs[29] == pytest.approx(-ROOM) and offs[59] == pytest.approx(ROOM)
+    assert np.abs(np.diff(offs)).max() <= ON.wide_step_cm + 1e-9
+    back = np.diff(offs[59:])
+    assert back.max() <= 1e-9 and back.min() >= -ON.wide_return_cm - 1e-9
+    assert offs[-1] == pytest.approx(0.0, abs=1e-9)
+
+
+def test_shift_goes_across_the_roads_direction():
+    c = Controller(ON)
+    turned = replace(lane(10.0), heading_deg=30.0)
+    run(c, [turned] * 30)
+    x, f = c._wide_target(turned)
+    # to the left of a road heading 30 degrees right: to the left and ahead
+    assert x == pytest.approx(-ROOM * math.cos(math.radians(30.0)))
+    assert f == pytest.approx(ON.steer_lookahead_cm + ROOM * math.sin(math.radians(30.0)))
+
+
+def test_shift_starts_over_when_the_road_is_lost_or_someone_else_drove():
+    c = Controller(ON)
+    run(c, [lane(10.0)] * 30)
+    run(c, [lane(conf=Confidence.LOST)], t0=1.2)
+    assert c.wide_offset_cm == 0.0
+    run(c, [lane(10.0)] * 30, t0=1.24)
+    assert c.wide_offset_cm < 0
+    c.forget_motion(c.last)
     assert c.wide_offset_cm == 0.0
 
 
