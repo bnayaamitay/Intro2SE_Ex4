@@ -34,6 +34,11 @@ MAX_STEER_LEFT_DEG = 13.9       # ... to the LEFT (byte 64): the car turns wider
 # the old 0xA0 top as 30, 40 and 50 %: the same throttle bytes are 6.05, 8.07 and 10.08 % at
 # 0xFF (in SPEED_TABLE: about 6, 20 and 21 cm/s on a straight line).
 FULL_LOCK_RATE_DEG_S = ((6.05, 10.0), (8.07, 21.0), (10.08, 45.0))
+# On the pink mat the camera's own yaw (driver/yaw.py; 2026-12-22/23, the full locks of the
+# recorded runs) reads faster turns than this table, and the two locks differ: the right lock
+# 13.7-16.3 deg/s at 6.05-7.06 % (at 6.05 % 14-24 deg/s from run to run: the afternoon runs
+# turned faster), the left 10.6-14.1 deg/s. So the commands' yaw (this table) reads the right lock
+# 0.42-0.85x the camera's at 6.05 %, the left 1.09-1.30x at 7.06 %.
 # Lens, in the driver's 640x360 frame, measured from a ruler lying straight ahead on the
 # floor (output/calibration, 2026-12-08): its edges meet at row 199 (the horizon), and its
 # far end, about 17.4 cm ahead, is 52.6 rows below it -> f = 52.6 * 17.4 / 3. The ruler's
