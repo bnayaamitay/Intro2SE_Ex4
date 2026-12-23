@@ -144,6 +144,14 @@ def test_state_text():
     assert state_text(result()) == "DASHES"
 
 
+def test_state_text_shows_a_turns_angle():
+    """With turn_by_angle the corner turn's angle so far: the video shows what ended the turn."""
+    from dataclasses import replace
+
+    from driver.overlay import state_text
+    assert state_text(replace(result(), turned_deg=74.4)) == "DASHES  turn 74 deg"
+
+
 def test_draw_shows_the_state():
     frame = np.zeros((360, 640, 3), np.uint8)
     a = draw(frame, _with_road(_road()))

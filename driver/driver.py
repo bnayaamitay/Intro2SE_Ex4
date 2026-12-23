@@ -36,12 +36,15 @@ class DriveResult:
     far_image: Optional[Tuple[float, float]] = None      # the far point (the blue dot): sets the simple
                                                          # driver's speed; the classic one's early outside line
     uturn_image: Optional[Tuple[float, float]] = None    # an island's tip ahead (a U-turn coming, uturn_cue)
+    turned_deg: Optional[float] = None    # the corner turn's angle so far (turn_by_angle), None out of a turn
 
 
 class Driver:
     def __init__(self, params: Params, camera: Optional[str] = None):
         self.params = params
-        self.birdseye = BirdsEye(params, params.calibration(camera))
+        calibration = params.calibration(camera)
+        self.birdseye = BirdsEye(params, calibration)
+        self.yaw = self._camera_yaw(calibration)   # with turn_by_angle: the car's yaw from its camera
         self.lane_finder = LaneFinder(params, self.birdseye.px_per_cm, self.birdseye.near_cm)
         self.controller = Controller(params)
         self.path_finder = None                  # with along_path: the path along the road (#50)
@@ -55,15 +58,26 @@ class Driver:
     def set_calibration(self, calibration: Calibration) -> None:
         """A new camera calibration (the lens, the mount): the bird's-eye view is rebuilt."""
         self.birdseye = BirdsEye(self.params, calibration)
+        self.yaw = self._camera_yaw(calibration)
         self.lane_finder = LaneFinder(self.params, self.birdseye.px_per_cm, self.birdseye.near_cm)
         if self.path_finder is not None:
             self.path_finder.new_view()
+
+    def _camera_yaw(self, calibration: Calibration):
+        """The camera's yaw measurement (driver/yaw.py) for this calibration, or None (turn_by_angle off)."""
+        p = self.params
+        if not p.turn_by_angle:
+            return None
+        from driver.yaw import CameraYaw
+        return CameraYaw(calibration, p.yaw_deg_px, p.yaw_min_response, p.yaw_max_deg_s)
 
     def forget_motion(self, running: Command) -> None:
         """The car was driven by someone else: see Controller.forget_motion."""
         self.controller.forget_motion(running)
         if self.path_finder is not None:
             self.path_finder.forget()
+        if self.yaw is not None:
+            self.yaw.reset()
 
     def ran(self, cmd: Command) -> None:
         """The command that really moved the car since the last frame. A replay of a recorded
@@ -74,6 +88,9 @@ class Driver:
         """Process one BGR frame of any size, taken at time t (seconds)."""
         h, w = frame.shape[:2]
         small = cv2.resize(frame, (FRAME_WIDTH, FRAME_HEIGHT), interpolation=cv2.INTER_AREA)
+        if self.yaw is not None:
+            yaw_dt = t - self._last_t if self._last_t is not None and t > self._last_t else None
+            self.controller.take_yaw(self.yaw.update(small, yaw_dt))
         bev, valid = self.birdseye.warp(small)
         self.lane_finder.pursuit_cm = self.controller.pursuit_cm()
         # one edge read on the wrong side is put back only out of a turn: at full lock the road
@@ -108,7 +125,8 @@ class Driver:
         road = RoadView(self._project(road_bev.left, w, h), self._project(road_bev.right, w, h),
                         road_bev.seen, {}, road_bev.state)
         return DriveResult(command, center, lane.center_offset, lane.confidence, bev, lane, target,
-                           road, road_bev, far, self._cm_to_frame(tip.apex, w, h) if tip is not None else None)
+                           road, road_bev, far, self._cm_to_frame(tip.apex, w, h) if tip is not None else None,
+                           self.controller.turned_deg)
 
     def _with_path(self, lane: LaneEstimate, path, t: float = 0.0) -> LaneEstimate:
         """The lane with what the path along the road knows better. Always the far point: the

@@ -31,8 +31,12 @@ POINT_COLORS = {"left": LEFT_POINT, "right": RIGHT_POINT, "dash": DASH_POINT}
 
 
 def state_text(result: DriveResult) -> str:
-    """What the driver is doing: the road view's state, else the lane's confidence."""
-    return result.road.state if result.road is not None else result.confidence.name
+    """What the driver is doing: the road view's state, else the lane's confidence; in a corner
+    turn with turn_by_angle, the angle turned so far."""
+    text = result.road.state if result.road is not None else result.confidence.name
+    if result.turned_deg is not None:
+        text += f"  turn {result.turned_deg:.0f} deg"
+    return text
 
 
 def _runs(flags: np.ndarray):

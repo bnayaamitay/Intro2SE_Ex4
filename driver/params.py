@@ -155,6 +155,22 @@ class Params:
     corner_done_one_edge_s: float = 0.0  # ...but on one edge after this long in the turn (0 = never): a long
                                       # turn has turned enough, and one edge straight ahead is the road after it
     corner_done_line_cm: float = 0.0  # a line across farther than this does not hold a corner turn (the next corner; 0 = any)
+    turn_by_angle: bool = False       # on/off: the corner turn's gates count the angle the car has turned (the
+                                      # camera's own yaw, driver/yaw.py; the commands' yaw in a frame it misses)
+                                      # instead of seconds: at the same throttle byte the U-turns took 7-12 s
+                                      # (2026-12-22), and each speed needed the timers tuned again
+    corner_done_one_edge_deg: float = 60.0   # ...corner_done_one_edge_s as an angle (0 = never): at 6.05 %
+                                             # 5 s was 53-68 deg
+    uturn_done_one_edge_deg: float = 135.0   # ...uturn_done_one_edge_s (0 = as any turn): a U-turn's false
+                                             # one-edge ends came at most 85 deg round, its real end ~150
+    corner_done_out_deg: float = 65.0        # ...corner_done_out_s
+    corner_max_deg: float = 150.0            # a corner turn ends past this angle (0 = no cap; corner_max_s
+                                             # still holds): a corner is ~90 deg, past 150 the lock heads back
+    uturn_max_deg: float = 195.0             # ...a U-turn past this one (0 = corner_max_deg): 173-176 deg
+    yaw_deg_px: float = 0.2           # the camera's yaw: its band's degrees a pixel (350 x 100 at 0.2)
+    yaw_min_response: float = 0.2     # a frame's yaw counts when its phase-correlation peak reaches this
+                                      # (driver/yaw.py: the video's noise alone peaks at most at 0.135)
+    yaw_max_deg_s: float = 120.0      # ...and it turns no faster than this (the full lock: 10-45 deg/s)
     speed_max: float = 100.0          # top speed %, in any case
 
     # --- checks and smoothing ---
@@ -338,6 +354,7 @@ _POSITIVE = {
     "corner_speed", "corner_slow_cm", "corner_done_deg", "corner_done_cm", "corner_done_frames", "corner_min_s", "corner_max_s", "corner_rest_s", "speed_max",
     "corner_out_from_cm", "corner_done_confidence",
     "far_point_cm", "far_dir_cm", "far_bend_full_cm", "far_min_gap_cm", "path_max_turn_deg", "color_side_margin", "road_color_rate",
+    "yaw_deg_px", "yaw_max_deg_s",
 }
 EDGE_CHECKS = ("none", "learned", "learned_far")
 # values that must be >= 0
@@ -346,7 +363,9 @@ _NON_NEGATIVE = {"turn_commit_cm", "turn_commit_wheel", "turn_commit_ramp", "mar
                  "line_far_threshold", "line_far_from_cm", "line_far_cm", "poly_line_span_cm", "dash_first_rows", "corner_done_out_cm", "corner_done_out_s",
                  "corner_turn_left_cm", "corner_out_right_cm", "corner_pre_right_wheel", "corner_done_line_cm",
                  "corner_out_right_wheel", "far_bend_min_cm", "far_out_wheel", "corner_done_one_edge_s",
-                 "corner_exit_hold_s", "path_after_corner_s", "jolt_after_corner_s"}
+                 "corner_exit_hold_s", "path_after_corner_s", "jolt_after_corner_s",
+                 "corner_done_one_edge_deg", "uturn_done_one_edge_deg", "corner_done_out_deg", "corner_max_deg",
+                 "uturn_max_deg", "yaw_min_response"}
 
 
 def _check(name: str, value, default):
