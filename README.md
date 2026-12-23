@@ -306,9 +306,8 @@ Results (2026-12-11, `SimParams()` defaults, seed 0, 8 s after each push):
 
 The race benchmark is unchanged by them (the same scores and exits). The main limit is the
 camera: after a 60-90° push it often sees only the sheet's border and the floor, and the lane
-finder takes the border for a road edge. An optional edge check (`edge_check`, off by default)
-tries to drop such lines; on the simulator it did not help (`python -m sim.edge_truth` scores
-the lane finder's edge points against the track).
+finder takes the border for a road edge. Dropping such lines by their thickness and by the color
+beyond them did not help on the simulator, so the driver does not do it.
 
 In the window, `B` bumps the car (40-120°, either way).
 

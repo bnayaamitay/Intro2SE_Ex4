@@ -1,5 +1,10 @@
 # A simpler driver: one path from both edges and the dashes (#48)
 
+**Status, 2026-12-23:** the driver was removed. On the real mat it got stuck in a turn that the
+classic driver passed (2026-12-22), and the classic one has since done three clean laps in a row.
+Its path along the road stays in `driver/simple/`; the classic driver uses it
+([2026-12-22-classic-along-path-design.md](2026-12-22-classic-along-path-design.md)).
+
 ## Why
 
 The driver grew one rule per hard case: turn memory, corner logic, a move out before a right

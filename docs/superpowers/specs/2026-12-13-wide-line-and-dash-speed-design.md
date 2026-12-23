@@ -1,5 +1,9 @@
 # The wide line in tight turns and speed on hand-drawn dashes (#40, stage 2)
 
+**Status, 2026-12-23:** the wide line, the sure curvature and the loop memory were removed: no
+parameter file turned them on. The shift to the outside before a turn stays, for the far point
+([2026-12-22-classic-far-point-design.md](2026-12-22-classic-far-point-design.md)).
+
 ## Why
 
 On the real pink mat (`real_mat`) the driver gets stuck at the bottom-right hairpin in
