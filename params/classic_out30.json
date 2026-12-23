@@ -13,7 +13,7 @@
   "corner": true,
   "speed_max": 7.06,
   "corner_turn_cm": 17.0,
-  "corner_max_s": 12.0,
+  "corner_max_s": 15.0,
   "speed_table": [
     [
       0.0,
@@ -62,5 +62,12 @@
   "uturn_cue": true,
   "uturn_done_one_edge_s": 10.0,
   "uturn_out_wheel": 50.0,
-  "corner_rest_s": 1.2
+  "corner_rest_s": 1.2,
+  "turn_by_angle": true,
+  "corner_done_one_edge_deg": 60.0,
+  "corner_done_one_edge_right_deg": 115.0,
+  "uturn_done_one_edge_deg": 150.0,
+  "corner_done_out_deg": 65.0,
+  "corner_max_deg": 150.0,
+  "uturn_max_deg": 195.0
 }
