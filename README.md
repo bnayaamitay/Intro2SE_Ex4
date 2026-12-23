@@ -545,6 +545,20 @@ If no video arrives within 5 s, it exits with a hint to check the WiFi.
 8. On the mat, after the steps above: drive in Auto and turn the car by hand, about 60-90°.
    Watch it find the road again.
 
+### The car's true path, from a phone above the mat
+
+```bash
+python -m tools.phone_path --video <phone.mp4> --commands output/car_X.csv   # add --flip to turn the mat by 180°
+```
+
+Film the drive from above with a hand-held phone, with the whole pink sheet in view at least
+once (`--sheet 100x70` is its size in cm). The tool straightens the mat, follows the yellow and
+black car and writes `<video>_path.png` (the path on the mat, coloured by speed) and
+`<video>_path.csv` (time in the video, x, y, heading of travel, speed) to `output/`. With the
+drive's CSV it also lines the two up by the turning and prints the full locks (degrees turned,
+speed, turn rate, radius from the chord) and the steady speed of each command. Which end of the
+mat is which cannot be told from the sheet: x runs along its long side, and `--flip` turns it.
+
 ## Tuning and benchmark
 
 ```bash
