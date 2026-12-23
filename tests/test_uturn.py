@@ -2,7 +2,6 @@
 overlay shows it, and the controller moves out for it."""
 import dataclasses
 
-import numpy as np
 import pytest
 
 from driver.birdseye import BirdsEye

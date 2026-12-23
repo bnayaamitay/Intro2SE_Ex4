@@ -6,7 +6,7 @@ import pytest
 
 from sim import library
 from sim.library import TrackFileError, delete, find, import_file, list_saved, load, save
-from sim.track import Track, load_track, oval_track
+from sim.track import load_track, oval_track
 
 
 def test_save_then_load_gives_the_same_track(tmp_path):

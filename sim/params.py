@@ -136,8 +136,3 @@ def load_sim_params(path: Optional[Union[str, Path]]) -> SimParams:
             raise ValueError(f"horizon_row must be inside the frame (0..{FRAME_HEIGHT - 2}), got {value!r}")
         setattr(params, key, value)
     return params
-
-
-def save_sim_params(params: SimParams, path: Union[str, Path]) -> None:
-    """Write all simulator parameters to a JSON file (readable, indented)."""
-    Path(path).write_text(json.dumps(dataclasses.asdict(params), indent=2), encoding="utf-8")

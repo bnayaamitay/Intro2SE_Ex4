@@ -108,6 +108,3 @@ class BirdsEye:
     def row_to_forward_cm(self, row: float) -> float:
         """BEV row -> forward distance from the camera's ground point."""
         return self.near_cm + (self.height_px - row) / self.px_per_cm
-
-    def lateral_px_to_cm(self, dx_px: float) -> float:
-        return dx_px / self.px_per_cm

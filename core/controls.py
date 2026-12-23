@@ -33,7 +33,6 @@ SPEED_MAX = 100
 REVERSE_MAX_PCT = 30     # the most the driver backs up at (% of max speed)
 
 # --- Shared loop settings ---------------------------------------------------
-COMMAND_RATE_HZ = 20  # commands sent to the car per second
 FRAME_WIDTH = 640
 FRAME_HEIGHT = 360
 

@@ -1,5 +1,5 @@
 import pytest
-from sim.params import SimParams, old_car_driver, old_speed_params   # the driver's logic: the old speed until the driver is tuned for the measured car
+from sim.params import old_car_driver, old_speed_params   # the driver's logic: the old speed until the driver is tuned for the measured car
 from sim.race import Race
 from sim.track import load_track
 

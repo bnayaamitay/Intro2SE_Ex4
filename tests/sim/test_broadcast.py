@@ -336,7 +336,6 @@ def test_two_digits_typed_quickly_lock_that_speed():
 
 def _car_window(monkeypatch, gap_s, n_frames):
     """The car's window on frames gap_s apart: how long each waited for its command."""
-    import threading
     import time
     from core.car_link import CarCamera
     from sim.car_session import CarSession

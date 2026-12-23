@@ -1,6 +1,6 @@
-import json, math, pytest
+import pytest
 from driver.params import Params, _estimated_calibration
-from sim.params import SimParams, load_sim_params, save_sim_params
+from sim.params import SimParams, load_sim_params
 
 def test_car_and_camera_defaults_match_the_driver():
     s, p = SimParams(), Params()
@@ -9,10 +9,9 @@ def test_car_and_camera_defaults_match_the_driver():
     cal = _estimated_calibration(s.horizon_row, h_cm=s.cam_height_cm, f_px=s.focal_px)
     assert cal == p.calibration("car")
 
-def test_round_trip(tmp_path):
-    s = SimParams(max_speed_cm_s=120.0, video_delay_frames=2, effects=False)
-    save_sim_params(s, tmp_path / "s.json")
-    assert load_sim_params(tmp_path / "s.json") == s
+def test_a_file_sets_the_values_it_names(tmp_path):
+    (tmp_path / "s.json").write_text('{"max_speed_cm_s": 120.0, "video_delay_frames": 2, "effects": false}')
+    assert load_sim_params(tmp_path / "s.json") == SimParams(max_speed_cm_s=120.0, video_delay_frames=2, effects=False)
 
 @pytest.mark.parametrize("text, word", [
     ('{"max_sped_cm_s": 1}', "max_sped_cm_s"),

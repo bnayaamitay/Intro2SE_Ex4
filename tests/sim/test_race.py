@@ -1,6 +1,5 @@
 import math, numpy as np, pytest
 from core.controls import Command
-from driver.params import Params
 from sim.params import SimParams
 from sim.race import Race
 from sim.track import oval_track

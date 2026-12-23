@@ -18,7 +18,6 @@ from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from core import car_specs
 from core.lens import Lens
 from driver.birdseye import BirdsEye
 from driver.camera import Mount, car_calibration, pinhole, pitch_deg

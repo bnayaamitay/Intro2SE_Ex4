@@ -57,13 +57,6 @@ def _resample(dense: np.ndarray, values: np.ndarray, step_cm: float):
     return out, vals
 
 
-def smooth_closed(control_pts: np.ndarray, step_cm: float = 1.0) -> np.ndarray:
-    """A smooth closed curve through the control points, one point every step_cm."""
-    dense, _ = _catmull_rom(np.asarray(control_pts, float))
-    pts, _ = _resample(dense, np.zeros(len(dense)), step_cm)
-    return pts
-
-
 @dataclass
 class Track:
     name: str
@@ -136,10 +129,6 @@ class Track:
     def _segment(self, i: int):
         a, b = self.points[i], self.points[(i + 1) % len(self.points)]
         return a, b
-
-    def heading_at_index(self, i: int) -> float:
-        a, b = self._segment(i)
-        return math.atan2(b[1] - a[1], b[0] - a[0])
 
     def pose_at(self, s: float) -> Tuple[float, float, float]:
         """(x, y, heading) of the center line at arc length s (wraps around the lap)."""

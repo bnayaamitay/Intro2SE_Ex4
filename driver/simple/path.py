@@ -72,13 +72,6 @@ class Path:
         """How far the path's end is from the camera, along the road."""
         return float(np.hypot(*self.xy[0]) + self.length)
 
-    def samples(self) -> np.ndarray:
-        return self.xy
-
-    def point_at(self, s: float) -> np.ndarray:
-        s = min(max(s, 0.0), self.length)
-        return np.array([np.interp(s, self.s, self.xy[:, 0]), np.interp(s, self.s, self.xy[:, 1])])
-
     def heading_at(self, s) -> np.ndarray:
         """The road's direction (radians: 0 = forward, + = to the right) at s along it."""
         return np.interp(s, self.s, self._heading)
@@ -91,12 +84,6 @@ class Path:
             return np.zeros_like(s)
         a = np.clip(s - half, 0.0, self.length - 2 * half)
         return (self.heading_at(a + 2 * half) - self.heading_at(a)) / (2 * half)
-
-    def max_abs_curvature(self, s0: float, s1: float) -> float:
-        a, b = max(s0, 0.0), min(s1, self.length)
-        if b < a:
-            return 0.0
-        return float(np.max(np.abs(self.curvature_at(np.arange(a, b + 1e-9, SAMPLE_CM)))))
 
     def nearest_s(self, xy: np.ndarray) -> np.ndarray:
         """Each point's distance along the path to the path point nearest it."""

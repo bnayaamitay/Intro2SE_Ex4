@@ -104,7 +104,6 @@ def test_yellow_center_line_stays():
 
 def test_no_road_view_draws_as_before():
     frame = np.zeros((360, 640, 3), np.uint8)
-    from driver.overlay import draw_road
     assert result().road is None
     assert (draw_center(frame, result()) == draw_center(frame, result())).all()
 

@@ -1,4 +1,4 @@
-import csv, math, subprocess, sys, cv2, numpy as np, pathlib
+import csv, math, subprocess, sys, cv2, pathlib
 from driver.params import Params
 from driver.birdseye import BirdsEye
 from tests.synth import make_bev, render_frame
