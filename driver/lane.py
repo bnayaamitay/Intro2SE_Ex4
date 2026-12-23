@@ -680,16 +680,15 @@ class LaneFinder:
         cm = self._forward_of(k * c0 + c, h)
 
         step = 0.1 * W
-        TOWARD = -1.0                           # goes_on: the line comes toward the car on that side
 
-        def goes_on(sign: float) -> float:
+        def goes_on(sign: float) -> Tuple[float, bool]:
             """The share of the rays past the lane on that side that carry the line across on:
             each hit near the last one (a rounded corner's line bends, so not one straight
-            line), out from the line's end. 0 where the line comes toward the car more than
-            corner_side_toward_deg: there it is the edge of the road the car is on."""
+            line), out from the line's end; and whether the line comes toward the car there,
+            more than corner_side_toward_deg."""
             xs = [x for x in c0 + sign * np.linspace(0.6, 1.2, 7) * W if 0 <= round(x) < w]
             if not xs:
-                return 0.0
+                return 0.0, False
             ex, ey = pts[int(np.argmax(sign * pts[:, 0]))]      # the line's end on that side
             lx, ly, on = ex, ey, 0
             for x in xs:
@@ -698,9 +697,8 @@ class LaneFinder:
                     break
                 lx, ly, on = x, y, on + 1
             # rows grow toward the car: ly > ey = the line comes nearer out on this side
-            if on and math.degrees(math.atan2(ly - ey, abs(lx - ex))) > p.corner_side_toward_deg:
-                return TOWARD
-            return on / len(xs)
+            toward = on > 0 and math.degrees(math.atan2(ly - ey, abs(lx - ex))) > p.corner_side_toward_deg
+            return on / len(xs), toward
 
         def closed(sign: float) -> bool:
             """The line across bends, at its end on that side, into an edge coming toward the
@@ -714,7 +712,18 @@ class LaneFinder:
                 return False
             return float(np.mean(seen[ya:yb + 1, xa:xb + 1].any(axis=1))) >= 0.6
 
-        left, right = goes_on(-1.0), goes_on(1.0)
+        # Where the line comes toward the car it is the edge of the road the car is on: no road goes
+        # on there (-1). Not so when it does on one side only, and the road's own edge closes the
+        # other side and not this one: the road can only go on here, in a corner of more than 90
+        # degrees as the car stands. Run 20261223_191311: a right-hand corner's line came 16-26
+        # degrees toward the car, none of its 28 frames named a side, and the car turned left off
+        # the mat. Before the 40 corners of seven real drives the correct side is named in 445
+        # frames (253 before; all the new ones at right-hand corners) and the wrong one in 5, as before.
+        (left, left_in), (right, right_in) = goes_on(-1.0), goes_on(1.0)
+        if left_in and (right_in or closed(-1.0) or not closed(1.0)):
+            left = -1.0
+        if right_in and (left_in or closed(1.0) or not closed(-1.0)):
+            right = -1.0
         side = -1 if left >= 0.6 and right <= 0.3 else 1 if right >= 0.6 and left <= 0.3 else 0
         if side == 0:                           # the line fades on the open side (far, blurred):
             for s, near, far in ((-1, right, left), (1, left, right)):   # the outer edge says it

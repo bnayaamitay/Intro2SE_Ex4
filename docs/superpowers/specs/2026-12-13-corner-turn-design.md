@@ -206,3 +206,28 @@ with the dashes in view, and anywhere from 5 cm left to 7 cm right with one edge
   the car cannot have turned enough, and a lane read 9-10 cm out there was a misreading
   (202444, frame 556); the misread lane of the third drive was 15-17 cm out. On the replays
   only the turn at 876 changes: 218 -> 134 frames.
+
+## After the drive of 2026-12-23 (`output/car_20261223_191311`)
+
+At the first right corner the car turned left at full lock and left the mat. The corner turns
+more than 90 degrees as the car stands, so its line across came 16-26 degrees toward the car on
+the right, and "no side where the line comes toward the car" (10 degrees) took the side away in
+all 28 frames. The turn then went by the far point's last side (`corner_side_from_far`), and the
+far point was wrong: behind the corner the path followed a joint between floor tiles to the left.
+In the three clean laps before it (`output/car_20261223_144744`) the far point was wrong at the
+same corner too; there a few frames of the line still named the right side.
+
+- **The line's side holds in a sharp corner:** where the line comes toward the car on one side
+  only, and the road's own edge closes the other side (and not this one), the road can only go
+  on here. Before the 40 corners of seven real drives the correct side is named in 445 frames
+  instead of 253, the wrong one in 5, as before. All the new frames are at right-hand corners;
+  the mirrored case is checked by drawn scenes only.
+- **Tried and dropped:** only a bigger limit (25 or 40 degrees) named the wrong side in 4-7 more
+  frames; without "on one side only", a round outer edge seen from the middle of a turn named the
+  wrong side in 60 frames of run 144744 (in the turn, where the side is not used).
+- **The way into the corner:** where the line names the side, the car moves to the corner's outer
+  side, not to the inner side with the far point (144744, 119-122 s: the wheel at 54 down to 35
+  instead of 80-94). A replay follows the recorded car, so what this does to the turn itself is
+  for the next drive to show.
+- **Not changed:** where the line names no side, the far point's last side still decides
+  (`corner_side_from_far`), and the path can still follow a joint in the floor behind the mat.

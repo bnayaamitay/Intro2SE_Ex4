@@ -114,7 +114,8 @@ class Params:
     corner: bool = False              # sharp 90 degree corners: find the line across the road ahead and
     corner_max_cm: float = 40.0       # the side the road goes on (rays up to this far ahead)...
     corner_max_angle_deg: float = 35.0  # ...a line at most this far from across the road...
-    corner_side_toward_deg: float = 10.0  # (no road goes on where the line comes toward the car more than this)
+    corner_side_toward_deg: float = 10.0  # (no road goes on where the line comes toward the car more than this,
+                                          # unless only there and the road's own edge closes the other side)
     corner_turn_cm: float = 14.0      # ...and at this distance (from the lens) turn at full lock to that side
     corner_side_keep_s: float = 2.0   # a side seen this recently still counts (up close a slanted line seems to go both ways)
     corner_side_votes: bool = False   # the side most of those frames saw, not the last one's (#50)
