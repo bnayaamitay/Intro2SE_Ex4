@@ -338,6 +338,21 @@ def test_c_while_driving_is_refused_and_does_not_move_the_car():
     assert len(link.sent) == sent                      # nothing sent by the key itself
 
 
+def test_auto_says_when_the_cameras_angle_was_not_measured():
+    # run 20261223_230502 was driven without C: the camera looked 4.7 rows and 1.6 degrees off
+    # what the driver took it to be, and nothing on the window said so
+    from driver.camera import Mount
+    from tests.test_mount import road_frame
+    s, cam, link, now = setup()
+    s.handle(Action.TOGGLE_MODE)
+    assert s.mode == "auto" and s.notice.endswith("press C")
+    s.handle(Action.EMERGENCY_STOP)
+    _calibrate(s, cam, now, road_frame(Mount(horizon_row=206.0)))
+    now[0] += 10.0
+    s.handle(Action.TOGGLE_MODE)
+    assert s.mode == "auto" and s.notice is None
+
+
 def test_the_car_stays_stopped_while_calibrating():
     from tests.test_mount import road_frame
     now = [0.0]

@@ -504,6 +504,7 @@ simulator, with these differences:
 | `P`, `ESC` | the car stops while paused or in the menu, and goes on in Manual at speed 0 |
 | `R` | stops the car, forgets the lane and starts the clock from 0 |
 | `T` | does nothing (one real track) |
+| `C` | measures the camera's angle (pitch and yaw) for about a second, while the car stands still, centred and straight, on a straight road. Press it before the first `M`: the angle changes when the camera is touched or put back on its magnet. `M` without it drives all the same, and the window says so |
 | `[`, `]` | move the steering byte for straight (wheel 50) one byte left / right, shown on screen, to find where the car really drives straight; it lasts until the window closes (then set `STEERING_BYTE_CENTER` in `core/controls.py`) |
 | `.`, `1`-`9`, `0` | lock Auto's speed at 5 %, 10-90 %, 100 %; two digits within a second lock that speed (`1` `5` = 15 %, `0` `7` = 7 %) (the driver still steers, and may still stop or back up); lock it in Manual before `M`. In Manual, `W` then drives at the locked speed at once and `S` stops (for measuring on a bare floor: `python -m tools.tile_odometry`). The same key again unlocks, and so does `R`; `SPACE` stops but keeps the lock. For measuring the speeds: `python -m tools.speed_from_video` |
 

@@ -311,6 +311,8 @@ class CarSession:
             else:
                 self.driver.forget_motion(self.wanted)
                 self.mode = "auto"
+                if self.mount == Mount():       # C never measured it (it drives all the same)
+                    self.show("Camera angle not measured: stop and press C")
         elif action == Action.EMERGENCY_STOP:
             # the speed lock stays: after SPACE, M again goes on at the locked speed, not at
             # the driver's own (up to 100 %: on the track on 2026-12-16 it started there)
