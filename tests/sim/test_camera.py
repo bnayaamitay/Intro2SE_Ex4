@@ -109,3 +109,13 @@ def test_driving_shake_is_like_the_real_videos():
             jumps.append(abs(cv2.phaseCorrelate(prev, g)[0][1]))
         prev = g
     assert np.median(jumps) <= 0.4 and np.percentile(jumps, 90) <= 2.0
+
+
+def test_no_two_frames_in_a_row_get_the_same_noise():
+    """A noise picture drawn twice in a row is a still pattern above the horizon, where the
+    camera's own yaw (driver/yaw.py) reads the car's turn: it locked onto it (in the hall, 6 of 240
+    frames of a turn on the spot read near 0 deg)."""
+    cam = Camera(SimParams(), render_texture(straight(), 4.0, 0), np.random.default_rng(0))
+    picks = [cam._noise_index() for _ in range(400)]
+    assert all(a != b for a, b in zip(picks, picks[1:]))
+    assert set(picks) == set(range(len(cam.noise)))
