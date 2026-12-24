@@ -196,10 +196,12 @@ class CarSession:
     def _watch_rate(self, t: float, index: int) -> None:
         """Say once in a drive that the driver gets too few frames, and whether the computer or the
         video is the slow one. On battery its step takes twice as long, and nothing showed it."""
-        if not self.driver_drives:
-            self._driven.clear()
-            return
         seen = self._driven
+        if seen and t - seen[-1][0] > self.params.memory_timeout_s:
+            seen.clear()                                 # the video was gone (no_video): not a slow one
+        if not self.driver_drives:
+            seen.clear()
+            return
         seen.append((t, index))
         while len(seen) > 1 and t - seen[1][0] >= RATE_S:
             seen.popleft()

@@ -699,6 +699,16 @@ def test_auto_says_when_the_video_itself_is_slow():
     assert len(said) == 1 and "video" in said[0] and "10 frames" in said[0]
 
 
+def test_a_video_that_was_gone_for_a_second_is_not_a_slow_computer():
+    # the frames held back come all at once: the camera's count jumps, the driver gets the newest
+    s, cam, now = _measured_session()
+    s.handle(Action.TOGGLE_MODE)
+    assert _drive_auto(s, cam, now, 4.0, 0.04, camera_fps=25) == []
+    now[0] += 1.0
+    assert _drive_auto(s, cam, now, 4.0, 0.04, camera_fps=25) == [] and s.mode == "auto"
+    assert len(_drive_auto(s, cam, now, 4.0, 0.1, camera_fps=25)) == 1    # and a slow one is still told
+
+
 def test_nothing_is_said_at_the_usual_frame_rate_nor_in_manual():
     s, cam, now = _measured_session()
     assert _drive_auto(s, cam, now, 4.0, 0.1, camera_fps=25) == []      # Manual

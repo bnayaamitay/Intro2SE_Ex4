@@ -401,6 +401,34 @@ def test_a_stopped_car_is_not_turning(stopped):
     assert text() == ("One edge" if stopped else "Turning right 30\u00b0")
 
 
+@pytest.mark.parametrize("stopped", ["video", "paused"])
+def test_the_chip_does_not_keep_a_turn_when_the_frames_stop(stopped):
+    # the hold counts the frames' time, which stands still then
+    from sim.broadcast import _top_texts
+    s, _ = _car_in_a_right_turn()
+    s.mode, s.wanted, hold = "auto", Command(100, 6.0), StateHold()
+    assert _top_texts(s, hold)[-1] == "Turning right 30\u00b0"
+    if stopped == "video":
+        s.camera.latest = lambda: None
+    else:
+        s.paused = True
+    s.wanted = Command.stop()
+    assert _top_texts(s, hold)[-1] == "One edge"
+    s.paused, s.wanted = False, Command(100, 6.0)
+    if stopped == "paused":                                     # ...and it is there again when the car goes on
+        assert _top_texts(s, hold)[-1] == "Turning right 30\u00b0"
+
+
+@pytest.mark.parametrize("still", ["paused", "menu_open"])
+def test_a_paused_car_is_not_backing_up(still):
+    # the simulator's session keeps the last command through a pause
+    s, text = _car_in_a_right_turn()
+    s.mode, s.wanted = "auto", Command(50, -5.0)
+    assert text() == "Backing up"
+    setattr(s, still, True)
+    assert text() == "One edge"
+
+
 def test_the_angle_does_not_make_a_new_state():
     a = driving_state(Confidence.ONE_EDGE, 6, 40.0, 1, False)
     b = driving_state(Confidence.ONE_EDGE, 6, 60.0, 1, False)

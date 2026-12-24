@@ -152,10 +152,14 @@ class StateHold:
     def __init__(self) -> None:
         self.shown: Optional[DriveState] = None
         self._since = 0.0
+        self._drives = True
 
-    def update(self, state: DriveState, t: float) -> DriveState:
-        """The state to show at time t (the frame's time; going back means a new race)."""
-        if self.shown is None or t < self._since or (state.key != self.shown.key and t - self._since >= HOLD_S - 1e-9):
+    def update(self, state: DriveState, t: float, drives: bool = True) -> DriveState:
+        """The state to show at time t (the frame's time; going back means a new race). Nothing is kept when
+        the driver begins or stops to drive the car: with the video gone, t stands still."""
+        over, self._drives = drives != self._drives, drives
+        if (self.shown is None or over or t < self._since
+                or (state.key != self.shown.key and t - self._since >= HOLD_S - 1e-9)):
             self._since = t
         elif state.key != self.shown.key:
             return self.shown
@@ -171,7 +175,8 @@ def _state(session) -> DriveState:
     """What the car does: the driver goes on deciding while its commands go nowhere (Manual, pause)."""
     result, controller = session.last.result, _driver(session).controller
     side = controller.corner_side if session.driver_drives else 0
-    return driving_state(result.confidence, session.wanted.speed, result.turned_deg, side, controller.in_uturn)
+    speed = 0.0 if session.paused or session.menu_open else session.wanted.speed
+    return driving_state(result.confidence, speed, result.turned_deg, side, controller.in_uturn)
 
 
 def gauge_end(speed: float, top: float, lock: Optional[float] = None) -> int:
@@ -324,7 +329,9 @@ def _top_texts(session, hold: Optional[StateHold] = None) -> List[str]:
                  f"VIDEO {age:.2f} s" if age is not None else "VIDEO -"]
     if session.last is not None:
         state = _state(session)
-        texts.append((hold.update(state, session.last.t) if hold is not None else state).text)
+        if hold is not None:
+            state = hold.update(state, session.last.t, session.driver_drives)
+        texts.append(state.text)
     return texts
 
 
