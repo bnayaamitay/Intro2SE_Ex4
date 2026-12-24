@@ -54,7 +54,7 @@ class LaneEstimate:
     uturn_side: int = 0                       # an island's tip ahead (uturn_cue): a U-turn to this side, 0 = none
     uturn_cm: Optional[float] = None          # ...its apex's forward cm
     uturn_lateral_cm: Optional[float] = None  # ...and how far it is to the side, + = right
-    uturn_seen: int = 0                       # ...in how many frames it was seen, not only remembered
+    uturn_seen_cm: float = 0.0                # ...how far the car drove with it in view, not only remembered
     left_lock_end_cm: Optional[float] = None  # a full lock to the left begun now: where beside the road's center it
                                               # would end, + = the corner's outer side (driver/turn_plan.lock_end)
 

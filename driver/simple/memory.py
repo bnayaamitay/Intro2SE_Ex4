@@ -128,6 +128,7 @@ TIP_MATCH_CM = 6.0       # a sighting this near the remembered apex, on its side
 TIP_PASSED_CM = 3.0      # the tip is dropped once its apex is less than this far ahead (the car is
                          # beside it: the U-turn is under way)...
 TIP_KEEP_CM = 50.0       # ...or after this much driving without a sighting (the motion's error grows)
+TIP_FRAME_MAX_S = 0.15   # after a gap in the video a frame in view counts only the last part of the way
 
 
 class TipMemory:
@@ -140,13 +141,15 @@ class TipMemory:
         self.clear()
 
     def clear(self) -> None:
-        self._tip: Optional[list] = None        # [side, apex (2,), cm driven since last seen, sightings]
-        self._new: Optional[list] = None        # [side, apex (2,), sightings, frames since last seen]
+        self._tip: Optional[list] = None        # [side, apex (2,), cm driven since last seen, cm driven in view]
+        self._new: Optional[list] = None        # [side, apex (2,), sightings, frames since last seen, cm in view]
+        self._frame_cm = 0.0
 
     def advance(self, cmd: Command, dt: float, yaw_deg: Optional[float] = None) -> None:
         """The car drove under cmd for dt seconds (and turned yaw_deg, when that was measured): the
         remembered apexes move."""
         distance = driven_cm(cmd, dt, self.params, yaw_deg) if dt > 0 else 0.0
+        self._frame_cm = abs(distance) * min(1.0, TIP_FRAME_MAX_S / dt) if dt > 0 else 0.0
         if self._new is not None:
             self._new[1] = move_points(self._new[1], cmd.wheel, distance, self.params, yaw_deg)[0]
             self._new[3] += 1
@@ -167,19 +170,19 @@ class TipMemory:
         def same(kept) -> bool:
             return kept is not None and kept[0] == tip.side and np.hypot(*(kept[1] - apex)) <= TIP_MATCH_CM
         if same(self._tip):
-            self._tip[1], self._tip[2], self._tip[3] = apex, 0.0, self._tip[3] + 1
+            self._tip[1:] = [apex, 0.0, self._tip[3] + self._frame_cm]
         elif same(self._new):
-            self._new[1], self._new[2], self._new[3] = apex, self._new[2] + 1, 0
+            self._new[1:] = [apex, self._new[2] + 1, 0, self._new[4] + self._frame_cm]
             if self._new[2] >= TIP_SIGHTINGS:
-                self._tip, self._new = [tip.side, apex, 0.0, self._new[2]], None
+                self._tip, self._new = [tip.side, apex, 0.0, self._new[4]], None
         else:
-            self._new = [tip.side, apex, 1, 0]
+            self._new = [tip.side, apex, 1, 0, 0.0]                  # the way in view begins here
             if TIP_SIGHTINGS <= 1:
-                self._tip, self._new = [tip.side, apex, 0.0, 1], None
+                self._tip, self._new = [tip.side, apex, 0.0, 0.0], None
 
     def active(self):
         """The tip that counts (points.Tip, its apex where it is now), or None."""
         from driver.simple.points import Tip                # points.py imports path.py, as we do
         if self._tip is None:
             return None
-        return Tip(int(self._tip[0]), (float(self._tip[1][0]), float(self._tip[1][1])), int(self._tip[3]))
+        return Tip(int(self._tip[0]), (float(self._tip[1][0]), float(self._tip[1][1])), float(self._tip[3]))

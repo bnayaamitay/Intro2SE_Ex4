@@ -39,6 +39,14 @@ MISSES = 3              # frames in a row that disagree start the estimate over 
 BLIND_FRAMES = 12       # ...and so many without any answer drop it
 LATE_CM = 3.5           # a corner first understood this far past the wanted place is not believed: both
                         # false ones in those ten drives appeared at once 6-8 cm to the outer side
+# An island's tip is believed once the car has driven this far with it in view: for a left lock or a tip the
+# car has passed to be a U-turn's, and for the way into a U-turn (UturnApproach) to end a turn. In ten
+# drives of 2026-12-22/23 it was 2.9-28 cm for the true ones (in the turn before the U-turn 5-16.5) and
+# 1.1 cm at most for the false ones: the second left corner's inner edge at the lens's dark corner (144744,
+# 261.4 s; 230502, 62.6 s), two lines cut off by the view's side in the first right turn (144744, 223.7 s).
+# At a right lock any tip still ahead does (a real U-turn's was seen in 4 frames, run 20261222_190012). A
+# way and not a time or a number of frames: a faster car or a slower computer sees less of the same tip
+TIP_SEEN_CM = 2.0
 # The way out of a turn into a U-turn the other way (UturnApproach), measured on three filmed drives
 APPROACH_FAR_CM = 16.0  # the lane's heading is the road's before the U-turn while the island's tip is this
                         # far ahead of the rear axle (-7 to +9 deg off, median -1); nearer, the lane bends
@@ -46,6 +54,8 @@ APPROACH_FAR_CM = 16.0  # the lane's heading is the road's before the U-turn whi
 APPROACH_PULL_DEG = 4.0 # ...but on the median it is pulled into the U-turn even there: the direction got from
                         # it was 4 deg off on those drives (-3 to +8), 5-8 deg on the simulated mat
 APPROACH_SIGHTINGS = 5  # so many headings before their median counts
+APPROACH_TURN_DEG = 45.0    # a heading by which the whole turn is less than this is not the next road's: it is
+                        # the old road's, still straight ahead, or a wrong one (-76 deg in a right turn, 144744)
 APPROACH_GAIN = 0.4     # how far one sighting of the tip moves the car's place beside the island
 APPROACH_PAST_DEG = 12.0    # the turn goes on past straight ahead by this much at most: over the 5 cm that are
                         # left it moves the car 1-2 cm, about as much as the island's place may be wrong
@@ -125,6 +135,7 @@ class UturnApproach:
         self.past_deg: Optional[float] = None       # the nose past the road's direction, away from the island
         self.center_cm: Optional[float] = None      # the circle's center beside the axis, + = away from the island
         self._ways: List[float] = []                # the road's direction, from where the nose was at the turn's start
+        self._seen_cm, self._held_cm = 0.0, 0.0     # driven with the tip in view: in all, and by the last frame
         self._turned = 0.0
         self._at: Optional[Tuple[float, float]] = None      # the rear axle: beside the axis, before the tip (cm)
         self._radius_cm, self._turn_cm = lock_radius_cm(side, params), lock_radius_cm(-side, params)
@@ -132,20 +143,24 @@ class UturnApproach:
 
     @property
     def ready(self) -> bool:
-        return len(self._ways) >= APPROACH_SIGHTINGS
+        return len(self._ways) >= APPROACH_SIGHTINGS and self._seen_cm >= TIP_SEEN_CM
 
     @property
     def tip_cm(self) -> float:
         """How far ahead of the rear axle the tip is, along the road (once ready)."""
         return self._at[1]
 
-    def update(self, heading_deg: Optional[float], turned_deg: float, apex: Optional[Tuple[float, float]]) -> None:
+    def update(self, heading_deg: Optional[float], turned_deg: float, apex: Optional[Tuple[float, float]],
+               seen_cm: float) -> None:
         """This frame's lane heading (+ = right, None = no lane), how far this turn has turned the car,
-        and the island's tip (lateral, forward of the lens; None = not in view)."""
+        the island's tip (lateral, forward of the lens; None = not in view) and how far the car drove with it
+        in view (it starts over when the tip was lost and is seen again: the stretches are added up)."""
+        self._seen_cm += seen_cm - self._held_cm if seen_cm >= self._held_cm else seen_cm    # less: seen anew
+        self._held_cm = seen_cm
         if apex is not None and heading_deg is not None:
             way = self.side * heading_deg - APPROACH_PULL_DEG - turned_deg
             past = math.radians((float(np.median(self._ways)) if self._ways else way) + turned_deg)
-            if self._beside(apex, past)[1] >= APPROACH_FAR_CM:
+            if way <= -APPROACH_TURN_DEG and self._beside(apex, past)[1] >= APPROACH_FAR_CM:
                 self._ways.append(way)
         if not self.ready:
             return

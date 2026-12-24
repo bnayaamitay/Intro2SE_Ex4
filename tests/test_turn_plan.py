@@ -5,13 +5,14 @@ import math
 import numpy as np
 import pytest
 
-from core.controls import Command
+from core.controls import WHEEL_CENTER, Command
 from driver.controller import Controller, travel_cm_s
 from driver.driver import Driver
+from driver.lane import Confidence
 from driver.params import Params
 from driver.simple.memory import move_points
 from driver.simple.path import Path
-from driver.turn_plan import (APPROACH_FAR_CM, APPROACH_PAST_DEG, APPROACH_PULL_DEG, APPROACH_SHORT_DEG,
+from driver.turn_plan import (TIP_SEEN_CM, APPROACH_FAR_CM, APPROACH_PAST_DEG, APPROACH_PULL_DEG, APPROACH_SHORT_DEG,
                               APPROACH_SIGHTINGS, STEER_LAG_S, LockPlan, UturnApproach, lock_end, lock_radius_cm)
 from tests.synth import corner_chain
 from tests.test_far_point import lane, run
@@ -147,20 +148,20 @@ def test_without_the_switch_the_path_starts_no_lock():
     assert approach(Controller(p), p) is None
 
 
-@pytest.mark.parametrize("right", [dict(uturn_side=1, uturn_cm=20.0, uturn_seen=5), dict(far_side_cm=12.0),
+@pytest.mark.parametrize("right", [dict(uturn_side=1, uturn_cm=20.0, uturn_seen_cm=0.5), dict(far_side_cm=12.0),
                                    dict(corner_cm=25.0, corner_side=1)])
 def test_a_road_that_goes_right_starts_no_left_lock(right):
     # the simulated and the real mat's second right U-turn: for a few frames the path bent left
     assert approach(Controller(ON), **right) is None
 
 
-@pytest.mark.parametrize("seen, uturn", [(3, False), (12, True)])
-def test_a_lock_by_the_path_is_a_u_turns_only_with_a_tip_seen_in_many_frames(seen, uturn):
+@pytest.mark.parametrize("seen_cm, uturn", [(1.1, False), (2.9, True)])
+def test_a_lock_by_the_path_is_a_u_turns_only_with_a_tip_in_view_far_enough(seen_cm, uturn):
     # runs 20261223_230502, 87.6 s, and 20261223_144744, 282.7 s: the inner edge of the second left corner
     # looked like a tip in 3 frames just before its lock. With a U-turn's rules that lock may turn 195 deg:
     # two simulated cars turned 153 and 198 deg there and left the road
     c = Controller(ON)
-    assert approach(c, uturn_side=-1, uturn_cm=15.0, uturn_seen=seen) is not None
+    assert approach(c, uturn_side=-1, uturn_cm=15.0, uturn_seen_cm=seen_cm) is not None
     assert c.corner_side == -1 and c.in_uturn == uturn
 
 
@@ -245,7 +246,7 @@ def coming_round(x_cm, u=1, start_deg=-45.0, end_deg=0.0, wrong=lambda past, y: 
         a = math.radians(past)
         x, y = x_cm + r * (1 - math.cos(a)), y0 - r * math.sin(a)
         heading, apex = seen_from(x, y, past, u)
-        plan.update(heading + u * wrong(past, y), float(k), apex)
+        plan.update(heading + u * wrong(past, y), float(k), apex, TIP_SEEN_CM)
     return plan
 
 
@@ -278,7 +279,7 @@ def test_a_car_too_near_the_island_turns_on_past_straight_but_not_far():
         a = math.radians(past)
         x, y = 9.0 + r0 * (1 - math.cos(a)), 14.0 - r0 * math.sin(a)
         heading, apex = seen_from(x, y, past)
-        plan.update(heading, 45.0 + past, apex)
+        plan.update(heading, 45.0 + past, apex, TIP_SEEN_CM)
         if plan.fits():
             break
     assert 5 <= past <= APPROACH_PAST_DEG            # 2.8 cm short: as far as it may
@@ -287,7 +288,7 @@ def test_a_car_too_near_the_island_turns_on_past_straight_but_not_far():
     for past in range(1, 30):
         a = math.radians(past)
         heading, apex = seen_from(r - 0.4 + r0 * (1 - math.cos(a)), 14.0 - r0 * math.sin(a), past)
-        near.update(heading, 45.0 + past, apex)
+        near.update(heading, 45.0 + past, apex, TIP_SEEN_CM)
         if near.fits():
             break
     assert past < 6
@@ -300,7 +301,7 @@ def test_an_approach_goes_on_without_the_tip(u):
     r, r0 = lock_radius_cm(u, MAT), lock_radius_cm(-u, MAT)
     plan = coming_round(r - 1.0, u, end_deg=-20.0)
     for past in range(-19, 1):
-        plan.update(None, 45.0 + past, None)
+        plan.update(None, 45.0 + past, None, 0.0)
     assert plan.past_deg == pytest.approx(0.0, abs=0.01)
     assert plan.center_cm == pytest.approx(-1.0, abs=0.05)
 
@@ -309,7 +310,7 @@ def test_one_wrong_place_of_the_tip_moves_the_approach_only_a_little():
     plan = coming_round(9.0)
     before = plan.center_cm
     heading, apex = seen_from(9.0, 14.0, 0.0)
-    plan.update(None, 45.0, (apex[0] + 5.0, apex[1]))
+    plan.update(None, 45.0, (apex[0] + 5.0, apex[1]), TIP_SEEN_CM)
     assert 0.0 < plan.center_cm - before <= 2.01
 
 
@@ -317,11 +318,13 @@ def test_an_approach_says_nothing_before_it_saw_the_road_ahead():
     plan = UturnApproach(1, MAT)
     assert not plan.ready
     for k in range(APPROACH_SIGHTINGS - 1):
-        plan.update(-30.0, float(k), (4.0, 20.0))
-    plan.update(None, 6.0, (4.0, 20.0))              # no lane in view
-    plan.update(-20.0, 7.0, (4.0, 8.0))              # the tip too near
+        plan.update(-30.0, 40.0 + k, (4.0, 20.0), 0.2 * k)
+    plan.update(None, 46.0, (4.0, 20.0), 0.8)        # no lane in view
+    plan.update(-20.0, 47.0, (4.0, 8.0), 1.0)        # the tip too near
+    plan.update(0.0, 20.0, (4.0, 20.0), 1.1)        # the old road, still straight ahead
+    plan.update(-20.0, 48.0, (4.0, 20.0), 1.2)      # enough headings, but the tip only for a moment
     assert not plan.ready and not plan.fits()
-    plan.update(-20.0, 8.0, (4.0, 20.0))
+    plan.update(-20.0, 49.0, (4.0, 20.0), TIP_SEEN_CM)
     assert plan.ready
 
 
@@ -331,10 +334,11 @@ ON_TO = dataclasses.replace(U, corner_on_to_uturn=True, turn_by_angle=True, on_m
                             corner_rest_same_side=True, corner_rest_s=0.0, speed_max=7.06)
 
 
-def comes_out(x_cm, u=1, camera=True, bends=True, tip_side=None):
+def comes_out(x_cm, u=1, camera=True, bends=True, tip_side=None, lost_from_deg=math.inf):
     """A turn to -u at 1 deg a frame that comes round x_cm beside the island of a U-turn to u: the
     controller when the turn has ended, the time, how far past the road's direction the nose is and how far
-    before the tip the rear axle is. tip_side: what the last 25 deg name."""
+    before the tip the rear axle is. tip_side: what the last 25 deg name; lost_from_deg: neither lane nor tip
+    is in view from there on."""
     c, r, y0 = Controller(ON_TO), lock_radius_cm(-u, ON_TO), 14.0
     turn_cm = ON_TO.corner_turn_left_cm if u > 0 else ON_TO.corner_turn_cm
     run(c, [lane(0.0, corner_cm=turn_cm - 1.0, corner_side=-u, p=ON_TO)], t0=0.0)
@@ -350,6 +354,8 @@ def comes_out(x_cm, u=1, camera=True, bends=True, tip_side=None):
             side = tip_side
         near = dataclasses.replace(ulane(side, p=ON_TO), heading_deg=heading, target_cm=(0.0, 12.0),
                                    uturn_cm=apex[1], uturn_lateral_cm=apex[0])
+        if past >= lost_from_deg:
+            near = lane(None, conf=Confidence.LOST, p=ON_TO)
         c.take_yaw(-u * 1.0 if camera else None)
         c.step(near, 0.04 * (k + 1))
         if c.corner_since is None:
@@ -392,6 +398,82 @@ def test_the_lock_after_that_turn_is_the_u_turns_until_the_car_has_passed_the_ti
         turn_cm = ON_TO.corner_turn_cm if u > 0 else ON_TO.corner_turn_left_cm
         c.step(ulane(0, corner_cm=turn_cm - 1.0, corner_side=u, p=ON_TO), t + 0.04)
         assert c.corner_side == u and c.in_uturn == uturn
+
+
+def turns_with_another_tip(seen_cm, uturn=False, heading_deg=0.0, degrees=60):
+    """How far a right lock turns, 1 deg a frame, with what looks like an island's tip 18 cm to the left
+    and 25 cm ahead: in view from 17 deg on while the car drives seen_cm (0.2 a frame), and then only
+    remembered. The lane shows one edge, which does not end a turn by itself."""
+    c = Controller(dataclasses.replace(ON_TO, corner_done_confidence=int(Confidence.DASHES)))
+    run(c, [ulane(1 if uturn else 0, corner_cm=ON_TO.corner_turn_cm - 1.0, corner_side=1, p=ON_TO)], t0=0.0)
+    assert c.in_uturn == uturn
+    for k in range(1, degrees + 1):
+        so_far = min(max(0.0, 0.2 * (k - 16)), seen_cm)
+        c.take_yaw(1.0)
+        c.step(dataclasses.replace(ulane(-1 if so_far else 0, conf=Confidence.ONE_EDGE, p=ON_TO), heading_deg=heading_deg,
+                                   uturn_seen_cm=so_far, uturn_cm=25.0, uturn_lateral_cm=-18.0), 0.04 * k)
+        if c.corner_since is None:
+            return k
+    return degrees
+
+
+@pytest.mark.parametrize("heading_deg", [0.0, -76.0])
+def test_what_looks_like_another_island_for_a_moment_does_not_end_a_turn(heading_deg):
+    # run 20261223_144744, 223.7-224.1 s: in the first right turn two lines cut off by the view's left side
+    # looked like a tip over 1.1 cm of driving, and the turn would have ended after 23 deg
+    assert turns_with_another_tip(1.1, heading_deg=heading_deg) == 60
+
+
+def test_the_old_road_straight_ahead_is_not_the_road_after_the_turn():
+    assert 45 <= turns_with_another_tip(5.0, heading_deg=0.0) < 60
+    assert turns_with_another_tip(5.0, heading_deg=-76.0) == 60          # nor is a road to the other side
+
+
+def test_a_u_turn_is_not_the_way_into_another_one():
+    # simulated, 2026-12-24: in a right U-turn the outer line's own corner looked like a tip on the left; the
+    # U-turn ended after 101 deg...
+    assert turns_with_another_tip(5.0, uturn=True) == 60
+    # ...or went on to its cap of 195, to bring the road within 3 deg of straight ahead
+    c = Controller(ON_TO)
+    c.corner_side, c._uturn_turn = 1, True
+    assert c._done_deg(ulane(-1, p=ON_TO)) == ON_TO.corner_done_deg
+
+
+@pytest.mark.parametrize("tip, end_deg", [(False, 60 - ON_TO.corner_done_deg), (True, 57)])
+def test_a_tip_that_only_flickered_keeps_the_turn_going(tip, end_deg):
+    # simulated, 2026-12-24: in the second left corner the island's tip came and went, and in a frame without
+    # it the turn ended, 25 deg before straight ahead; the car came out of the U-turn 0.9 cm over the line
+    c = Controller(ON_TO)
+    run(c, [ulane(0, corner_cm=ON_TO.corner_turn_cm - 1.0, corner_side=1, p=ON_TO)], t0=0.0)
+    for k in range(1, 70):
+        seen = tip and 24 <= k <= 26
+        c.take_yaw(1.0)
+        c.step(dataclasses.replace(ulane(-1 if seen else 0, p=ON_TO), heading_deg=60.0 - k, uturn_seen_cm=0.2,
+                                   uturn_cm=25.0, uturn_lateral_cm=-12.0), 0.04 * k)
+        if c.corner_since is None:
+            break
+    assert k == pytest.approx(end_deg, abs=ON_TO.corner_done_frames)
+
+
+def test_a_flickering_tip_is_in_view_for_the_sum_of_its_stretches():
+    plan = UturnApproach(1, MAT)
+    for k in range(APPROACH_SIGHTINGS):
+        plan.update(-30.0, 40.0 + k, (4.0, 20.0), 0.2 * k)       # 0.8 cm...
+    plan.update(-25.0, 45.0, None, 0.0)                          # ...then another tip took its place
+    for k in range(1, 6):
+        plan.update(-24.0, 45.0 + k, (4.0, 20.0), 0.2 * k)       # ...and 1.0 cm more
+    assert not plan.ready
+    plan.update(-18.0, 51.0, (4.0, 20.0), 1.4)
+    assert plan.ready
+
+
+def test_a_turn_that_ends_with_no_lane_in_view_goes_on_straight():
+    # past straight ahead the tip is out of the view, and the lane may be too: the turn ends all the same, and
+    # what the driver keeps doing while the lane is lost was the full lock
+    c, t, _, _ = comes_out(9.0, lost_from_deg=2.0)
+    assert c.last.wheel == WHEEL_CENTER and c.last.speed > 0
+    c.step(lane(None, conf=Confidence.LOST, p=ON_TO), t + 0.04)
+    assert c.last.wheel == WHEEL_CENTER and c.last.speed > 0
 
 
 def test_the_lane_says_where_the_islands_tip_is():

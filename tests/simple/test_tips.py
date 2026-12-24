@@ -119,7 +119,7 @@ def test_no_tips_with_the_switch_off():
 
 from core.controls import Command                                       # noqa: E402
 from driver.controller import travel_cm_s                               # noqa: E402
-from driver.simple.memory import TipMemory                              # noqa: E402
+from driver.simple.memory import TIP_FRAME_MAX_S, TipMemory                              # noqa: E402
 from driver.simple.points import Tip                                    # noqa: E402
 
 AHEAD = Tip(1, (4.0, 15.0))
@@ -140,11 +140,25 @@ def test_a_tip_counts_once_seen_twice():
     assert tip.side == 1 and tip.apex == pytest.approx(AHEAD.apex)
 
 
-def test_the_tip_counts_the_frames_it_was_seen_in():
-    m = _seen(5)
-    m.advance(STRAIGHT, 0.0)
+def test_the_tip_counts_how_far_the_car_drove_with_it_in_view():
+    m, dts = TipMemory(P), (0.04, 0.07, 0.04)
+    for dt in dts:
+        m.advance(STRAIGHT, dt)
+        m.see([AHEAD])
+    way = sum(dts[1:]) * travel_cm_s(STRAIGHT, P)          # from the first sighting on
+    m.advance(STRAIGHT, 0.04)
     m.see([])                                             # remembered, not seen
-    assert m.active().seen == 5
+    assert m.active().seen_cm == pytest.approx(way)
+    m.advance(Command.stop(), 0.04)
+    m.see([AHEAD])                                        # in view, but the car stands
+    assert m.active().seen_cm == pytest.approx(way)
+
+
+def test_a_gap_in_the_video_is_not_a_way_with_the_tip_in_view():
+    m = _seen(2, tip=Tip(1, (4.0, 15.0)))
+    m.advance(STRAIGHT, 0.6)
+    m.see([Tip(1, m.active().apex)])
+    assert m.active().seen_cm == pytest.approx(TIP_FRAME_MAX_S * travel_cm_s(STRAIGHT, P))
 
 
 def test_the_tip_moves_with_the_car_and_is_kept_out_of_view():

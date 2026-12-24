@@ -21,10 +21,12 @@ def frame(chain):
     return img
 
 
-def drive(d, img, n=4, t0=0.0):
+def drive(d, img, n=4, t0=0.0, ran=None):
     r = None
     for i in range(n):
         r = d.step(img, t0 + i * DT)
+        if ran is not None:
+            d.ran(ran)
     return r
 
 
@@ -35,10 +37,11 @@ def uturn(side, start_cm=20.0):
 
 @pytest.mark.parametrize("side", [1, -1])
 def test_the_lane_names_a_u_turn_ahead(side):
-    r = drive(Driver(P, "car"), frame(uturn(side)))
+    slow = Command(50.0, 2.0)
+    r = drive(Driver(P, "car"), frame(uturn(side)), ran=slow)
     assert r.lane.uturn_side == side
     assert r.lane.uturn_cm == pytest.approx(23.0, abs=2.0)      # the island's apex
-    assert r.lane.uturn_seen == 4                               # in every frame of the drive
+    assert r.lane.uturn_seen_cm == pytest.approx(3 * DT * travel_cm_s(slow, P))     # in view from the first frame on
 
 
 def test_without_the_switch_the_lane_names_none():
@@ -79,7 +82,7 @@ U = traced_params(far_point=True, corner=True, uturn_cue=True, corner_turn_left_
 def ulane(uturn_side, side_cm=0.0, p=U, **kw):
     """A lane with the far point side_cm to the side and an island's tip ahead to uturn_side."""
     return dataclasses.replace(lane(side_cm, p=p, **kw), uturn_side=uturn_side,
-                               uturn_cm=15.0 if uturn_side else None, uturn_seen=20 if uturn_side else 0)
+                               uturn_cm=15.0 if uturn_side else None, uturn_seen_cm=5.0 if uturn_side else 0.0)
 
 
 @pytest.mark.parametrize("side", [1, -1])
@@ -195,29 +198,29 @@ def test_a_tip_the_car_has_just_passed_still_makes_a_u_turn(keep_s, passed_s, si
     assert (c.corner_since is not None) == goes_on
 
 
-@pytest.mark.parametrize("seen, passed, goes_on", [(20, True, True), (3, True, False), (4, False, True)])
-def test_a_passed_tip_counts_only_when_seen_in_many_frames(seen, passed, goes_on):
+@pytest.mark.parametrize("seen_cm, passed, goes_on", [(5.0, True, True), (1.1, True, False), (0.5, False, True)])
+def test_a_passed_tip_counts_only_when_it_was_in_view_far_enough(seen_cm, passed, goes_on):
     # runs 20261223_144744, 261.4 s, and 20261223_230502, 62.6 s: just out of the first left corner
     # the second one's inner edge met the lens's dark corner and looked like a tip in 3 frames;
     # remembered until 0.17-0.34 s before the full lock, it would have made the corner a U-turn.
     # A tip still ahead at the lock counts as it did (run 20261222_190012: a U-turn's, seen in 4)
     p = dataclasses.replace(LONG, uturn_keep_s=0.5)
     c = Controller(p)
-    tip = dataclasses.replace(ulane(1, p=p), uturn_seen=seen)
+    tip = dataclasses.replace(ulane(1, p=p), uturn_seen_cm=seen_cm)
     run(c, [tip] * 11, t0=0.0)
     start = dataclasses.replace(ulane(0 if passed else 1, corner_cm=p.corner_turn_cm - 1.0, corner_side=1, p=p),
-                                uturn_seen=0 if passed else seen)
+                                uturn_seen_cm=0.0 if passed else seen_cm)
     run(c, [start], t0=0.44)
     assert c.corner_since is not None and c.corner_side == 1
     run(c, [ulane(0, conf=Confidence.ONE_EDGE, p=p)] * int(6.0 / 0.04), t0=0.48)
     assert (c.corner_since is not None) == goes_on
 
 
-@pytest.mark.parametrize("seen, uturn", [(3, False), (12, True)])
-def test_a_left_tip_ahead_counts_only_when_seen_in_many_frames(seen, uturn):
+@pytest.mark.parametrize("seen_cm, uturn", [(1.1, False), (2.9, True)])
+def test_a_left_tip_ahead_counts_only_when_it_was_in_view_far_enough(seen_cm, uturn):
     c = Controller(LONG)
     near = ulane(-1, corner_cm=LONG.corner_turn_left_cm - 1.0, corner_side=-1, p=LONG)
-    run(c, [dataclasses.replace(near, uturn_seen=seen)])
+    run(c, [dataclasses.replace(near, uturn_seen_cm=seen_cm)])
     assert c.corner_side == -1 and c.in_uturn == uturn
 
 
@@ -357,6 +360,35 @@ def test_a_lane_lost_on_the_way_to_a_u_turns_lock_begins_it(lost_from_s):
         if c.corner_since is not None:
             break
     assert c.corner_side == 1 and c.in_uturn
+
+
+@pytest.mark.parametrize("pattern", ["LS", "LLS", "LLLSS", "LLLLLSS"])
+def test_a_lane_that_flickers_on_the_way_to_a_u_turns_lock_begins_it(pattern):
+    # L = lost, S = one edge for a frame: too short to be back, and the car would back up
+    p = dataclasses.replace(OWN, speed_max=3.0, uturn_turn_cm=11.0)
+    near = ulane(1, corner_cm=16.9, corner_side=1, p=p)
+    frames = {"L": dataclasses.replace(near, confidence=Confidence.LOST, target_cm=None, heading_deg=None, corner_cm=None),
+              "S": dataclasses.replace(near, confidence=Confidence.ONE_EDGE, corner_cm=None)}
+    for phase in range(len(pattern)):
+        c = Controller(p)
+        run(c, [ulane(1, p=p)] * 50)                                 # it drove here: it could back up
+        c.step(near, 2.0)
+        for i in range(20):
+            c.step(frames[pattern[(i + phase) % len(pattern)]], 2.04 + 0.04 * i)
+            assert not c.ladder.active
+            if c.corner_since is not None:
+                break
+        assert c.corner_side == 1 and c.in_uturn
+
+
+def test_an_old_lost_time_does_not_begin_a_u_turns_lock():
+    # put back with no road in view for a second, then the U-turn's line: the lane is in view, so its
+    # distance counts
+    c = Controller(OWN)
+    c.forget_motion(Command.stop())
+    run(c, [lane(None, conf=Confidence.LOST, p=OWN)] * 25)
+    run(c, [ulane(1, corner_cm=16.9, corner_side=1, p=OWN)] * 3, t0=1.0)
+    assert c.corner_since is None and c._wait_cm is not None
 
 
 def test_another_line_does_not_move_a_u_turns_lock():
