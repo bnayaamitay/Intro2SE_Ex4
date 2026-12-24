@@ -21,8 +21,13 @@ from driver.controller import travel_cm_s
 from driver.params import Params
 from driver.simple.params import SimpleParams
 from driver.simple.path import Path, walk_path
+from driver.turn_plan import lock_radius_cm
 
 STRAIGHT_DEG = 0.1      # front wheels within this angle drive straight
+FULL_LOCK = 0.98        # a wheel this near its end (as a share of the way) is at full lock
+ARC_SHARE = (0.35, 2.0) # at full lock the measured turn counts when it makes the car's speed this many times
+                        # the command's (0.76-1.22 in 15 locks at 5-6 %; at 8 %, never measured on the mat, the
+                        # table may be twice too fast): less, and the wheels still turn; more, and it was a hand
 
 
 def move_points(xy: np.ndarray, wheel: float, distance_cm: float, params: Params,
@@ -49,6 +54,20 @@ def move_points(xy: np.ndarray, wheel: float, distance_cm: float, params: Params
     return np.stack([c * qx - s * qy, s * qx + c * qy - back], axis=1)
 
 
+def driven_cm(cmd: Command, dt: float, params: Params, yaw_deg: Optional[float] = None) -> float:
+    """How far (cm, negative = back) the car drove under cmd in dt seconds, by the speed measured for
+    the command; at full lock, by yaw_deg (+ = right, measured) along the car's own circle: one
+    throttle turns it at 14-24 deg/s from run to run, on the same circle. In 15 locks filmed from
+    above (2026-12-22/23) the circle was 3 % off on average, the command 12 % (-18 to +31 %)."""
+    by_command = travel_cm_s(cmd, params) * dt
+    share = (cmd.wheel - 50.0) / 50.0
+    if yaw_deg is None or abs(share) < FULL_LOCK or by_command == 0:
+        return by_command
+    side = 1 if share > 0 else -1
+    arc = side * math.radians(yaw_deg) * lock_radius_cm(side, params)     # negative = back, as by_command
+    return arc if ARC_SHARE[0] <= arc / by_command <= ARC_SHARE[1] else by_command
+
+
 class PathMemory:
     def __init__(self, sp: SimpleParams, params: Params):
         self.sp, self.params = sp, params
@@ -67,7 +86,7 @@ class PathMemory:
         when that was measured)."""
         if self.lost or dt <= 0:
             return
-        distance = travel_cm_s(cmd, self.params) * dt
+        distance = driven_cm(cmd, dt, self.params, yaw_deg)
         self.xy = move_points(self.xy, cmd.wheel, distance, self.params, yaw_deg)
         self.age_cm = self.age_cm + abs(distance)
         keep = (self.age_cm < self.sp.memory_cm) & (self.xy[:, 1] >= -self.params.camera_to_rear_axle_cm)
@@ -127,7 +146,7 @@ class TipMemory:
     def advance(self, cmd: Command, dt: float, yaw_deg: Optional[float] = None) -> None:
         """The car drove under cmd for dt seconds (and turned yaw_deg, when that was measured): the
         remembered apexes move."""
-        distance = travel_cm_s(cmd, self.params) * dt if dt > 0 else 0.0
+        distance = driven_cm(cmd, dt, self.params, yaw_deg) if dt > 0 else 0.0
         if self._new is not None:
             self._new[1] = move_points(self._new[1], cmd.wheel, distance, self.params, yaw_deg)[0]
             self._new[3] += 1
