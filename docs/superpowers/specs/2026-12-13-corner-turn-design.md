@@ -246,10 +246,13 @@ mount. A replay with the measured mount loses the same corner, so the mount is n
 - **Broken lines are mended** (`mend_gap_cm`, off by default; real car 9 cm): two pieces of a line
   that go on from one another are joined where the line is still seen between them, darker than
   the road at both its sides along 85 % of the gap. Joining by distance alone does not work: the
-  mat's dashes are 3-5 cm long and 0.5-3 cm apart. In the glare the line is seen along 88-94 % of
-  the gap, between two dashes along 80 % at most (1025 gaps). In the 12,956 frames of eight drives
-  a line was mended in 2,970, and two of the road's own dashes were joined in 11, all in one drive
-  and 17-25 cm ahead, where the lane did not move. It takes 1.4 ms a call, twice a frame.
+  mat's dashes are 2-5 cm long and 1-4.5 cm apart. Near the car the road between two dashes looks
+  like a line along 80 % of the gap at most (1025 gaps). Far ahead dashes blur into each other, and
+  two were joined in 16 frames of three drives, so one of the two pieces must be longer than any
+  dash (5 cm): all 35 mended frames of the failed drive have one. A mended line is never one of
+  the road's dashes, however short, and whether it is darker or lighter than the road is each
+  piece's own matter (strips of lamp light beside the lines decided it for the whole picture
+  before). It takes 1.4 ms a call, twice a frame.
 - **A far line names no side** (`corner_side_max_cm`, off by default; real car 26 cm): with the
   measured mount, the mat's far border and what stood behind it, 33-36 cm ahead, named the right
   side for the left corner, and outvoted its own line. In seven drives the side named was wrong in

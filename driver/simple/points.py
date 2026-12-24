@@ -29,7 +29,7 @@ from typing import List, Optional, Tuple
 import cv2
 import numpy as np
 
-from driver.lines import line_mask
+from driver.lines import find_lines
 from driver.params import Params
 from driver.simple.params import SimpleParams
 from driver.simple.path import Path, bev_to_cm
@@ -115,10 +115,10 @@ def _guide_offset(guide: Optional[Path], xy: np.ndarray) -> np.ndarray:
 
 def _dash_mask(mask: np.ndarray, valid: np.ndarray, width_px: float, params: Params, birdseye,
                guide: Optional[Path], any_angle: bool = False,
-               any_from_cm: float = math.inf) -> np.ndarray:
+               any_from_cm: float = math.inf, joints: Optional[np.ndarray] = None) -> np.ndarray:
     """Pixels of blobs shaped like a dash: short, thin, along the road (the guide's direction),
     not cut by the side of the camera's view (the old shape test, without the chain and the
-    gap check)."""
+    gap check), and not a broken line that was mended (its joints are in it)."""
     p = params
     out = np.zeros_like(mask)
     side = valid & ~cv2.erode(valid.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
@@ -147,6 +147,8 @@ def _dash_mask(mask: np.ndarray, valid: np.ndarray, width_px: float, params: Par
         if not free and math.degrees(math.acos(min(1.0, cos))) > p.dash_max_angle_deg:
             continue
         if (blob & side[y:y + h, x:x + w]).any():
+            continue
+        if joints is not None and (blob & joints[y:y + h, x:x + w]).any():
             continue
         out[y:y + h, x:x + w] |= blob
     return out
@@ -452,11 +454,12 @@ def find_points(bev: np.ndarray, valid: np.ndarray, params: Params, sp: SimplePa
     of it. The guide is the path carried from the last frame, and in full right lock it is off:
     in the right U-turn of run 161323 most dash-shaped blobs were dropped for their direction
     or place against it (3.6 dash points a frame, against 35 in the left turns)."""
-    mask = _drop_areas(line_mask(bev, valid, params, surface), birdseye.px_per_cm)
+    mask, joints = find_lines(bev, valid, params, surface)
+    mask = _drop_areas(mask, birdseye.px_per_cm)
     width_px = sp.road_width_cm * birdseye.px_per_cm
     any_from = params.dash_any_angle_from_cm if params.dash_any_angle_from_cm > 0 else math.inf
     dashes = _dash_mask(mask, valid, width_px, params, birdseye, guide, any_angle=turning,
-                        any_from_cm=any_from)
+                        any_from_cm=any_from, joints=joints)
     lines = mask & ~dashes
     tips = _tips(lines, birdseye, guide, sp.road_width_cm) if params.uturn_cue else ()
     edges = _long_lines(lines, params.edge_min_len_frac * width_px,

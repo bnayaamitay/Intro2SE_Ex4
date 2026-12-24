@@ -24,7 +24,7 @@ from typing import List, Optional, Tuple
 import cv2
 import numpy as np
 
-from driver.lines import line_mask
+from driver.lines import find_lines
 from driver.params import Params
 
 
@@ -209,10 +209,12 @@ class LaneFinder:
 
     # --- step 2: dash-shaped blobs -------------------------------------------
 
-    def _dash_shapes(self, mask: np.ndarray, width_px: float, valid: np.ndarray) -> np.ndarray:
+    def _dash_shapes(self, mask: np.ndarray, width_px: float, valid: np.ndarray,
+                     joints: Optional[np.ndarray] = None) -> np.ndarray:
         """Pixels of blobs that look like a dash: short, thin, along the road.
         A blob cut by the side of the camera's view may be longer than it looks
-        (the visible piece of an edge line), so it is not taken for a dash."""
+        (the visible piece of an edge line), so it is not taken for a dash; nor is one with
+        joints in it (what mending drew): a broken line is not one of the road's dashes."""
         p = self.p
         out = np.zeros_like(mask)
         side = valid & ~cv2.erode(valid.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
@@ -246,6 +248,8 @@ class LaneFinder:
                 continue
             blob = labels[y:y + h, x:x + w] == i
             if (blob & side[y:y + h, x:x + w]).any():
+                continue
+            if joints is not None and (blob & joints[y:y + h, x:x + w]).any():
                 continue
             if p.dash_gap_check and self._has_close_piece(labels, stats, i, x, y, w, h):
                 continue
@@ -735,11 +739,11 @@ class LaneFinder:
     def _find(self, bev: np.ndarray, valid: np.ndarray) -> LaneEstimate:
         p = self.p
         h, w = valid.shape
-        mask = line_mask(bev, valid, p)
+        mask, joints = find_lines(bev, valid, p)
 
         known_width = self.width_px is not None
         width = self.width_px if known_width else p.startup_width_frac_of_bev * w
-        dash_px = self._dash_shapes(mask, width, valid)
+        dash_px = self._dash_shapes(mask, width, valid, joints)
         edge_px = self._long_lines(mask & ~dash_px, p.edge_min_len_frac * width, p.edge_min_span_frac * width)
         self._edge_px = edge_px
 

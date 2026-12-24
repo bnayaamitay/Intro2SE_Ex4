@@ -12,6 +12,8 @@ from driver.camera import Mount, car_calibration
 from driver.lane import LaneFinder
 from driver.lines import line_mask
 from driver.params import Params, load_params
+from driver.simple.params import SimpleParams
+from driver.simple.points import find_points
 
 OFF = Params()                                              # the real car's view: 8 px per cm
 ON = dataclasses.replace(OFF, mend_gap_cm=9.0)
@@ -116,6 +118,37 @@ def test_a_view_that_starts_farther_ahead_stays_as_it_is():
     assert (mask(img, far) == mask(img, dataclasses.replace(far, mend_gap_cm=0.0))).all()
 
 
+def test_two_dashes_that_blur_into_each_other_stay_apart():
+    # far ahead the gap between two dashes looks like a line too; a dash is at most 4.7 cm long
+    line, img = bend(), road()
+    draw(img, line[40:56], LINE)
+    glare(img, line, 55, 66)
+    draw(img, line[65:81], LINE)
+    assert (mask(img, ON) == mask(img, OFF)).all()
+    draw(img, line[24:41], LINE)                         # ...and one of them 8 cm long: a broken line
+    assert same_line(mask(img, ON), line[34], line[74])
+
+
+@pytest.mark.parametrize("dark", [True, False])
+def test_strips_of_light_beside_the_line_do_not_stop_the_mending(dark):
+    # whether a line is darker or lighter than the road is each piece's own matter
+    line, img = bend(start=(-2.0, 0.0)), road()
+    draw(img, line, LINE)
+    glare(img, line, 46, 62)
+    for x in (3.0, 5.0, 7.0, 9.0, 11.0, 13.0):
+        draw(img, [(x, 8.0), (x, 24.0)], (215, 195, 235))
+    assert same_line(mask(img if dark else 255 - img, ON), line[34], line[-8])
+
+
+@pytest.mark.parametrize("near, far", [(LINE, (215, 195, 235)), ((215, 195, 235), LINE)])
+def test_a_dark_line_is_not_joined_to_a_strip_of_light(near, far):
+    line, img = bend(), road()
+    draw(img, line[:46], near)
+    glare(img, line, 45, 63)
+    draw(img, line[62:], far)
+    assert (mask(img, ON) == mask(img, OFF)).all()
+
+
 def test_lines_beside_each_other_are_not_joined():
     # a weak streak between two lines that do not go on from one another
     img = road()
@@ -180,3 +213,37 @@ def test_the_corner_is_found_through_the_glare():
     seen = [e.corner_side for e in drive(CAR, APPROACH + LAMPS)]
     assert -1 in clean and -1 in seen and 1 not in seen
     assert abs(seen.index(-1) - clean.index(-1)) <= 1    # as soon as without the lamps
+
+
+# --- a mended edge as short as a dash -----------------------------------------------------------
+
+def short_edge(right_to_cm=15.0, weak=(12.6, 13.6)):
+    """A straight road whose right edge is seen only to right_to_cm ahead, weak along `weak`, and the
+    next road's line 9 cm beyond it."""
+    img, ahead = road(), np.arange(0.0, 40.0, 0.25)
+
+    def line(x, f):
+        return np.stack([0 * f + x, f], axis=1)
+
+    draw(img, line(-6.0, ahead), LINE)
+    draw(img, line(15.0, ahead), LINE)
+    draw(img, line(6.0, ahead[ahead <= right_to_cm]), LINE)
+    if weak:
+        draw(img, line(6.0, ahead[(ahead >= weak[0]) & (ahead <= weak[1])]), GLARE)
+    for k in range(0, len(ahead) - 16, 25):
+        draw(img, line(0.0, ahead[k:k + 17]), LINE)
+    return img
+
+
+def test_a_mended_edge_is_not_a_dash():
+    # 8.5 cm in one piece: under the 0.8 road widths a dash may have. Taken for one, the right edge was
+    # gone, and within 20 frames the next road's line was the edge (the steering point 6 cm to the right)
+    seen = drive(CAR, [short_edge(40.0, None)] * 6 + [short_edge()] * 25)
+    assert all(e.confidence == 3 and abs(e.target_cm[0]) < 0.5 and e.road_width_cm < 12.5 for e in seen[6:])
+
+
+def test_nor_is_it_one_for_the_path():
+    view = BirdsEye(CAR, car_calibration(Mount(), load_lens()))
+    points = find_points(short_edge(), VIEW, CAR, SimpleParams(), view, None)
+    beside = np.abs(points.xy[:, 0] - 6.0) < 1.0
+    assert beside.sum() >= 5 and points.along[beside].all()      # an edge's points know its direction, a dash's do not

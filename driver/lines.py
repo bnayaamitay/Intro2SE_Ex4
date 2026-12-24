@@ -34,11 +34,17 @@ def surface_color(bev: np.ndarray, valid: np.ndarray, params: Params) -> np.ndar
 
 def line_mask(bev: np.ndarray, valid: np.ndarray, params: Params,
               surface: Optional[np.ndarray] = None) -> np.ndarray:
-    """True where a valid pixel differs strongly from the road color.
+    """True where a valid pixel differs strongly from the road color, or mends a broken line."""
+    return find_lines(bev, valid, params, surface)[0]
 
-    The last pixels at the border of the camera's view are blended with the
-    black outside it, so they are left out (they would look like lines). surface: the road
-    color to compare with (default: surface_color of this view)."""
+
+def find_lines(bev: np.ndarray, valid: np.ndarray, params: Params,
+               surface: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray]:
+    """(the line pixels, those of them that only the mending drew: a line they are part of is no dash).
+
+    A line pixel differs strongly from the road color. The last pixels at the border of the camera's
+    view are blended with the black outside it, so they are left out (they would look like lines).
+    surface: the road color to compare with (default: surface_color of this view)."""
     if surface is None:
         surface = surface_color(bev, valid, params)
     # the sum over the channels of |pixel - surface| against 3 x the threshold (the mean's test),
@@ -47,7 +53,10 @@ def line_mask(bev: np.ndarray, valid: np.ndarray, params: Params,
     total = cv2.transform(cv2.absdiff(bev.astype(np.float32), tuple(sfc)), np.ones((1, 3), np.float32))
     inner = cv2.erode(valid.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=2).astype(bool)
     mask = inner & (total > 3.0 * brightness_scale(surface, params) * row_thresholds(valid.shape[0], params)[:, None])
-    return mend_lines(mask, bev, params, float(np.sum(surface))) if params.mend_gap_cm > 0 else mask
+    if params.mend_gap_cm <= 0:
+        return mask, np.zeros_like(mask)
+    whole = mend_lines(mask, bev, params, float(np.sum(surface)))
+    return whole, whole & ~mask
 
 
 def brightness_scale(surface: np.ndarray, params: Params) -> float:
@@ -84,7 +93,10 @@ def row_thresholds(h: int, params: Params) -> np.ndarray:
 # half the threshold. The piece left near the car was as short as a dash, so the neighbouring road's
 # line became the edge, and the line across the corner ahead was not found.
 MEND_TO_CM = 26.0           # both ends of the gap are at most this far ahead (farther, dashes blur into a line)
-MEND_PIECE_CM = 1.5         # the line on each side of the gap is at least this long...
+MEND_PIECE_CM = 1.5         # the line on each side of the gap is at least this long,
+MEND_LONG_CM = 5.0          # on one side this long (the mat's dashes: 4.7 cm at most). Far ahead two dashes blur
+                            # into each other, and the gap between them looked like a line in 16 frames of three
+                            # drives; all 35 mended frames of the failed drive have such a piece...
 MEND_THICK_CM = 1.2         # ...and on average at most this thick (the mat's lines are ~0.6 cm)
 MEND_END_CM = 2.0           # a piece's direction at its end is that of its last 2 cm,
 MEND_TURN_DEG = 40.0        # and the other piece starts at most this far off it
@@ -92,16 +104,17 @@ MEND_MIN_GAP_CM = 1.0       # two of the mat's dashes lie 0.5 cm apart: a gap th
 MEND_DARKER = 25.0          # the line is still seen where it differs this much (the sum of B, G and R; a line in
 MEND_BESIDE_CM = 1.0        # full view: ~165) from the road this far to both its sides,
 MEND_ACROSS_CM = 0.2        # at most this far off the smooth curve from one piece to the other...
-MEND_SEEN = 0.85            # ...along this part of the gap. In 8 real drives the line in the glare was seen along
-                            # 88-94 % of its gap, the road between two dashes looked so along 80 % at most (1025
-                            # gaps); of 12,956 frames, 11 of one drive joined two dashes, 17-25 cm ahead
+MEND_SEEN = 0.85            # ...along this part of the gap: the broken line of the failed drive was seen along
+                            # 72-100 % of its gap, the clean road between two dashes along 80 % at most (1025 gaps
+                            # in 8 real drives)
 
 
 def mend_lines(mask: np.ndarray, bev: np.ndarray, params: Params, surface_sum: float) -> np.ndarray:
     """The line pixels with each line whole that a lamp's glare broke: two pieces of a line that
     go on from one another, at most mend_gap_cm apart, are joined where the line is still seen
     between them, too weak for the threshold. Real gaps show clean road. surface_sum: the road
-    color's B + G + R (tells whether the lines are darker or lighter)."""
+    color's B + G + R (tells of each piece whether it is a darker line or a lighter one: a dark
+    line's pieces and a strip of a lamp's light beside them are not one line)."""
     ppc = params.bev_px_per_cm
     top = max(0, int(mask.shape[0] - (MEND_TO_CM - params.bev_near_cm) * ppc))
     if top >= mask.shape[0]:                             # the view starts farther ahead than that
@@ -119,18 +132,19 @@ def mend_lines(mask: np.ndarray, bev: np.ndarray, params: Params, surface_sum: f
     across = at[j] - at[i]
     gap = np.hypot(across[:, 0], across[:, 1])
     ahead = math.cos(math.radians(MEND_TURN_DEG)) * gap
-    facing = ((own[i] != own[j]) & (gap >= MEND_MIN_GAP_CM * ppc) & (gap <= params.mend_gap_cm * ppc)
+    light = cv2.transform(bev[top:].astype(np.float32), np.ones((1, 3), np.float32))
+    sign = np.where(np.bincount(labels.ravel(), light.ravel(), n) / stats[:, cv2.CC_STAT_AREA] <= surface_sum, 1.0, -1.0)
+    facing = ((own[i] != own[j]) & (sign[own[i]] == sign[own[j]])
+              & (np.maximum(size[own[i]], size[own[j]]) >= MEND_LONG_CM * ppc)
+              & (gap >= MEND_MIN_GAP_CM * ppc) & (gap <= params.mend_gap_cm * ppc)
               & (np.sum(across * out[i], axis=1) >= ahead) & (np.sum(across * out[j], axis=1) <= -ahead))
     if not facing.any():
         return mask
-    light = cv2.transform(bev[top:].astype(np.float32), np.ones((1, 3), np.float32))
-    if light[piece[labels]].mean() > surface_sum:        # light lines on a dark road (the floor does not count)
-        light = -light
     road = cv2.blur(light, (3, 3))
     mended = mask.astype(np.uint8)
     for a, b in zip(i[facing], j[facing]):
-        curve = _joint(at[a], out[a], at[b], -out[b])
-        if _seen_share(light, road, curve, piece[_at(labels, curve)], ppc) >= MEND_SEEN:
+        curve, k = _joint(at[a], out[a], at[b], -out[b]), sign[own[a]]
+        if _seen_share(k * light, k * road, curve, piece[_at(labels, curve)], ppc) >= MEND_SEEN:
             cv2.polylines(mended[top:], [np.round(curve).astype(np.int32)], False, 1, max(1, round(0.4 * ppc)))
     return mended.astype(bool)
 
