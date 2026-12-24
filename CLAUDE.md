@@ -41,8 +41,9 @@ data), plus `ran(cmd)` (the command that really ran), `forget_motion(cmd)` and
   parameters are in `driver/params.py` (`Params`). The defaults are the driver before the real car
   was measured, and most tests build on them; many features are off there and turned on by the real
   car's files in `params/` (`classic_out30.json`: three clean laps on 2026-12-23;
-  `classic_circle.json`: the same with the turn rules of 2026-12-24, two clean laps that day; since
-  then `mat_color`, `corner_done_clear_s` and the camera's lean, not driven yet).
+  `classic_circle.json`: the same with the turn rules of 2026-12-24, driven that day on all four
+  boards; since then `path_wait`, `corner_line_frames`, `corner_stuck_deg_s` and, in `mat_color`, a road
+  without a color, for the second white board, not driven yet).
 - The simulator and the real car drive with the same settings: `simulate.py`, `simulate.py --car` and
   `sim.run` all start with the file `CAR_PARAMS` names (`driver/params.py`). Keep it so: a change of
   the driver is for both. The other tools (`benchmark.py`, `tune.py`, `drive.py`, `sim.pushes`,
@@ -50,10 +51,11 @@ data), plus `ran(cmd)` (the command that really ran), `forget_motion(cmd)` and
 - `driver/mat.py` learns the mat's own color where the road is surely seen, and leaves only the lines
   that have it around them (`mat_color`): the joints between the floor's tiles are thin dark lines
   too, and one passed for a dashed road (run 20261224_112719). A road without a color of its own
-  (white, black, grey) is driven as before.
+  (white, black, grey) is told from the floor by its brightness, where the floor fills the patch in front
+  of the car that the road's color is taken from (run 20261224_144307).
 - `driver/turn_plan.py` lays the car's own full-lock circle on the road ahead: it says when a left
-  corner's full lock begins (`path_lock`), and when a turn on the way to a U-turn may end
-  (`corner_on_to_uturn`).
+  corner's full lock begins (`path_lock`), how long a lock to either side still waits (`path_wait`), and
+  when a turn on the way to a U-turn may end (`corner_on_to_uturn`).
 - `driver/simple/` finds the path along the road (`along_path`), which the driver steers by in turns
   and for the far point; key C measures the mount with it. `points.py` finds typed line points
   (LEFT, RIGHT or DASH, by shape and by place across the road), `path.py` fits one center path,
@@ -90,10 +92,10 @@ data), plus `ran(cmd)` (the command that really ran), `forget_motion(cmd)` and
   camera model, the driver sees frames a few frames late, and its commands reach `car.py`
   (rate-limited steering, speed build-up) one frame later.
 - `track.py`, `generate.py` and `library.py` make the named tracks: `random:N`, `board:N`,
-  `long:N`, `real_mat`, and so on. `real_mat`, `real_mat2` and `real_board` are the boards the real
-  car drives on, traced from a phone's pictures, on their real floor (`stone_tiles`) and in the colors
+  `long:N`, `real_mat`, and so on. `real_mat`, `real_mat2`, `real_board` and `real_board2` are the boards
+  the real car drives on, traced from a phone's pictures, on their real floor (`stone_tiles`) and in the colors
   the car's camera sees, and the car on them is the real one as measured on the mat
-  (`real_car_params`). A change of the driver is checked on all three.
+  (`real_car_params`). A change of the driver is checked on all four.
 - `lamps.py` mirrors ceiling lamps in the marker, which breaks the lines; `params/sim_hallway.json`
   is the hallway's light.
 - `session.py` and `broadcast.py` are the pygame window.

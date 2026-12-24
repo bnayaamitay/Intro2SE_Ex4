@@ -4,7 +4,9 @@ Issue #50 (classic driver). Status: built and tested in the simulator and on rec
 2026-12-24. The settings are in `params/classic_circle.json`, and `params/classic_out30.json` (three
 clean laps on 2026-12-23) is unchanged. Driven the same day: two clean laps of the pink mat and a
 mistake with another cause ([the first drive](#the-first-drive)), then a white board, where the car left
-the road at the first bend ([the white board](#the-white-board)). Both are fixed, and not driven yet.
+the road at the first bend ([the white board](#the-white-board)). With both fixed it drove well on these two
+boards and on a second pink mat, and cut the corners of a fourth one, a second white board
+([a narrow road with round corners](#a-narrow-road-with-round-corners)). That is fixed too, and not driven yet.
 
 ## Problem
 
@@ -56,7 +58,8 @@ across, whichever is first. The line alone was read late in 8 of 32 real left lo
 came 1.5-8 cm too late.
 
 - Only for left corners. At a right corner of this mat the path bends back at its far end, which
-  puts the answer 3-5 cm off.
+  puts the answer 3-5 cm off. (Later the path was moved onto the dashes, and right corners wait for it too:
+  see "A narrow road with round corners".)
 - Never while a line, a far point or an island's tip says right, and not when the corner is first
   understood 3.5 cm too late: both false answers in ten drives came like that.
 - A lock begun this early goes on for 45 degrees at least; until then the old road is still
@@ -229,8 +232,9 @@ and there the turn has to end early.
   the patch, which shows the floor there.
 - Where the floor itself differs from the mat as a line does, a road line that touches it is one piece
   with it. Such a piece is taken apart, and the line stays.
-- A road without a color of its own (white, black, grey) is driven as before: in three videos of dark mats
-  and one of a white board the driver sees the same with the rule and without it.
+- A road without a color of its own (white, black, grey) cannot be told this way: in three videos of dark mats
+  and one of a white board the driver sees the same with the rule and without it. (Since the afternoon's drives such
+  a road is told from the floor by its brightness: [below](#a-narrow-road-with-round-corners).)
 
 **On the recordings.** In the third lap the full lock now stays on through all the views that ended it. Over
 18 drives (38,873 frames) the road is lost in 6.2 % of the frames instead of 2.5 %. Outside a turn it is
@@ -284,8 +288,89 @@ With the driver's horizon 2.6 rows wrong as well, another race on the white boar
 rule the car stayed on the road in all 24 races on the real boards, 12 of them with the horizon wrong by 2.6 rows
 up or down.
 
-**No rule by brightness.** The joints between the floor's tiles are no danger here as they are on the pink mat.
-Next to a white road the whole floor is dark, one large area, and not a line. Only with the floor right in front
-of the car, where the road's color is taken, would a joint look like one. On the simulated pink mat that is so in
-11 % of the frames, in its U-turns at the mat's corners; on `real_board`, `white_board` and two of the `board:`
-tracks, on the same floor, in none.
+**The joints are no danger here** as they are on the pink mat. Next to a white road the whole floor is dark, one
+large area, and not a line. Only with the floor right in front of the car, where the road's color is taken, would a
+joint look like one. In simulated races on `real_board`, `white_board` and two of the `board:` tracks that was so in no
+frame, and a rule by brightness was left out at first. The next drives showed that the floor in that place does harm
+without any joint ([below](#a-narrow-road-with-round-corners)).
+
+## A narrow road with round corners
+
+Three more drives in the afternoon (`20261224_143314`, `_144606`, `_144831`) went well: three laps of the pink
+mat in a row, 85, 92 and 98 s, and the long white board and a second pink mat. A second white board did not
+(`20261224_144307`, `_145116`, `_145347`). It is 100 x 70 cm, drawn by hand, with a road of 9-14.5 cm and round
+outer corners. The car cut its right corners, once locked to the wrong side, and came out of its long bends
+before their end.
+
+**The distance of the line is not enough.** A right corner's lock began when the line across the road was
+17 cm ahead. That number is the mats': a road of 11-13 cm and outer corners that are nearly square. On a
+narrower road the middle of the next road lies farther behind the same line, and where the outer line is round
+its nearest piece comes sooner. `lock_end` knew it: at the start of the first corner's lock it says -8.9 and
+-9.2 cm in two drives, and by its own camera the car came out 8.1 and 7.5 cm to the inner side, over the line.
+
+**A lock waits** (`path_wait`): a corner's lock whose line is near enough waits until it would end 2.5 cm to the
+inner side of the road's middle, as the left locks that begin by the path do.
+
+- The way that is left goes down by the car's motion, so the lock also comes when the path or the line is
+  lost on the way.
+- With the line 12 cm ahead the lock begins whatever the path says.
+- A U-turn waits for this and for its own 14 cm.
+- One frame's answer jumps by up to 4 cm on this board. What counts is the median of the last nine, moved with
+  the car.
+- A line across a round corner hardly has a side. Where only the path to the right shows a corner, a line that
+  reads left does not make the car lock left; in a simulated race one frame did.
+- No answer is taken from a path that runs beside the road while the lane sees the road well. In the simulator
+  the path once followed the floor's joints along the board, for ten frames, and showed a left corner on a
+  straight.
+
+**The path has to lie on the middle** (`onto_middle`). It is mostly one line moved in by half the road's width,
+and it keeps one width for the whole road. In this board's bends that was 15.5-16.3 cm where the road has 12-13,
+and the path lay 2-3 cm too far in; that is also why right corners could not be judged by it before. The dashes are
+on the middle, and where both lines are in view so is the way between them. Moved onto those, the path is right for
+right corners as well: on the pink
+mats it said -3.0 to -3.8 at the start of nine of that afternoon's locks, and the car came out at -1.2 to -4.6.
+On the long white board it is worse (-1.1 and -2.0, and the car came out at -6.1 and -5.6): there the bends are wider than the
+car's circle, and the lock has to end early.
+
+On the good boards the right corners' locks begin 0.2-0.7 s later than they did, nearer to the middle.
+
+**The floor passed for the road** (`driver/mat.py`, with `mat_color`). In `_144307`, at 21.9 s, the car was on the road,
+pointed 25 degrees to the left of it and was steering back, when it locked left. The road's color is taken from a patch
+in front of the car, 10 x 12.5 cm. The car looked over the board's edge there, more than half of the patch was floor,
+and its median went from the board's brightness, 489 (B + G + R), to the floor's, 324. The board itself was then "not
+road": one line across, 7.7 cm ahead. The strip right before the wheels, 2.5 cm deep, was still the board, as in all such stretches of
+the five drives on white boards and of the course's video of one: 470-590 against 230-340 in the patch, for up to
+5.5 s deep in the turns. So the brightness of a road without a color is kept too, from 30 frames in a row with both
+edges in view, and it follows the light on that strip. While the patch is not as bright as that and the strip is, the
+lines are looked for against the strip. In all other frames nothing changes. When neither is, for ten frames, it is
+forgotten: the car is off the board, or the light is another one.
+
+**One frame shows no corner** (`corner_line_frames`, two of the last four). In `_145116`, at 109.4 s, on a straight
+with both edges in view, a single frame showed a line 6.8 cm ahead, to the left. In the replay the driver locked left.
+
+**The clock ended long turns** (`corner_stuck_deg_s`, 5 degrees a second). `corner_max_s`, 15 s, is for a car
+that is stuck at full lock. One throttle turns this car at 14-24 degrees a second on the mats, and on this board
+at 8-10: both of its long bends, 175 degrees each, were cut off after 144 and 132. The clock now ends only a turn
+that takes more than 3 s for 15 degrees, as the camera sees it; any other ends by its angle.
+
+**In the simulator** (`real_board2`, eight races of 90 s with different seeds, before and after all of the above):
+
+| | Exits | Off the road | Laps a race |
+|---|---|---|---|
+| before | 50 | 200 s | 0.66 |
+| after | 28 | 104 s | 0.86 |
+
+An exit is a wheel over a line. With each corner driven alone from eight starts, the car's middle crossed a line in
+12 of 40 before and in none after, and the car had to be put back 16 times before and 3 times after (all at the
+second corner, where a wheel stands on the inner line for more than 5 s).
+
+**On the recordings.** Replays of the eight drives of that day, five on white boards and three on pink mats, lock at
+the same corners and to the same sides as before where the car drove well. The wrong lock of `_144307` is gone.
+
+**What stays.** The board's bend around its island has a radius of 13 cm, and the car's left circle 16.3. However
+the lock begins, the wheels touch the outer line on the bend's second leg, by about 1 cm. In `_145347` the car
+hardly moved in that bend: 31 degrees in 5.6 s at full left lock and 6 %. That is not a matter of rules; the
+faster files give it 7 % there.
+
+Tried and left out, since they changed nothing or made it worse: a lock that ends farther out where the road is
+narrower, and a left U-turn by the path instead of its 14 cm.
