@@ -242,8 +242,8 @@ def oval_track(sheet_cm=(84.1, 118.9), width_cm: float = 20.0, margin_cm: float 
 
 
 TRACKS_DIR = Path(__file__).parent / "tracks"
-REAL_BOARDS = ("real_mat", "real_mat2", "real_board")      # the boards the real car drives on, at their real size
-TRACK_NAMES = ("dark_mat, white_board, real_mat, real_mat2, real_board, oval, wide_oval, "
+REAL_BOARDS = ("real_mat", "real_mat2", "real_board", "real_board2")      # the boards the real car drives on, at their real size
+TRACK_NAMES = ("dark_mat, white_board, real_mat, real_mat2, real_board, real_board2, oval, wide_oval, "
                "random:<number>, long:<number>, board:<number>, narrow:<number>; "
                "<name>@<floor> puts any of them on another floor")
 
@@ -261,8 +261,8 @@ def fit_to_car(track: Track) -> Track:
 
 def load_track(name: str) -> Track:
     """A track by name: "dark_mat", "white_board", "real_mat" (the real pink mat, at its real
-    size), "real_mat2" and "real_board" (the second pink mat and the white board, the same way),
-    "oval", "wide_oval", "random:<seed>"
+    size), "real_mat2", "real_board" and "real_board2" (the second pink mat and the two white boards,
+    the same way), "oval", "wide_oval", "random:<seed>"
     (a random A0 track), "long:<seed>" (a long random track on a 3 x 4 m mat) or
     "board:<seed>" (a hand-drawn 70 x 100 cm board, light pink or white), "narrow:<seed>"
     (the same with 12-15 cm roads and very tight turns, at real size), the title of a

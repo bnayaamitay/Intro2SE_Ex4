@@ -111,6 +111,7 @@ def test_the_real_mat_is_the_first_card(tmp_path):
     assert load_track("real_mat").surface == "mat"           # with the car's speeds on it, its lens and its light
 
 
-def test_the_other_two_real_boards_come_next(tmp_path):
+def test_the_other_real_boards_come_next(tmp_path):
     p = TrackPicker(tmp_path)
-    assert [(c.title, p.track_name(c)) for c in p.cards[1:3]] == [("Real mat 2", "real_mat2"), ("Real board", "real_board")]
+    assert [(c.title, p.track_name(c)) for c in p.cards[1:4]] == [
+        ("Real mat 2", "real_mat2"), ("Real board", "real_board"), ("Real board 2", "real_board2")]

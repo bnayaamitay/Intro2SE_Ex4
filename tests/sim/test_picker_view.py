@@ -90,11 +90,13 @@ def test_picking_another_track_closes_the_old_session(tmp_path, monkeypatch):
 def test_save_with_a_typed_name_through_the_window(tmp_path, monkeypatch):
     p, layout = picker(tmp_path), PickerLayout(SIZE)
     i = len(FIXED)
-    script(monkeypatch, [[click(layout.save_rect(i).center)],
+    layout.scroll_by(10000, len(p.cards))                       # the random card is below the fixed ones: the wheel first
+    script(monkeypatch, [[pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=-100)],
+                         [click(layout.save_rect(i).center)],
                          [pygame.event.Event(pygame.TEXTINPUT, text="S"), pygame.event.Event(pygame.TEXTINPUT, text="x")],
                          [key(pygame.K_BACKSPACE), pygame.event.Event(pygame.TEXTINPUT, text="1")],
                          [key(pygame.K_RETURN)]])
-    assert run_app(maker([]), p, size=SIZE, max_frames=5) is None
+    assert run_app(maker([]), p, size=SIZE, max_frames=6) is None
     assert [s.title for s in library.list_saved(tmp_path)] == ["S1"]
 
 
