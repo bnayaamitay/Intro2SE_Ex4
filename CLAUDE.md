@@ -41,11 +41,16 @@ data), plus `ran(cmd)` (the command that really ran), `forget_motion(cmd)` and
   parameters are in `driver/params.py` (`Params`). The defaults are the driver before the real car
   was measured, and most tests build on them; many features are off there and turned on by the real
   car's files in `params/` (`classic_out30.json`: three clean laps on 2026-12-23;
-  `classic_circle.json`: the same with the turn rules of 2026-12-24, not driven yet).
+  `classic_circle.json`: the same with the turn rules of 2026-12-24, two clean laps that day; since
+  then `mat_color`, `corner_done_clear_s` and the camera's lean, not driven yet).
 - The simulator and the real car drive with the same settings: `simulate.py`, `simulate.py --car` and
   `sim.run` all start with the file `CAR_PARAMS` names (`driver/params.py`). Keep it so: a change of
   the driver is for both. The other tools (`benchmark.py`, `tune.py`, `drive.py`, `sim.pushes`,
   `sim.floors`, `replay_stats`) start with the defaults: give them `--params`.
+- `driver/mat.py` learns the mat's own color where the road is surely seen, and leaves only the lines
+  that have it around them (`mat_color`): the joints between the floor's tiles are thin dark lines
+  too, and one passed for a dashed road (run 20261224_112719). A road without a color of its own
+  (white, black, grey) is driven as before.
 - `driver/turn_plan.py` lays the car's own full-lock circle on the road ahead: it says when a left
   corner's full lock begins (`path_lock`), and when a turn on the way to a U-turn may end
   (`corner_on_to_uturn`).
@@ -63,12 +68,13 @@ data), plus `ran(cmd)` (the command that really ran), `forget_motion(cmd)` and
 - `Calibration` (in `driver/params.py`) is where an A4 sheet appears in the 640x360 frame.
   `driver/birdseye.py` turns it into a homography and the remap maps; frames are always resized
   to 640x360 first.
-- For the real car, `driver/camera.py` builds that calibration from a `Mount` (horizon row and
-  yaw) and the measured lens.
+- For the real car, `driver/camera.py` builds that calibration from a `Mount` (horizon row, yaw and
+  how far the camera leans sideways) and the measured lens.
 - The lens is `core/lens.py`, with the measurements in `core/camera_lens.json`. Its distortion is
   folded into the BEV maps.
-- Key C in the car window runs `driver/mount.py`: it measures the mount from the vanishing point
-  of a straight road.
+- Key C in the car window runs `driver/mount.py`: it measures the horizon row and the yaw from the
+  vanishing point of a straight road. The lean it cannot see: that is a constant
+  (`car_specs.CAMERA_ROLL_DEG`), and recordings from before 2026-12-24 replay without it, as driven.
 - A recording keeps its camera in `output/car_X_camera.json`, so replays and
   `tools/speed_from_video.py` see the recording as the car did.
 
@@ -84,8 +90,10 @@ data), plus `ran(cmd)` (the command that really ran), `forget_motion(cmd)` and
   camera model, the driver sees frames a few frames late, and its commands reach `car.py`
   (rate-limited steering, speed build-up) one frame later.
 - `track.py`, `generate.py` and `library.py` make the named tracks: `random:N`, `board:N`,
-  `long:N`, `real_mat`, and so on. `real_mat` is the real mat, traced from a phone video, and the car
-  on it is the real one as measured there (`real_car_params`).
+  `long:N`, `real_mat`, and so on. `real_mat`, `real_mat2` and `real_board` are the boards the real
+  car drives on, traced from a phone's pictures, on their real floor (`stone_tiles`) and in the colors
+  the car's camera sees, and the car on them is the real one as measured on the mat
+  (`real_car_params`). A change of the driver is checked on all three.
 - `lamps.py` mirrors ceiling lamps in the marker, which breaks the lines; `params/sim_hallway.json`
   is the hallway's light.
 - `session.py` and `broadcast.py` are the pygame window.

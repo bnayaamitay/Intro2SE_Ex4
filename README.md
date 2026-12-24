@@ -115,7 +115,7 @@ the driver read them from there.
 | | Value |
 |---|---|
 | Size | 6.2 x 3.0 cm, wheelbase 3.8 cm |
-| Camera | 3.0 cm above the floor, just ahead of the front axle |
+| Camera | 3.0 cm above the floor, just ahead of the front axle, leaning 1.3° to the left |
 | Lens | f = 305 px in the driver's 640x360 frame (about 93° across), horizon at row 199 |
 | Steering | full lock at steering bytes `0x40` / `0xC0` (further values turn no further): right 19° (about 11 cm radius), left only 13.9° (about 15.5 cm) |
 | Video | RTSP, 1280x720, 20 fps |
@@ -126,6 +126,14 @@ and its far end, 17.4 cm ahead, is 52.6 rows below that, so f = 52.6 × 17.4 / 3
 ruler's width grows 0.6 px per row, which gives the camera height back (3.0 cm). The driver's
 default camera calibration, `car`, uses these values. `dark_mat` and `white_board` are
 estimates for the reference videos, which may come from another car.
+
+**Lean.** The camera leans 1.3° to the left in its housing: in its picture the room's upright
+edges (doors, cupboards) lean to the right, by the median of 59 drives. The floor on the right
+then looks nearer than it is. Before the driver knew this it took the outer line of a wide right
+bend for a line across the road, and began the turn about 10 cm too early (a white board,
+2026-12-24). Now it turns its view back (`CAMERA_ROLL_DEG`). On the car's own boards
+(`real_mat`, `real_mat2`, `real_board`) the simulated camera leans the same way. Key `C` does
+not measure the lean: the lines of a straight road meet in one point with it or without it.
 
 **Full lock.** Circles driven at full lock and filmed from above, at 30, 40 and 50 %: the car
 turns wider to the left than to the right, and it slows down hard in a tight turn. It turns
@@ -221,11 +229,11 @@ The driver here is the one on the real car: without `--params` the simulator and
 with the same settings file (see [Drive the real car](#drive-the-real-car)).
 
 Tracks: `dark_mat` and `white_board` (traced from the reference footage), `real_mat` (the
-real pink mat), `oval`, `wide_oval` (a bigger oval with gentle turns), `random:<number>`,
-`long:<number>`, `board:<number>` and `narrow:<number>`. Any of them can be put on another
-floor with `@<floor>`, for example `narrow:2003@light_wood`. The
-same number is always the same track, and a random track starts where the road is
-straightest.
+real pink mat), `real_mat2` and `real_board` (a second pink mat and a white board, also real),
+`oval`, `wide_oval` (a bigger oval with gentle turns), `random:<number>`, `long:<number>`,
+`board:<number>` and `narrow:<number>`. Any of them can be put on another floor with `@<floor>`,
+for example `narrow:2003@light_wood`. The same number is always the same track, and a random
+track starts where the road is straightest.
 
 - `random:<number>`: a random hand-drawn track on an A0 sheet, shaped like the real boards
   (below) but with every turn from 14 cm radius up, so the car can drive it on the center
@@ -260,8 +268,9 @@ straightest.
   around a Π-shaped island: two hairpins and four corners whose mean radius is 10-11 cm, with
   hand-drawn spots of 6-8 cm. On this track the simulated car is the real one as it was measured
   on the mat (`real_car_params` in `sim/params.py`): its speed and its turning circles there, its
-  lens, frame rate and delays, and a picture as dark as its camera's. Numbers for `real_mat` from
-  before 2026-12-24 in this README are on an older drawing, with the car's speeds on floor tiles.
+  lens, frame rate and delays. The mat and its floor, grey tiles with dark joints between them, have
+  the colors its camera sees. Numbers for `real_mat` from before 2026-12-24 in this README are on an
+  older drawing, with the car's speeds on floor tiles.
 
   In a hallway, rows of ceiling lamps mirror in the glossy marker and break the lines (the drive
   of 2026-12-23). The same mat in such a light, as on that drive (31 % of the frames with a broken
@@ -272,12 +281,19 @@ straightest.
   ```
 
   A `--sim-params` file changes only the values it names; the rest stay the track's own.
+- `real_mat2` and `real_board`: the other two boards the car drives on, at their real size, with
+  the same floor and the same car. `real_mat2` is a second pink mat (100 x 70 cm, lap 2.5 m),
+  traced from a photo; `real_board` is a white board (160 x 60 cm, lap 3.3 m), traced from the
+  phone's video of the drive of 2026-12-24. The white board's right bends are wider than the car's
+  own circle (a radius of 16-19 cm against 12), so a full lock held through one of them cuts it.
 
 **Floors.** Around the sheet: `dark_mat`, `tiles`, `wood` (orange-brown), `light_wood` (the
 real floor as the car's camera sees it in one light: grey, BGR about 112/116/112),
 `beige_wood` (the same floor in warmer light, about 88/102/107: the camera's white balance
-changes with the light), `grey_wood`, `dark_carpet` and `light_tiles`. Random tracks and
-boards keep their three old floors; narrow boards use all eight.
+changes with the light), `grey_wood`, `dark_carpet`, `light_tiles`, and `stone_tiles` (the grey
+60 cm tiles under the three real boards, their joints where they lay around the first mat on
+2026-12-24). Random tracks and boards keep their three old floors; narrow boards use all but the
+last.
 
 **Leaving the road.** The car is off the road when a corner of it is beyond the middle of an
 edge line. Each exit costs 0.25 laps from the score (`score = laps - 0.25 x exits`, not
@@ -325,7 +341,8 @@ Results (2026-12-11, `SimParams()` defaults, seed 0, 8 s after each push):
 The race benchmark is unchanged by them (the same scores and exits). The main limit is the
 camera: after a 60-90° push it often sees only the sheet's border and the floor, and the lane
 finder takes the border for a road edge. Dropping such lines by their thickness and by the color
-beyond them did not help on the simulator, so the driver does not do it.
+beyond them did not help on the simulator, so the driver does not do it. (The real car's settings
+have since dropped the lines on the floor around a mat with a color of its own: `mat_color`.)
 
 In the window, `B` bumps the car (40-120°, either way).
 
@@ -376,18 +393,20 @@ races, 2026-12-24):
 
 | Track | Lap | Races without leaving the road |
 |---|---|---|
-| `real_mat` | 86-88 s | 2 of 2 |
-| `white_board` | 99-105 s | 4 of 4 |
-| `random:1`, `random:4`, `random:11` | 83-112 s | 1 of 3 |
-| `board:1`, `board:3`, `board:6` | 73-103 s | 1 of 3 |
+| `real_mat` | 87-88 s | 2 of 2 |
+| `real_mat2` | 68 s | 2 of 2 |
+| `real_board` | 88-93 s | 4 of 4 |
+| `white_board` | 101-104 s | 2 of 2 |
+| `random:1`, `random:4`, `random:11` | 83-102 s | 2 of 3 |
+| `board:1`, `board:3`, `board:6` | 71-78 s | 2 of 3 |
 
-The laps are as slow as the real car's, which drives at 5-7 %. On the four tracks with exits the
-first one is in a full-lock turn: three cut over the inner line of a right corner (the road's radius
-there is 14-25 cm, the car's at full lock 11 cm), and one turns left too long in an S-bend. A single
-run depends a lot on chance (drawing details, steering offset, noise), so a change of the driver is
-judged over many seeds and tracks. The camera shake matches the reference videos: smooth, growing
-with speed, none when the car stands still. The numbers of the first simulated car (2026-12-06,
-faster and with a sharper left lock) are in
+The laps are as slow as the real car's, which drives at 5-7 %. On `random:11` the car left the
+road four times: full-lock turns began where the road was still straight, or to the wrong side. On
+`board:3` it did once: a right turn went on into the left bend after it. A single run depends a
+lot on chance (drawing details, steering offset, noise), so a change of the driver is judged over
+many seeds and tracks. The camera shake matches the reference videos: smooth, growing with speed,
+none when the car stands still. The numbers of the first simulated car (2026-12-06, faster and
+with a sharper left lock) are in
 [docs/superpowers/specs/2026-12-06-tight-turns-design.md](docs/superpowers/specs/2026-12-06-tight-turns-design.md).
 
 ## Simulator: broadcast window
@@ -449,7 +468,8 @@ from above, its name, the sheet size and the lap length.
   <img src="docs/images/track_screen.png" alt="The track screen" width="640">
 </p>
 
-- **Fixed tracks:** the dark mat, the white board, the oval and the wide oval.
+- **Fixed tracks:** the three boards the real car drives on (`Real mat`, `Real mat 2` and
+  `Real board`), the dark mat, the white board, the oval and the wide oval.
 - **Random:** pick a kind (`A0` sheet, `Board` 70 x 100 cm, `Long` 3 x 4 m mat). `New`
   draws another track, and `Save...` keeps this one: type a name (any language), then
   `Enter` saves and `ESC` cancels.
@@ -493,7 +513,7 @@ curve. This file is a complete track:
 |---|---|
 | `name` | the title on the card and for `--track` |
 | `style` | `white_paper`, `pink_paper` (light pink paper) or `dark_mat` |
-| `floor` | what is around the sheet: `tiles`, `wood` or `dark_mat` |
+| `floor` | what is around the sheet: one of the floors listed under [Simulator](#simulator-engine) |
 | `sheet_cm` | sheet size `[width, height]` in cm; the road stays inside it |
 | `width_cm` | road width in cm: one number, or one per control point |
 | `line_cm` | edge line width in cm (optional, default 1) |
@@ -520,7 +540,7 @@ Without `--params` the car drives with `params/classic_circle.json`, and so does
 | File | |
 |---|---|
 | `params/classic_out30.json` | three clean laps of the pink mat (2026-12-23) |
-| `params/classic_circle.json` | the same speeds, with turns that begin and end by the car's own circle ([design](docs/superpowers/specs/2026-12-24-lock-by-the-cars-circle-design.md)): in the simulator it stays on the road where the first file leaves it 16 times in 13 minutes. Not driven on the mat yet |
+| `params/classic_circle.json` | the same speeds, with turns that begin and end by the car's own circle ([design](docs/superpowers/specs/2026-12-24-lock-by-the-cars-circle-design.md)): in the simulator it stays on the road where the first file leaves it 16 times in 13 minutes. Two clean laps of the mat (2026-12-24, 85 and 91 s). In the third a joint between two floor tiles passed for a dashed road, and on a white board (the same day) the lock of a wide right bend went on for too long. Since then only lines on the mat count (`mat_color`), the driver knows that the camera leans, and such a lock ends sooner (`corner_done_clear_s`): not driven yet |
 | `params/classic_circle_step1.json`, `_step2.json` | the same turns, faster: 7 % in the turns and on the dashes and 6 % with one edge in view, then also 8 % in the first part of a turn. Drive each only after clean laps with the one before it |
 
 The same window, on the live camera of the car: the driver gets the car's frames and its
