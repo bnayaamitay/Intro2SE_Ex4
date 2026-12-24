@@ -24,8 +24,7 @@ from typing import List, Optional, Tuple
 import cv2
 import numpy as np
 
-from driver.edge_check import far_side_ok, line_thickness_cm
-from driver.lines import line_mask, surface_color
+from driver.lines import blob_points, covariance, find_lines, view_side
 from driver.params import Params
 
 
@@ -47,12 +46,18 @@ class LaneEstimate:
     road_width_cm: Optional[float]
     heading_deg: Optional[float] = None       # the lane's direction at the steering point, + = right,
                                               # from this frame alone (not smoothed); None when lost
-    curvature_raw: float = 0.0                # the curvature before the fit's uncertainty is taken off
-    curvature_sigma: float = 0.0              # standard error of the fitted curvature (1/cm); inf = unknown
-    bend: int = 0                             # +1 the road bends right, -1 left, 0 straight
     corner_cm: Optional[float] = None         # a sharp corner: forward cm (from the lens) of the line across
                                               # the road ahead; None = no such line
     corner_side: int = 0                      # the side the road goes on there: -1 left, +1 right, 0 unknown
+    far_point_cm: Optional[Tuple[float, float]] = None   # far_point_cm along the center (the blue dot)
+    far_side_cm: float = 0.0                  # how far it lies to the side of the line's near direction, + = right
+    uturn_side: int = 0                       # an island's tip ahead (uturn_cue): a U-turn to this side, 0 = none
+    uturn_cm: Optional[float] = None          # ...its apex's forward cm
+    uturn_lateral_cm: Optional[float] = None  # ...and how far it is to the side, + = right
+    uturn_seen_cm: float = 0.0                # ...how far the car drove with it in view, not only remembered
+    left_lock_end_cm: Optional[float] = None  # a full lock to the left begun now: where beside the road's center it
+                                              # would end, + = the corner's outer side (driver/turn_plan.lock_end)
+    right_lock_end_cm: Optional[float] = None # ...and one to the right (with path_wait)
 
 
 def _lost(road_width_cm: Optional[float]) -> LaneEstimate:
@@ -66,14 +71,87 @@ def _circle_curvature(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> float:
     return float(-2 * cross / sides) if sides > 0 else 0.0
 
 
+def far_point(center_cm: np.ndarray, along_cm: float, dir_cm: float,
+              min_s: float = 0.0) -> Tuple[Optional[Tuple[float, float]], float]:
+    """The point along_cm along a (lateral, forward) cm line from its near end (its far end if
+    the line is shorter), and how far that point lies to the side (+ = right) of the line's near
+    direction: the chord from its first point to the point dir_cm along it. A turn far ahead
+    shows here before the near part of the line bends.
+    (None, 0) for fewer than two points, or a line shorter than min_s: the caller passes the
+    steering point's place on the line plus a gap, so the far point never sits on the steering
+    point (on the real mat a one-edge line is often only ~7 cm long, 2026-12-22 run 120538)."""
+    c = np.asarray(center_cm, float).reshape(-1, 2)
+    if len(c) < 2:
+        return None, 0.0
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(c, axis=0).T))])
+    if s[-1] < min_s:
+        return None, 0.0
+    def at(d: float) -> np.ndarray:
+        d = min(d, s[-1])
+        return np.array([np.interp(d, s, c[:, 0]), np.interp(d, s, c[:, 1])])
+    far = at(along_cm)
+    u = at(dir_cm) - c[0]
+    n = math.hypot(u[0], u[1])
+    if n < 1e-9:
+        return (float(far[0]), float(far[1])), 0.0
+    v = far - c[0]
+    return (float(far[0]), float(far[1])), float((u[1] * v[0] - u[0] * v[1]) / n)
+
+
+def extend_to(points_cm: np.ndarray, ahead_cm: float, dir_cm: float = 3.0) -> Tuple[float, float]:
+    """The first point of a (lateral, forward) cm line at least ahead_cm from the camera's ground
+    point; if the line ends nearer, it goes on straight in the direction of its last dir_cm until
+    it is ahead_cm away. A steering point at the line's end comes close to the car when the line
+    is short (often ~7 cm on the real mat with one edge, 2026-12-22), and the steering twitches."""
+    c = np.asarray(points_cm, float).reshape(-1, 2)
+    dist = np.hypot(c[:, 0], c[:, 1])
+    far_enough = np.flatnonzero(dist >= ahead_cm)
+    if len(far_enough):
+        k = int(far_enough[0])
+        return float(c[k, 0]), float(c[k, 1])
+    end = c[-1]
+    back = c[0]
+    for k in range(len(c) - 2, -1, -1):
+        back = c[k]
+        if math.hypot(*(end - back)) >= dir_cm:
+            break
+    u = end - back
+    n = math.hypot(u[0], u[1])
+    if n < 1e-9:
+        return float(end[0]), float(end[1])
+    u = u / n
+    # |end + t u| = ahead: t^2 + 2 (end . u) t + |end|^2 - ahead^2 = 0, the positive root
+    b = float(end @ u)
+    disc = b * b - (float(end @ end) - ahead_cm ** 2)
+    t = -b + math.sqrt(max(disc, 0.0))
+    return float(end[0] + t * u[0]), float(end[1] + t * u[1])
+
+
 def _runs(row: np.ndarray) -> List[Tuple[int, int]]:
     """Runs of True in a 1-D bool array -> [(start, end), ...], end inclusive."""
-    if not row.any():
-        return []
-    padded = np.concatenate([[False], row, [False]]).astype(np.int8)
-    d = np.diff(padded)
-    starts, ends = np.flatnonzero(d == 1), np.flatnonzero(d == -1) - 1
-    return list(zip(starts.tolist(), ends.tolist()))
+    # searched as bytes (a bool is one byte, 0 or 1): ~10x faster than numpy on rows this short
+    data, runs = row.tobytes(), []
+    start = data.find(1)
+    while start >= 0:
+        end = data.find(0, start)
+        if end < 0:
+            end = len(data)
+        runs.append((start, end - 1))
+        start = data.find(1, end)
+    return runs
+
+
+def _slope(ys: list, xs: list) -> float:
+    """The slope dx/dy of the straight line that fits a few points best (ys not all the same)."""
+    return float(np.polyfit(ys, xs, 1)[0])
+
+
+def _polyval(coeffs: list, x: float) -> float:
+    """np.polyval for one number and coefficients as a list: the same sum, ~5x faster."""
+    y = 0.0
+    for c in coeffs:
+        y = y * x + c
+    return y
 
 
 @dataclass
@@ -114,34 +192,26 @@ class LaneFinder:
         self.width_px: Optional[float] = None   # running road width
         self.prev_coeffs: Optional[np.ndarray] = None  # previous center curve x(row)...
         self.prev_ys: Optional[np.ndarray] = None      # ...and the rows of its points
-        self.prev_cov: Optional[np.ndarray] = None     # ...and the covariance of its fit
         self.rejected_jumps = 0                 # jumps rejected in a row
         self.odd_widths = 0                     # width measurements ignored in a row
-        self.edge_points: List[Tuple[int, str, float]] = []   # this frame's picked (row, side, x)
-        self.line_cm: Optional[float] = None    # usual edge line thickness, learned in both-edge frames
         self.pursuit_cm: Optional[float] = None  # distance of the steering point (None: steer_lookahead_cm),
                                                  # set by the driver from the speed
 
+    def seed(self, center_bev: np.ndarray) -> None:
+        """Start the next frame's search from this center line ((N, 2) BEV pixels, (x, row)),
+        in place of this frame's: the driver knows better. Each frame looks for the edges
+        around the last center, so one edge read as the other side's stays so (run 193052,
+        39.3-41.4 s: out of the right U-turn, 2 s with the road a whole width to the left
+        while both edges and the dashes were in view). Fewer than two rows: nothing changes."""
+        c = np.asarray(center_bev, float).reshape(-1, 2)
+        if len(np.unique(c[:, 1])) < 2:
+            return
+        coeffs = np.polyfit(c[:, 1], c[:, 0], fit_degree(c[:, 1], self.ppc, self.p))
+        pad = self.p.poly_degree + 1 - len(coeffs)
+        self.prev_coeffs = np.concatenate([np.zeros(pad), coeffs]) if pad > 0 else coeffs
+        self.prev_ys, self.rejected_jumps = c[:, 1], 0
+
     # --- helpers -------------------------------------------------------------
-
-    def _edge_ok(self, thickness_cm: float, bev, valid, mask, surface, y: int, pos: float,
-                 side: str) -> bool:
-        """Is this edge point a line drawn on the sheet? (see driver/edge_check.py) Before
-        the usual thickness is learned, every point is kept."""
-        p = self.p
-        if self.line_cm is None:
-            return True
-        if thickness_cm > p.edge_max_ratio * self.line_cm:
-            return False
-        if p.edge_check == "learned_far":
-            return far_side_ok(bev, valid, mask, surface, y, pos, side, self.ppc, p.edge_far_side_cm,
-                               p.line_diff_threshold / 2)
-        return True
-
-    def _learn_line(self, thick: List[float]) -> None:
-        if thick:
-            frame = float(np.median(thick))
-            self.line_cm = frame if self.line_cm is None else                 self.line_cm + self.p.width_smoothing * (frame - self.line_cm)
 
     def _row_of(self, forward_cm: float, h: int) -> float:
         return h - (forward_cm - self.near_cm) * self.ppc
@@ -150,24 +220,26 @@ class LaneFinder:
         return self.near_cm + (h - row) / self.ppc
 
     def _prev_x(self, y: float) -> Optional[float]:
-        return None if self.prev_coeffs is None else float(np.polyval(self.prev_coeffs, y))
+        return None if self.prev_coeffs is None else _polyval(self.prev_coeffs.tolist(), y)
 
     def _road_direction(self, y: float) -> float:
         """dx/drow of the road at row y (0 = straight up)."""
         if self.prev_coeffs is None:
             return 0.0
-        return float(np.polyval(np.polyder(self.prev_coeffs), y))
+        c = self.prev_coeffs.tolist()
+        return _polyval([v * (len(c) - 1 - i) for i, v in enumerate(c[:-1])], y)
 
     # --- step 2: dash-shaped blobs -------------------------------------------
 
-    def _dash_shapes(self, mask: np.ndarray, width_px: float, valid: np.ndarray) -> np.ndarray:
+    def _dash_shapes(self, mask: np.ndarray, width_px: float, valid: np.ndarray,
+                     joints: Optional[np.ndarray] = None) -> np.ndarray:
         """Pixels of blobs that look like a dash: short, thin, along the road.
         A blob cut by the side of the camera's view may be longer than it looks
-        (the visible piece of an edge line), so it is not taken for a dash."""
+        (the visible piece of an edge line), so it is not taken for a dash; nor is one with
+        joints in it (what mending drew): a broken line is not one of the road's dashes."""
         p = self.p
         out = np.zeros_like(mask)
-        side = valid & ~cv2.erode(valid.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
-        side[-3:] = False                                # the bottom row of the view is not a side
+        side = view_side(valid)
         n, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
         taken: list = []                                 # (center, axis) of the dashes along the road
         turned: list = []                                # dash-shaped blobs too far from the road's direction
@@ -178,8 +250,7 @@ class LaneFinder:
             long_max = p.dash_max_len_frac * width_px
             if max(w, h) > 2 * long_max:  # cheap reject of big blobs (edges, outside areas)
                 continue
-            ys, xs = np.nonzero(labels[y:y + h, x:x + w] == i)
-            pts = np.stack([xs + x, ys + y], axis=1).astype(np.float32)
+            pts = blob_points(labels[y:y + h, x:x + w] == i, x, y)
             (_, _), (rw, rh), _ = cv2.minAreaRect(pts)
             long_side, short_side = max(rw, rh) + 1, min(rw, rh) + 1
             if not (p.dash_min_len_frac * width_px <= long_side <= long_max):
@@ -187,8 +258,7 @@ class LaneFinder:
             if short_side > p.dash_max_thick_frac * width_px or long_side / short_side < p.dash_min_aspect:
                 continue
             # direction of the blob's long axis vs the road direction
-            cov = np.cov(pts.T)
-            evals, evecs = np.linalg.eigh(cov)
+            evals, evecs = np.linalg.eigh(covariance(pts))
             axis = evecs[:, np.argmax(evals)]            # (dx, dy)
             road = np.array([self._road_direction(y + h / 2), 1.0])
             cos = abs(axis @ road) / np.linalg.norm(road)
@@ -197,6 +267,8 @@ class LaneFinder:
                 continue
             blob = labels[y:y + h, x:x + w] == i
             if (blob & side[y:y + h, x:x + w]).any():
+                continue
+            if joints is not None and (blob & joints[y:y + h, x:x + w]).any():
                 continue
             if p.dash_gap_check and self._has_close_piece(labels, stats, i, x, y, w, h):
                 continue
@@ -246,12 +318,11 @@ class LaneFinder:
             pts.append((y, x))
         if len(pts) < 3:
             return math.hypot(1.0, fallback_slope)
-        ey = np.array([a for a, _ in pts], float)
-        ex = np.array([b for _, b in pts], float)
-        near = np.argsort(np.abs(ey - y))[:5]
-        if len(np.unique(ey[near])) < 2:
+        near = np.argsort(np.abs(np.array([a for a, _ in pts], float) - y))[:5].tolist()
+        ey, ex = [pts[i][0] for i in near], [pts[i][1] for i in near]
+        if min(ey) == max(ey):                          # (min and max: ~10x faster than np.unique)
             return math.hypot(1.0, fallback_slope)
-        return math.hypot(1.0, float(np.polyfit(ey[near], ex[near], 1)[0]))
+        return math.hypot(1.0, _slope(ey, ex))
 
     def _flip_one_edge(self, rows: List[_Row], dash_px: np.ndarray, W: float) -> None:
         """One edge line in view, and dashes half a road beyond it in more rows than on the
@@ -266,10 +337,13 @@ class LaneFinder:
         for r in rows:
             if r.rule != Confidence.ONE_EDGE:
                 continue
+            runs = _runs(dash_px[r.y])
+            if not runs:
+                continue                                  # no dash here: where it would be is not needed
             edge, sign = (r.left, -1.0) if r.left is not None else (r.right, 1.0)
             want = edge + sign * W / 2 * self._across(rows, "left" if r.left is not None else "right", r.y)
             best = None
-            for s, e in _runs(dash_px[r.y]):
+            for s, e in runs:
                 mid = (s + e) / 2
                 if abs(mid - want) <= band and (best is None or abs(mid - want) < abs(best - want)):
                     best = mid
@@ -296,7 +370,7 @@ class LaneFinder:
         blob = (window == i).astype(np.uint8)
         near = cv2.dilate(blob, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * g + 1, 2 * g + 1)))
         piece = p.dash_gap_piece_cm * self.ppc
-        for j in np.unique(window[near.astype(bool)]):
+        for j in np.flatnonzero(np.bincount(window[near.view(bool)])):   # np.unique, ~5x faster
             if j not in (0, i) and max(stats[j][2], stats[j][3]) >= piece:
                 return True
         return False
@@ -344,19 +418,6 @@ class LaneFinder:
             x_px = np.polyval(coeffs, self._row_of(f, h))
             pts.append(np.array([(x_px - w / 2) / self.ppc, f]))
         return _circle_curvature(*pts)
-
-    def _curvature_sigma(self, coeffs, cov, lo_cm: float, hi_cm: float, h: int, w: int) -> float:
-        """Standard error of _curvature from the fit's covariance (inf when there is none)."""
-        if cov is None:
-            return math.inf
-        jac = np.zeros(len(coeffs))
-        for i, c in enumerate(coeffs):
-            step = 1e-6 * max(1.0, abs(c))
-            up, down = np.array(coeffs, float), np.array(coeffs, float)
-            up[i] += step
-            down[i] -= step
-            jac[i] = (self._curvature(up, lo_cm, hi_cm, h, w) - self._curvature(down, lo_cm, hi_cm, h, w)) / (2 * step)
-        return float(math.sqrt(max(0.0, jac @ cov @ jac)))
 
     @staticmethod
     def _missing_edges_out_of_view(r: _Row, W: float, valid: np.ndarray) -> bool:
@@ -410,16 +471,16 @@ class LaneFinder:
             if len(edge) < 3:
                 continue                                  # too short to know its direction
             ey = np.array([y for y, _ in edge], float)
-            ex = np.array([x for _, x in edge], float)
             for q in rows:
                 x_edge = getattr(q, side)
                 other = q.right if side == "left" else q.left
                 if q.rule != Confidence.ONE_EDGE or x_edge is None or other is not None or q.flipped == 2:
                     continue
-                near = np.argsort(np.abs(ey - q.y))[:5]
-                if len(np.unique(ey[near])) < 2:
+                near = np.argsort(np.abs(ey - q.y))[:5].tolist()
+                ys, xs = [edge[i][0] for i in near], [edge[i][1] for i in near]
+                if min(ys) == max(ys):
                     continue
-                slope = np.polyfit(ey[near], ex[near], 1)[0]          # x change per row
+                slope = _slope(ys, xs)                                # x change per row
                 forward = np.array([-slope, -1.0]) / math.hypot(slope, 1.0)   # rows go up = forward
                 right = np.array([-forward[1], forward[0]])           # image x right, y down
                 into = -sign if q.flipped else sign               # the road is beyond a crossed line
@@ -515,11 +576,10 @@ class LaneFinder:
         near = both[max(0, i - 2):i + 3]
         if len(near) < 3 or near[0].y - near[-1].y > 2 * self.p.row_step_px * (len(near) - 1):
             return None
-        ys = np.array([n.y for n in near], float)
-        if len(np.unique(ys)) < 2:
+        ys = [float(n.y) for n in near]
+        if min(ys) == max(ys):
             return None
-        return (float(np.polyfit(ys, [n.left for n in near], 1)[0]),
-                float(np.polyfit(ys, [n.right for n in near], 1)[0]))
+        return _slope(ys, [n.left for n in near]), _slope(ys, [n.right for n in near])
 
     def _drop_false_pairs(self, rows: List[_Row], W: float) -> List[float]:
         """Two lines seen in a row are the two sides of the road only if they are about
@@ -593,10 +653,11 @@ class LaneFinder:
 
     # --- main ----------------------------------------------------------------
 
-    def find(self, bev: np.ndarray, valid: np.ndarray) -> LaneEstimate:
-        """The lane in this bird's-eye view (and, with the corner switch, a sharp corner ahead)."""
+    def find(self, bev: np.ndarray, valid: np.ndarray, lines=None) -> LaneEstimate:
+        """The lane in this bird's-eye view (and, with the corner switch, a sharp corner ahead).
+        lines: this view's lines, when they are known already (driver/mat.py)."""
         self._edge_px = None
-        est = self._find(bev, valid)
+        est = self._find(bev, valid, lines)
         if not self.p.corner or self._edge_px is None:
             return est
         h, w = valid.shape
@@ -645,16 +706,15 @@ class LaneFinder:
         cm = self._forward_of(k * c0 + c, h)
 
         step = 0.1 * W
-        TOWARD = -1.0                           # goes_on: the line comes toward the car on that side
 
-        def goes_on(sign: float) -> float:
+        def goes_on(sign: float) -> Tuple[float, bool]:
             """The share of the rays past the lane on that side that carry the line across on:
             each hit near the last one (a rounded corner's line bends, so not one straight
-            line), out from the line's end. 0 where the line comes toward the car more than
-            corner_side_toward_deg: there it is the edge of the road the car is on."""
+            line), out from the line's end; and whether the line comes toward the car there,
+            more than corner_side_toward_deg."""
             xs = [x for x in c0 + sign * np.linspace(0.6, 1.2, 7) * W if 0 <= round(x) < w]
             if not xs:
-                return 0.0
+                return 0.0, False
             ex, ey = pts[int(np.argmax(sign * pts[:, 0]))]      # the line's end on that side
             lx, ly, on = ex, ey, 0
             for x in xs:
@@ -663,9 +723,8 @@ class LaneFinder:
                     break
                 lx, ly, on = x, y, on + 1
             # rows grow toward the car: ly > ey = the line comes nearer out on this side
-            if on and math.degrees(math.atan2(ly - ey, abs(lx - ex))) > p.corner_side_toward_deg:
-                return TOWARD
-            return on / len(xs)
+            toward = on > 0 and math.degrees(math.atan2(ly - ey, abs(lx - ex))) > p.corner_side_toward_deg
+            return on / len(xs), toward
 
         def closed(sign: float) -> bool:
             """The line across bends, at its end on that side, into an edge coming toward the
@@ -679,7 +738,18 @@ class LaneFinder:
                 return False
             return float(np.mean(seen[ya:yb + 1, xa:xb + 1].any(axis=1))) >= 0.6
 
-        left, right = goes_on(-1.0), goes_on(1.0)
+        # Where the line comes toward the car it is the edge of the road the car is on: no road goes
+        # on there (-1). Not so when it does on one side only, and the road's own edge closes the
+        # other side and not this one: the road can only go on here, in a corner of more than 90
+        # degrees as the car stands. Run 20261223_191311: a right-hand corner's line came 16-26
+        # degrees toward the car, none of its 28 frames named a side, and the car turned left off
+        # the mat. Before the 40 corners of seven real drives the correct side is named in 445
+        # frames (253 before; all the new ones at right-hand corners) and the wrong one in 5, as before.
+        (left, left_in), (right, right_in) = goes_on(-1.0), goes_on(1.0)
+        if left_in and (right_in or closed(-1.0) or not closed(1.0)):
+            left = -1.0
+        if right_in and (left_in or closed(1.0) or not closed(-1.0)):
+            right = -1.0
         side = -1 if left >= 0.6 and right <= 0.3 else 1 if right >= 0.6 and left <= 0.3 else 0
         if side == 0:                           # the line fades on the open side (far, blurred):
             for s, near, far in ((-1, right, left), (1, left, right)):   # the outer edge says it
@@ -687,19 +757,14 @@ class LaneFinder:
                     side = s
         return cm, side
 
-    def _find(self, bev: np.ndarray, valid: np.ndarray) -> LaneEstimate:
+    def _find(self, bev: np.ndarray, valid: np.ndarray, lines=None) -> LaneEstimate:
         p = self.p
         h, w = valid.shape
-        mask = line_mask(bev, valid, p)
-        self.edge_points = []
-        checking = p.edge_check != "none"
-        if checking:
-            surface = surface_color(bev, valid, p)
-        thick: List[float] = []                 # this frame's kept edge line thicknesses
+        mask, joints = find_lines(bev, valid, p) if lines is None else lines
 
         known_width = self.width_px is not None
         width = self.width_px if known_width else p.startup_width_frac_of_bev * w
-        dash_px = self._dash_shapes(mask, width, valid)
+        dash_px = self._dash_shapes(mask, width, valid, joints)
         edge_px = self._long_lines(mask & ~dash_px, p.edge_min_len_frac * width, p.edge_min_span_frac * width)
         self._edge_px = edge_px
 
@@ -744,15 +809,6 @@ class LaneFinder:
                         pos = None
                 else:
                     carried[side] = 0
-                if pos is not None:
-                    self.edge_points.append((y, side, pos))
-                    if checking:
-                        slope = 0.0 if prev is None else (pos - prev) / p.row_step_px
-                        t = line_thickness_cm(mask, y, pos, side, slope, self.ppc)
-                        if not self._edge_ok(t, bev, valid, mask, surface, y, pos, side):
-                            pos = None
-                        else:
-                            thick.append(t)
                 setattr(r, side, pos)
                 seen[side] = seen[side] or pos is not None
                 prev_age = (rows[-1].left_age if side == "left" else rows[-1].right_age) if rows else 0
@@ -854,29 +910,15 @@ class LaneFinder:
         near = [q for q in rows if q.center is not None and q.y >= near_row]
         steering = [q for q in near if q.y >= steer_row] or near
         if len(pts) < p.min_center_points or not steering:
-            self.prev_coeffs = self.prev_cov = None
+            self.prev_coeffs = None
             return _lost(width_cm)
 
         ys = np.array([y for y, _ in pts], float)
         xs = np.array([x for _, x in pts], float)
         deg = fit_degree(ys, self.ppc, p)
-        cov = None
-        if len(ys) > deg + 2:                     # enough points for the fit's uncertainty
-            try:
-                coeffs, cov = np.polyfit(ys, xs, deg, cov=True)
-                # neighbouring points are not independent (one dash moves as a whole): count
-                # one sample per curve_sample_cm of road, not one per point
-                samples = max(deg + 3.0, (ys.max() - ys.min()) / self.ppc / p.curve_sample_cm)
-                cov = cov * max(1.0, len(ys) / samples)
-            except (ValueError, np.linalg.LinAlgError):
-                coeffs, cov = np.polyfit(ys, xs, deg), None
-        else:
-            coeffs = np.polyfit(ys, xs, deg)
+        coeffs = np.polyfit(ys, xs, deg)
         if len(coeffs) < p.poly_degree + 1:
-            pad = p.poly_degree + 1 - len(coeffs)
-            coeffs = np.concatenate([np.zeros(pad), coeffs])
-            if cov is not None:
-                cov = np.pad(cov, ((pad, 0), (pad, 0)))
+            coeffs = np.concatenate([np.zeros(p.poly_degree + 1 - len(coeffs)), coeffs])
         # the lane's direction from this frame's own points: a straight line through them,
         # before the smoothing and the jump filter below (they would hide a sudden turn of
         # the car); BEV x and y share one scale, and forward is up (y falls)
@@ -890,15 +932,12 @@ class LaneFinder:
         if any(q.insane for q in steering):
             confidence = max(Confidence.ONE_EDGE, Confidence(confidence - 1))
 
-        if checking and confidence == Confidence.BOTH_EDGES:
-            self._learn_line(thick)
-
         # smooth over frames; a sharp jump is not followed (likely a wrong lock)
         if self.prev_coeffs is not None:
             jump = abs(np.polyval(coeffs, steer_row) - np.polyval(self.prev_coeffs, steer_row))
             jump_limit = p.max_jump_frac * (self.width_px or width)
             if jump > jump_limit and self.rejected_jumps < p.max_rejected_frames:
-                coeffs, ys, cov = self.prev_coeffs, self.prev_ys, self.prev_cov   # do not follow (yet)
+                coeffs, ys = self.prev_coeffs, self.prev_ys         # do not follow (yet)
                 self.rejected_jumps += 1
                 confidence = max(Confidence.ONE_EDGE, Confidence(confidence - 1))
             elif jump > jump_limit:
@@ -907,13 +946,13 @@ class LaneFinder:
                 self.rejected_jumps = 0
                 coeffs = p.curve_smoothing * self.prev_coeffs + (1 - p.curve_smoothing) * coeffs
 
-        self.prev_coeffs, self.prev_ys, self.prev_cov = coeffs, ys, cov
+        self.prev_coeffs, self.prev_ys = coeffs, ys
         extra = np.zeros((0, 2))
         reach = max(math.hypot((x - w / 2) / self.ppc, self._forward_of(y, h)) for y, x in pts)
         if known_width and reach < p.steer_lookahead_cm:  # the rows do not reach the steering point
             order = np.array([(x, y) for y, x in pts], float)
             extra = self._march(order, edge_px, dash_px, valid, self.width_px)
-        return self._estimate(coeffs, ys, confidence, width_cm, h, w, extra, heading, cov)
+        return self._estimate(coeffs, ys, confidence, width_cm, h, w, extra, heading)
 
     def _dash_halves(self, rows: List[_Row], W: float) -> dict:
         """Where the dashes and one edge are seen in the same row (at least dash_first_rows
@@ -965,18 +1004,21 @@ class LaneFinder:
     def _target(self, coeffs, ys, h, w, extra) -> Tuple[float, float]:
         """The steering point: walking the center curve outward from the car, the first
         point at least steer_lookahead_cm away from the camera (pure pursuit). If the
-        curve we have data for is shorter, its farthest point; never an extrapolation."""
+        curve we have data for is shorter, its farthest point (with steer_fixed it goes on
+        straight to that distance instead: extend_to)."""
         rows = np.arange(ys.max(), ys.min() - 1, -1.0)
         curve = np.stack([np.polyval(coeffs, rows), rows], axis=1)
         cm = self._to_cm(np.vstack([curve, extra]), h, w)
         dist = np.hypot(cm[:, 0], cm[:, 1])
         ahead = self.p.steer_lookahead_cm if self.pursuit_cm is None else self.pursuit_cm
+        if self.p.steer_fixed:
+            return extend_to(cm, ahead)
         far_enough = np.flatnonzero(dist >= ahead)
         k = int(far_enough[0]) if len(far_enough) else int(np.argmax(dist))
         return float(cm[k, 0]), float(cm[k, 1])
 
     def _estimate(self, coeffs, ys, confidence, width_cm, h, w, extra=None,
-                  heading: Optional[float] = None, cov: Optional[np.ndarray] = None) -> LaneEstimate:
+                  heading: Optional[float] = None) -> LaneEstimate:
         p = self.p
         top = ys.min()                                    # farthest row with a point
         far_cm = self._forward_of(top, h)
@@ -987,22 +1029,19 @@ class LaneFinder:
         # curvature ahead (1/cm): the circle through three points of the center
         # curve, from the steering point to the speed look-ahead
         hi_cm = max(steer_cm, min(p.speed_lookahead_cm, far_cm))
-        signed = self._curvature(coeffs, steer_cm, hi_cm, h, w)
-        sigma = self._curvature_sigma(coeffs, cov, steer_cm, hi_cm, h, w)
-        raw = abs(signed)
-        # only the bend larger than the fit's uncertainty counts (wobble of hand-drawn dashes)
-        curvature = max(0.0, raw - p.curve_sure_sigmas * sigma) if p.curve_sure_sigmas > 0 else raw
+        curvature = abs(self._curvature(coeffs, steer_cm, hi_cm, h, w))
         extra = np.zeros((0, 2)) if extra is None else extra
         if len(extra) >= 3:                               # the road goes on sideways: a turn
             march = _circle_curvature(*self._to_cm(extra[[0, len(extra) // 2, -1]], h, w))
-            if abs(march) > raw:
-                signed = march
-            raw = max(raw, abs(march))
             curvature = max(curvature, abs(march))
 
         sample = np.arange(ys.max(), top - 1, -self.p.row_step_px, dtype=float)
         center_bev = np.vstack([np.stack([np.polyval(coeffs, sample), sample], axis=1), extra])
         target = self._target(coeffs, ys, h, w, extra)
+        center_cm = self._to_cm(center_bev, h, w)
+        steps = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(center_cm, axis=0).T))])
+        on_line = steps[int(np.argmin(np.hypot(*(center_cm - np.asarray(target)).T)))]
+        far, side = far_point(center_cm, p.far_point_cm, p.far_dir_cm, on_line + p.far_min_gap_cm)
         return LaneEstimate(
             center_bev=center_bev,
             confidence=Confidence(confidence),
@@ -1011,7 +1050,6 @@ class LaneFinder:
             curvature=curvature,
             road_width_cm=width_cm,
             heading_deg=heading,
-            curvature_raw=raw,
-            curvature_sigma=sigma,
-            bend=int(np.sign(signed)) if raw > 0 else 0,
+            far_point_cm=far,
+            far_side_cm=side,
         )

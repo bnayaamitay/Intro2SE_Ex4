@@ -536,3 +536,19 @@ def test_a_new_loss_after_a_search_recovery_does_not_replay_old_history():
     rows = ladder(c, t=t)
     rewound = [cmd for ph, cmd, _ in rows if ph == "rewind"]
     assert all(cmd.wheel == pytest.approx(50.0) for cmd in rewound)               # only the new driving
+
+
+def test_no_jolt_just_after_a_corner_turn():
+    # Run 202324, 31.1-31.4 s: 1.8 s after the right U-turn one edge's heading jumped from 56
+    # to -21 deg (the road after a turn comes in at a new angle and the edge jumps between
+    # lines); read as a push, it started the back-up ladder and the car left the mat
+    c = Controller(replace(P, jolt_after_corner_s=2.0))
+    cmds, t = warm(c)
+    c._corner_end_t = t - 0.5
+    feed(c, [hlane(Confidence.ONE_EDGE, 60.0)] * 2, t)
+    assert not c.doubting
+    later = Controller(replace(P, jolt_after_corner_s=2.0))   # after that time it is a push again
+    cmds, t = warm(later)
+    later._corner_end_t = t - 2.5
+    feed(later, [hlane(Confidence.BOTH_EDGES, 60.0)] * 2, t)
+    assert later.doubting

@@ -164,6 +164,16 @@ def test_restart_and_next_track_start_running():
     assert s.track_name == "white_board" and not s.race_over and s.tick(Held()) is not None
 
 
+def test_a_settings_file_is_read_once(tmp_path):
+    path = tmp_path / "sim.json"
+    path.write_text('{"effects": false, "race_seconds": 2.0}', encoding="utf-8")
+    s = Session("oval", str(path))
+    path.write_text('{"effects": false,', encoding="utf-8")      # half an edit, while the window is open
+    s.handle(Action.RESTART)
+    s.handle(Action.NEXT_TRACK)
+    assert s.sim.race_seconds == 2.0 and not s.sim.effects
+
+
 def test_pause_ignored_in_menu_and_after_the_race():
     s = session()
     s.handle(Action.TOGGLE_MENU)

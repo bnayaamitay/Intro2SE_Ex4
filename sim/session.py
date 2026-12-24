@@ -23,7 +23,7 @@ from driver.driver import DriveResult
 from driver.params import Params
 from driver.recording import Recorder
 from sim.car import ManualCommand
-from sim.params import SimParams
+from sim.params import SimParams, read_sim_params, sim_for
 from sim.race import Race, StepInfo
 from sim.track import load_track
 
@@ -108,6 +108,7 @@ class Action(Enum):
     TRACKS = auto()             # back to the track screen
     PUSH = auto()               # bump the car: turn it by 40-120 degrees, either way
     CALIBRATE = auto()          # the real car: measure the camera's mount (driver/mount.py)
+    TOGGLE_VIEW = auto()        # the inset with what the driver sees from above
 
 
 # what still works while the menu is open
@@ -120,12 +121,12 @@ class Session:
 
     has_track = True            # the window draws the map and the lap chips
 
-    def __init__(self, track: str = FIRST_TRACK, sim: Optional[SimParams] = None,
+    def __init__(self, track: str = FIRST_TRACK, sim: Optional[Union[SimParams, str, dict]] = None,
                  params: Optional[Params] = None, seed: int = 0, out_dir: str = "output",
-                 record: bool = False, driver: str = "classic"):
-        self.sim = sim or SimParams()
+                 record: bool = False):
+        # None: every track's own; a settings file goes on top of it (sim.params.sim_for), as it is now
+        self._sim_given = read_sim_params(sim) if isinstance(sim, (str, Path)) else sim
         self.params = params or Params()
-        self.driver_name = driver          # classic or simple (driver/choose.py)
         self.seed = seed
         self._rng = np.random.default_rng(seed)     # the bumps
         self.out_dir = out_dir
@@ -135,6 +136,7 @@ class Session:
         self.menu_index = 0
         self.quit = False
         self.want_tracks = False    # the window shows the track screen while this is set
+        self.show_view = False      # the window draws the driver's bird's-eye inset
         self.menu_items = MENU_ITEMS
         self._recorder: Optional[Recorder] = None
         self._new_race(track)
@@ -155,6 +157,11 @@ class Session:
     @property
     def race_over(self) -> bool:
         return self.race.finished
+
+    @property
+    def driver_drives(self) -> bool:
+        """The car runs the driver's own commands now."""
+        return self.mode == "auto" and not (self.paused or self.menu_open)
 
     @property
     def clock(self) -> float:
@@ -190,8 +197,9 @@ class Session:
         same = getattr(self, "race", None) is not None and track == self.track_name
         loaded = self.race.track if same else load_track(track)
         self.track_name = track
+        self.sim = sim_for(loaded, self._sim_given)
         self.race = Race(loaded, self.sim, self.params, seed=self.seed,
-                         mode="marshal", control=self._control, driver=self.driver_name)
+                         mode="marshal", control=self._control)
         self.manual = ManualControl(self.sim)
         self.last: Optional[StepInfo] = None
         self.wanted: Union[Command, ManualCommand] = Command.stop()
@@ -259,6 +267,8 @@ class Session:
                 self._stop_recording()
             else:
                 self._start_recording()
+        elif action == Action.TOGGLE_VIEW:
+            self.show_view = not self.show_view
         elif action == Action.TOGGLE_PAUSE:
             if not self.race_over:
                 self.paused = not self.paused

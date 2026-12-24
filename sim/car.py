@@ -52,8 +52,9 @@ class CarState:
 
 
 class Car:
-    def __init__(self, sim: SimParams, state: CarState, rng: np.random.Generator):
+    def __init__(self, sim: SimParams, state: CarState, rng: np.random.Generator, surface: str = "tiles"):
         self.p = sim
+        self.surface = surface              # what it drives on (core.car_specs.SURFACES; the track says)
         self.state = state
         self.rng = rng
         self.steer_offset_deg = float(rng.uniform(-sim.steer_offset_max_deg, sim.steer_offset_max_deg))
@@ -71,23 +72,24 @@ class Car:
     def step(self, cmd: Union[Command, ManualCommand], dt: float) -> CarState:
         """Move the car for dt seconds under command cmd."""
         p, s = self.p, self.state
-        target_steer = car_specs.steer_deg(cmd.wheel, p.max_steer_deg, p.max_steer_left_deg) + self.steer_offset_deg
+        grip = car_specs.MAT_STEER_SHARE if self.surface == "mat" else 1.0
+        target_steer = grip * car_specs.steer_deg(cmd.wheel, p.max_steer_deg, p.max_steer_left_deg) + self.steer_offset_deg
         noise = 1 + p.speed_noise * float(self.rng.standard_normal()) if p.speed_noise else 1.0
         pct = self._late_pct(max(-p.reverse_max_pct, min(100.0, cmd.speed)))
         if p.speed_model == "linear":                        # the old model (sim.params.old_speed_params)
             straight = pct / 100 * p.max_speed_cm_s * noise
         else:
-            straight = car_specs.speed_cm_s(pct) * p.max_speed_cm_s / car_specs.MAX_SPEED_CM_S * noise
+            straight = car_specs.speed_cm_s(pct, self.surface) * p.max_speed_cm_s / car_specs.MAX_SPEED_CM_S * noise
         h = dt / SUBSTEPS
         for _ in range(SUBSTEPS):
             max_move = p.steer_rate_deg_s * h
             s.steer_deg += max(-max_move, min(max_move, target_steer - s.steer_deg))
             target_speed = straight
             if p.turn_slowdown and straight != 0:
-                v = car_specs.speed_cm_s(pct)
+                v = car_specs.speed_cm_s(pct, self.surface)
                 if v != 0:
                     target_speed = straight * car_specs.turn_speed_cm_s(
-                        pct, s.steer_deg, p.max_steer_deg, p.max_steer_left_deg) / v
+                        pct, s.steer_deg, p.max_steer_deg, p.max_steer_left_deg, self.surface) / v
             speeding_up = abs(target_speed) > abs(s.speed) and target_speed * s.speed >= 0
             tau = p.speed_tau_up_s if speeding_up else p.speed_tau_down_s
             s.speed += (target_speed - s.speed) * (1 - math.exp(-h / tau))

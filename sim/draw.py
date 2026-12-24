@@ -4,14 +4,15 @@ Draw a track as a top-down picture of the floor (the "texture" the camera sees).
 Three styles:
   white_paper   a hand-drawn track on a white sheet: marker lines that wobble a
                 little and change thickness, uneven dashes, faint creases.
-  pink_paper    the same on a light pink board.
+  pink_paper    the same on a light pink board; the real mat (track.surface "mat") in the
+                pink and the black that the car's camera sees.
 A track may have no dashed center line (track.center_line).
   dark_mat      the printed race mat: dark road, white lines, red/white curbs in
                 turns, sand and grass around it, a checkered start line, chevrons
                 and crossing stripes (markings the driver must not follow).
 
 Around the sheet there is a floor (FLOORS: dark mat, tiles, light tiles, wood, light,
-beige or grey wood, dark carpet). Everything is in
+beige or grey wood, dark carpet, and the stone tiles the real mat lies on). Everything is in
 cm; the picture has `ppc` pixels per cm.
 """
 
@@ -20,7 +21,7 @@ from __future__ import annotations
 import copy
 import math
 from dataclasses import dataclass
-from typing import Tuple
+from typing import Optional, Tuple
 
 import cv2
 import numpy as np
@@ -42,7 +43,19 @@ PINK_RANGE = ((193, 230), (182, 220), (245, 255))   # BGR from the darker to the
 FLOORS = {"tiles": (182, 184, 186), "wood": (70, 110, 160), "dark_mat": (60, 50, 45),
           "light_wood": (112, 116, 112),     # the real floor as the car's camera sees it (2026-12-13)
           "beige_wood": (88, 102, 107),      # the same floor in warmer light (the camera's white balance)
-          "grey_wood": (95, 98, 100), "dark_carpet": (45, 42, 40), "light_tiles": (215, 218, 220)}
+          "grey_wood": (95, 98, 100), "dark_carpet": (45, 42, 40), "light_tiles": (215, 218, 220),
+          "stone_tiles": (113, 121, 126)}    # the floor under the real mat, as the car's camera sees it: the
+                                             # middle of its 18 drives of 2026-12-22 to 24...
+MAT_RANGE = ((115, 146), (97, 125), (159, 198))   # ...and the mat itself: the middle half of them (B, G, R)
+BOARD_WHITE = (190, 194, 193)       # the real white board, where that floor has 0.60-0.63 of its light (drive
+                                    # 20261224_122836). Its lines are still darker than ours: 0.04-0.06 of its light
+MAT_INK = (20, 20, 20)
+# The joints between the stone tiles, with the mat as the ruler (phone video of 2026-12-24): every 60 cm each
+# way, along the mat's sides, one of them at x = -14.3 and one at y = 2.3 cm on the sheet. In the car's view a
+# joint is as dark as 0.15 cm of black (10-14 cm ahead), here more and there less: drawn 0.3 cm wide at about
+# half the floor's light. Far ahead it breaks into pieces, like a dashed line (run 20261224_112719, 256.4 s)
+JOINT_STEP_CM, JOINT_X_CM, JOINT_Y_CM, JOINT_CM = 60.0, -14.3, 2.3, 0.3
+JOINT_LIGHT, JOINT_PIECE_CM = (0.3, 0.7), 1.5
 
 
 @dataclass
@@ -51,6 +64,10 @@ class Texture:
     ppc: float                         # pixels per cm
     origin_cm: Tuple[float, float]     # world cm of pixel (0, 0)
     floor_bgr: Tuple[int, int, int]    # colour of the floor beyond the picture
+    # for the lamps' reflections (sim/camera.py): the paper's colour (None: not a paper sheet) and
+    # the sheet's size from world (0, 0) (None: unknown, the whole floor)
+    sheet_bgr: Optional[Tuple[int, int, int]] = None
+    sheet_cm: Optional[Tuple[float, float]] = None
 
     def world_to_px(self, xy: np.ndarray) -> np.ndarray:
         """World cm (..., 2) -> picture pixel (column, row)."""
@@ -130,7 +147,7 @@ def _floor(pen: _Pen, track: Track, rng) -> None:
     elif track.floor == "wood":
         for y in np.arange(y0, y0 + h_cm, 12.0):
             pen.line((x0, y), (x0 + w_cm, y + rng.uniform(-2, 2)), (55, 90, 135), 0.3)
-    elif track.floor in ("light_wood", "beige_wood", "grey_wood", "dark_carpet", "light_tiles"):
+    elif track.floor in ("light_wood", "beige_wood", "grey_wood", "dark_carpet", "light_tiles", "stone_tiles"):
         _new_floor(pen, track.floor, np.random.default_rng(int(rng.integers(1 << 31))))
 
 
@@ -151,6 +168,14 @@ def _new_floor(pen: _Pen, floor: str, rng) -> None:
         noise = 9 * grain + rng.normal(0, 6, img.shape[:2])
     elif floor == "dark_carpet":
         noise = rng.normal(0, 8, img.shape[:2])
+    elif floor == "stone_tiles":
+        for x in np.arange(x0 + (JOINT_X_CM - x0) % JOINT_STEP_CM, x0 + w_cm, JOINT_STEP_CM):
+            _joint(pen, (x, y0), (x, y0 + h_cm), base, rng)
+        for y in np.arange(y0 + (JOINT_Y_CM - y0) % JOINT_STEP_CM, y0 + h_cm, JOINT_STEP_CM):
+            _joint(pen, (x0, y), (x0 + w_cm, y), base, rng)
+        clouds = cv2.resize(rng.normal(0, 1, (img.shape[0] // 64 + 2, img.shape[1] // 64 + 2)),
+                            (img.shape[1], img.shape[0]), interpolation=cv2.INTER_CUBIC)
+        noise = 4 * clouds + rng.normal(0, 4, img.shape[:2])
     else:                                                      # light tiles
         for x in np.arange(x0, x0 + w_cm, 30.0):
             pen.line((x, y0), (x, y0 + h_cm), (175, 178, 180), 0.4)
@@ -160,15 +185,25 @@ def _new_floor(pen: _Pen, floor: str, rng) -> None:
     img[:] = np.clip(img.astype(float) + noise[:, :, None], 0, 255).astype(np.uint8)
 
 
+def _joint(pen: _Pen, a, b, base: np.ndarray, rng) -> None:
+    """A joint between two tiles from a to b, darker here and lighter there."""
+    a, b = np.array(a, float), np.array(b, float)
+    ends = np.linspace(0, 1, int(np.linalg.norm(b - a) / JOINT_PIECE_CM) + 1)
+    for s, e in zip(ends[:-1], ends[1:]):
+        pen.line(a + s * (b - a), a + e * (b - a), tuple(int(v) for v in base * rng.uniform(*JOINT_LIGHT)), JOINT_CM)
+
+
 def _paper(pen: _Pen, track: Track, rng) -> None:
     w, h = track.sheet_cm
     if track.style == "pink_paper":
         light = rng.uniform(0, 1)
-        paper = tuple(int(lo + light * (hi - lo)) for lo, hi in PINK_RANGE)
+        colors = MAT_RANGE if track.surface == "mat" else PINK_RANGE
+        paper = tuple(int(lo + light * (hi - lo)) for lo, hi in colors)
     else:
         tint = rng.uniform(-10, 4)
-        paper = tuple(int(v + tint) for v in (238, 240, 242))
+        paper = tuple(int(v + tint) for v in (BOARD_WHITE if track.surface == "mat" else (238, 240, 242)))
     pen.rect(0, 0, w, h, paper)
+    pen.tex.sheet_bgr = paper
     for _ in range(int(rng.integers(1, 4))):               # faint creases
         a = np.array([rng.uniform(0, w), 0.0]); b = np.array([rng.uniform(0, w), h])
         if rng.random() < 0.5:
@@ -176,13 +211,26 @@ def _paper(pen: _Pen, track: Track, rng) -> None:
         pen.line(a, b, tuple(int(v - 18) for v in paper), 0.15)
 
     ink = INKS[0] if rng.random() < 0.75 else INKS[int(rng.integers(1, len(INKS)))]
+    if track.surface == "mat":
+        ink = MAT_INK
     _, right = _frame(track)
     for side in (-1, 1):                                     # the two edge lines
         wobble = _smooth_noise(track.s, track.length, 0.3, rng)
         thick = track.line_cm * (1 + 0.3 * _smooth_noise(track.s, track.length, 1.0, rng))
+        drawn = track.left_line if side < 0 else track.right_line
+        if drawn is not None:                                # traced as it is drawn: no wobble of ours
+            along = np.linspace(0, len(thick) - 1, len(drawn) + 1)
+            pen.polyline(_closed(drawn), ink, np.interp(along, np.arange(len(thick)), thick))
+            continue
         pts = track.points + right * (side * track.widths / 2 + wobble)[:, None]
         pen.polyline(_closed(pts), ink, np.append(thick, thick[0]))
+    for bgr, polygon in track.marks:                         # what else is drawn on the sheet (a road sign)
+        pen.poly(polygon, bgr)
     if not track.center_line:
+        return
+    if track.dashes is not None:
+        for dash in track.dashes:
+            pen.polyline(dash, ink, track.line_cm * rng.uniform(0.8, 1.2))
         return
     wobble = _smooth_noise(track.s, track.length, 0.3, rng)
     center = track.points + right * wobble[:, None]
@@ -274,7 +322,8 @@ def render_texture(track: Track, ppc: float = 8.0, seed: int = 0) -> Texture:
     rng = np.random.default_rng(seed)
     w, h = track.sheet_cm
     size = (round((h + 2 * BORDER_CM) * ppc), round((w + 2 * BORDER_CM) * ppc), 3)
-    tex = Texture(np.zeros(size, np.uint8), float(ppc), (-BORDER_CM, -BORDER_CM), FLOORS[track.floor])
+    tex = Texture(np.zeros(size, np.uint8), float(ppc), (-BORDER_CM, -BORDER_CM), FLOORS[track.floor],
+                  sheet_cm=(w, h))
     pen = _Pen(tex)
     paper_floor = track.paper_floor or track.floor
     if paper_floor == track.floor:

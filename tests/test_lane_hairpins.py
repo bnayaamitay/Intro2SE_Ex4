@@ -86,6 +86,20 @@ def test_hairpin_steering_point_is_on_the_road_at_the_lookahead(side):
     assert math.hypot(x, f) == pytest.approx(P.steer_lookahead_cm, abs=1.0)
 
 
+def test_a_road_going_on_sideways_counts_as_curvature():
+    # the rows see a nearly straight road; beyond them the march found an arc of radius 15 cm: the
+    # car must slow for it (the speed comes from the curvature)
+    lf = finder(30.0)
+    ys = np.array([H - 30.0, H - 100.0, H - 200.0, H - 300.0])
+    coeffs = np.array([0.0, 0.0, W_IMG / 2])
+    a = np.linspace(0.0, 1.2, 7)
+    beyond = np.stack([W_IMG / 2 + (15.0 - 15.0 * np.cos(a)) * PPC, ys.min() - 15.0 * np.sin(a) * PPC], axis=1)
+    straight = lf._estimate(coeffs, ys, Confidence.DASHES, 30.0, H, W_IMG)
+    turning = lf._estimate(coeffs, ys, Confidence.DASHES, 30.0, H, W_IMG, beyond)
+    assert straight.curvature == pytest.approx(0.0, abs=1e-6)
+    assert turning.curvature == pytest.approx(1 / 15.0, rel=0.05)
+
+
 def test_march_follows_a_road_that_turns_away_from_the_rows():
     # the rows ended 15 cm ahead in a right turn; the march goes on along the road
     c, r, w = (20.0, 13.0), 20.0, 18.0

@@ -1,5 +1,8 @@
 # A steady, readable road for the simple driver
 
+**Status, 2026-12-23:** the simple driver and its measuring tool (`tools/steady_road.py`) were
+removed (#48). The path along the road, with its memory, stays in `driver/simple/`.
+
 ## Why
 
 The simple driver draws the road it believes in on the camera image, so a person can judge it at

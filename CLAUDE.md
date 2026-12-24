@@ -15,15 +15,15 @@ python -m pytest                                     # full suite, about 5-10 mi
 python -m pytest -m "not slow"                       # skip the full closed-loop races
 python -m pytest tests/simple/test_points.py -k pieces   # one file / one test
 python simulate.py                                   # the race window on a simulated track
-python simulate.py --driver simple --track board:2001
-python -m sim.run --track random:7                   # one 60 s headless race
+python simulate.py --track board:2001 --params params/classic_out30.json
+python -m sim.run --track random:7                   # one 120 s headless race
 python drive.py --video <fpv.mp4>                    # the driver on a recorded video -> output/
-python -m tools.replay_stats --video output/car_X_original.mp4 --driver simple --commands output/car_X.csv
+python -m tools.replay_stats --video output/car_X_original.mp4 --params params/classic_out30.json --commands output/car_X.csv
 ```
 
-`replay_stats` replays a car recording through a driver. The simple driver needs `--commands`
-(the recording's CSV), or its memory drifts: it would move by its own commands, not by what the
-car did.
+`replay_stats` replays a car recording through the driver. Give it `--commands` (the recording's
+CSV), or the memory of the path (`along_path`) drifts: it would move by the driver's own commands,
+not by what the car did.
 
 `python simulate.py --car` drives the **real car**: never run it yourself; the user runs it.
 Reading the camera stream alone (e.g. `tools/camera_latency.py`) is safe. Prefer short replays
@@ -33,21 +33,36 @@ Scripts run from outside the repo (e.g. a scratch folder) need `PYTHONPATH=.` fr
 
 ## Architecture
 
-**One interface for every driver.** `driver.step(frame, t) -> DriveResult` (command, overlay
-data), plus `forget_motion(cmd)` and `set_calibration(cal)`. A driver knows nothing about files,
-streams, the simulator or the car. `driver/choose.py` picks one:
+**The driver.** `Driver` (`driver/driver.py`): `step(frame, t) -> DriveResult` (command, overlay
+data), plus `ran(cmd)` (the command that really ran), `forget_motion(cmd)` and
+`set_calibration(cal)`. It knows nothing about files, streams, the simulator or the car.
 
-- `classic` (`driver/driver.py`; the default): lane finder (`driver/lane.py`) and controller
-  (`driver/controller.py`), with ~127 tuned parameters in `driver/params.py` (`Params`), many of them
-  experiments switched off by default.
-- `simple` (`driver/simple/`; the planned replacement, issue #48): four stages, each one file.
-  `points.py` finds typed line points (LEFT, RIGHT or DASH, by shape and by place across the road).
-  `path.py` fits one center path, and `width.py` measures the road width. `memory.py` carries the
-  path between frames, moved by the car's own commands (`ran(cmd)`). `control.py` does pure
-  pursuit and sets the speed from the curvature.
-
-Both drivers share `driver/recovery.py` (the back-up ladder when the road is lost) and
-`driver/overlay.py`.
+- The lane finder is `driver/lane.py` and the controller `driver/controller.py`. Their ~150
+  parameters are in `driver/params.py` (`Params`). The defaults are the driver before the real car
+  was measured, and most tests build on them; many features are off there and turned on by the real
+  car's files in `params/` (`classic_out30.json`: three clean laps on 2026-12-23;
+  `classic_circle.json`: the same with the turn rules of 2026-12-24, driven that day on all four
+  boards; since then `path_wait`, `corner_line_frames`, `corner_stuck_deg_s` and, in `mat_color`, a road
+  without a color, for the second white board, not driven yet).
+- The simulator and the real car drive with the same settings: `simulate.py`, `simulate.py --car` and
+  `sim.run` all start with the file `CAR_PARAMS` names (`driver/params.py`). Keep it so: a change of
+  the driver is for both. The other tools (`benchmark.py`, `tune.py`, `drive.py`, `sim.pushes`,
+  `sim.floors`, `replay_stats`) start with the defaults: give them `--params`.
+- `driver/mat.py` learns the mat's own color where the road is surely seen, and leaves only the lines
+  that have it around them (`mat_color`): the joints between the floor's tiles are thin dark lines
+  too, and one passed for a dashed road (run 20261224_112719). A road without a color of its own
+  (white, black, grey) is told from the floor by its brightness, where the floor fills the patch in front
+  of the car that the road's color is taken from (run 20261224_144307).
+- `driver/turn_plan.py` lays the car's own full-lock circle on the road ahead: it says when a left
+  corner's full lock begins (`path_lock`), how long a lock to either side still waits (`path_wait`), and
+  when a turn on the way to a U-turn may end (`corner_on_to_uturn`).
+- `driver/simple/` finds the path along the road (`along_path`), which the driver steers by in turns
+  and for the far point; key C measures the mount with it. `points.py` finds typed line points
+  (LEFT, RIGHT or DASH, by shape and by place across the road), `path.py` fits one center path,
+  `width.py` measures the road width, `memory.py` carries the path between frames, moved by the
+  car's commands, and `perception.py` (`PathFinder`) runs them. It is what stays of a second,
+  simpler driver (#48), which did worse on the real mat and was removed.
+- `driver/recovery.py` is the back-up ladder when the road is lost, and `driver/overlay.py` draws.
 
 **Camera model.** Everything is in a bird's-eye view (BEV) in cm. The coordinates are (lateral,
 + right; forward from the camera's ground point).
@@ -55,12 +70,13 @@ Both drivers share `driver/recovery.py` (the back-up ladder when the road is los
 - `Calibration` (in `driver/params.py`) is where an A4 sheet appears in the 640x360 frame.
   `driver/birdseye.py` turns it into a homography and the remap maps; frames are always resized
   to 640x360 first.
-- For the real car, `driver/camera.py` builds that calibration from a `Mount` (horizon row and
-  yaw) and the measured lens.
+- For the real car, `driver/camera.py` builds that calibration from a `Mount` (horizon row, yaw and
+  how far the camera leans sideways) and the measured lens.
 - The lens is `core/lens.py`, with the measurements in `core/camera_lens.json`. Its distortion is
   folded into the BEV maps.
-- Key C in the car window runs `driver/mount.py`: it measures the mount from the vanishing point
-  of a straight road.
+- Key C in the car window runs `driver/mount.py`: it measures the horizon row and the yaw from the
+  vanishing point of a straight road. The lean it cannot see: that is a constant
+  (`car_specs.CAMERA_ROLL_DEG`), and recordings from before 2026-12-24 replay without it, as driven.
 - A recording keeps its camera in `output/car_X_camera.json`, so replays and
   `tools/speed_from_video.py` see the recording as the car did.
 
@@ -76,7 +92,12 @@ Both drivers share `driver/recovery.py` (the back-up ladder when the road is los
   camera model, the driver sees frames a few frames late, and its commands reach `car.py`
   (rate-limited steering, speed build-up) one frame later.
 - `track.py`, `generate.py` and `library.py` make the named tracks: `random:N`, `board:N`,
-  `long:N`, `real_mat`, and so on.
+  `long:N`, `real_mat`, and so on. `real_mat`, `real_mat2`, `real_board` and `real_board2` are the boards
+  the real car drives on, traced from a phone's pictures, on their real floor (`stone_tiles`) and in the colors
+  the car's camera sees, and the car on them is the real one as measured on the mat
+  (`real_car_params`). A change of the driver is checked on all four.
+- `lamps.py` mirrors ceiling lamps in the marker, which breaks the lines; `params/sim_hallway.json`
+  is the hallway's light.
 - `session.py` and `broadcast.py` are the pygame window.
 - `car_session.py` is the same window on the real car. It talks to the car through
   `core/car_link.py` and reads the video through `core/stream.py`: GStreamer (about 105 ms), else

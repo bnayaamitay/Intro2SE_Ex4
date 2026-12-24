@@ -69,3 +69,12 @@ def test_the_move_along_the_edge_normal_keeps_the_side():
     LaneFinder._normal_centers(rows, W)
     assert all(r.center > 200 for r in rows)                 # still beyond the edge line
     assert rows[0].center == 250                             # a row on a dash stays on it
+
+
+def test_the_dashes_distance_does_not_bring_a_moved_row_back():
+    # dash_first_rows centers a row with one edge by the dashes' distance from that edge, on the
+    # edge's own side; a row whose road is beyond the line keeps its center
+    rows = one_edge_rows(n=2)
+    rows[0].flipped, rows[0].center = 1, 250.0
+    LaneFinder(ON, PPC, ON.bev_near_cm)._use_halves(rows, {"right": 40.0})
+    assert [r.center for r in rows] == [250.0, 160.0]
