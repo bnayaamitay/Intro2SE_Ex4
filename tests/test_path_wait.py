@@ -226,6 +226,50 @@ def test_the_path_names_the_side_of_a_right_corner_whose_line_reads_left():
         assert c.corner_side == side, ends
 
 
+CAR = load_params(CAR_PARAMS)
+ON_MAT = dataclasses.replace(WAIT, on_mat=True, max_steer_deg=CAR.max_steer_deg, max_steer_left_deg=CAR.max_steer_left_deg,
+                             wheelbase_cm=CAR.wheelbase_cm, camera_to_rear_axle_cm=CAR.camera_to_rear_axle_cm)
+
+
+def around_an_island(tip_cm, see=lambda k, tip: tip, road_cm=11.0, **kw):
+    """The car drives up to a left U-turn whose island's tip is tip_cm ahead. The path cuts in front of the tip: by it a
+    lock begun at any moment ends at the middle. How far ahead the tip is when the lock begins."""
+    c, driven = Controller(ON_MAT), 0.0
+    for k in range(400):
+        tip = tip_cm - driven
+        seen = see(k, tip)
+        ahead = dict(uturn_side=-1, uturn_cm=seen, uturn_seen_cm=4.0) if seen is not None else {}
+        c.step(dataclasses.replace(lane(p=WAIT), left_lock_end_cm=-1.9, road_width_cm=road_cm, **ahead, **kw), k * 0.04)
+        if c.corner_since is not None:
+            assert c.corner_side == -1
+            return tip
+        driven += max(0.0, travel_cm_s(c.last, ON_MAT)) * 0.04
+    return None
+
+
+def test_a_left_lock_by_the_path_waits_for_the_islands_tip():
+    """The second white board, runs 20261224_173827 (40.6 s) and _173948 (25.0 s): in single frames the path cut in front
+    of the island, and the lock began with its tip 18 and 16.5 cm ahead: the car drove into the island. (The 14 other left
+    locks of that day: no tip in view any more, or right beside the car.)"""
+    assert around_an_island(22.0) == pytest.approx(10.0, abs=1.5)
+    wide = around_an_island(22.0, road_cm=15.0)
+    assert wide < around_an_island(22.0) - 1.0                      # its middle is farther beyond the tip
+
+
+def test_a_tip_lost_on_the_way_still_holds_the_lock_back():
+    assert around_an_island(22.0, lambda k, tip: tip if tip > 15.0 else None) == pytest.approx(10.0, abs=1.5)
+
+
+def test_no_tip_to_the_left_holds_no_lock_back():
+    assert around_an_island(22.0, lambda k, tip: None) > 20.5
+    c = Controller(ON_MAT)
+    ahead = dataclasses.replace(lane(p=WAIT), uturn_side=-1, uturn_cm=17.0, uturn_seen_cm=4.0)
+    run(c, [ahead] * 4)
+    c.forget_motion(Command.stop())                                 # carried elsewhere
+    run(c, [dataclasses.replace(lane(p=WAIT), left_lock_end_cm=-1.9)] * 10, t0=0.16)
+    assert c.corner_side == -1
+
+
 @pytest.mark.parametrize("frames, locks", [(1, True), (2, False)])
 def test_one_frames_line_across_begins_no_lock(frames, locks):
     """Run 20261224_145116, 109.4 s: on a straight, both edges in view, one frame showed a line 6.8 cm ahead."""

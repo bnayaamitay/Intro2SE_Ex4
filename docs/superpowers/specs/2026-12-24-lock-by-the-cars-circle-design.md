@@ -6,7 +6,8 @@ clean laps on 2026-12-23) is unchanged. Driven the same day: two clean laps of t
 mistake with another cause ([the first drive](#the-first-drive)), then a white board, where the car left
 the road at the first bend ([the white board](#the-white-board)). With both fixed it drove well on these two
 boards and on a second pink mat, and cut the corners of a fourth one, a second white board
-([a narrow road with round corners](#a-narrow-road-with-round-corners)). That is fixed too, and not driven yet.
+([a narrow road with round corners](#a-narrow-road-with-round-corners)). With that fixed as well it passed the right
+corners there and cut the left bend around the island, whose lock now waits for the island's tip (not driven yet).
 
 ## Problem
 
@@ -366,6 +367,15 @@ second corner, where a wheel stands on the inner line for more than 5 s).
 
 **On the recordings.** Replays of the eight drives of that day, five on white boards and three on pink mats, lock at
 the same corners and to the same sides as before where the car drove well. The wrong lock of `_144307` is gone.
+
+**The next drives: the lock waits for the island's tip** (runs `20261224_173827` and `_173948`, on the same board). The
+right corners were good. At the bend around the island the left lock began with the island's tip 18 and 16.5 cm ahead,
+by the path alone (`path_lock`): in single frames the path cut in front of the island, and its predicted end jumped from
+-15 to -2 cm. The car drove into the island, and in the second drive off the board. The tip itself was seen well all
+along, coming nearer evenly. So a left lock by the path now also needs the tip near enough: the road's middle goes
+around it half a road beyond it, and by that too the car's circle must end at -2.5 cm or past it (about 10 cm from the
+camera). In the two drives it would have ended at -13 and -14.5. The day's other 17 left locks had no tip in view, or
+one right beside the car. The tip's place goes on with the car's motion when it is lost from view.
 
 **What stays.** The board's bend around its island has a radius of 13 cm, and the car's left circle 16.3. However
 the lock begins, the wheels touch the outer line on the bend's second leg, by about 1 cm. In `_145347` the car

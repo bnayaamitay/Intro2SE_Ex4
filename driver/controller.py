@@ -59,7 +59,7 @@ from core.controls import WHEEL_CENTER, WHEEL_MAX, Command
 from driver.lane import Confidence, LaneEstimate
 from driver.params import Params
 from driver.recovery import RecoveryLadder
-from driver.turn_plan import TIP_SEEN_CM, LockEnds, LockPlan, UturnApproach
+from driver.turn_plan import STEER_LAG_S, TIP_SEEN_CM, LockEnds, LockPlan, UturnApproach, tip_lock_end
 
 # turn_by_angle: a corner turn's own rate from the camera counts after this many seconds of its
 # frames, and the share of frames the commands' yaw filled after this many frames
@@ -75,6 +75,8 @@ FAR_VOTE_S = 0.5
 # On the way from a line across to the lock (uturn_turn_cm, path_wait), a reading this near the distance the
 # car's motion gives corrects it; one farther off is another line (cm)
 WAIT_MATCH_CM = 3.0
+# The road's width while the lane has not measured it (the four boards: 9-14.5 cm)
+ROAD_CM = 12.0
 # A turning car is stuck when so many degrees take it longer than at corner_stuck_deg_s (3 s at 5 deg/s)
 STUCK_DEG = 15.0
 # A lock begun by the path (path_lock) begins before the line across is near, the old road still straight
@@ -156,6 +158,7 @@ class Controller:
         self._ends = {side: LockEnds() for side in (-1, 1)}     # where a lock to each side would end (path_wait)
         self._line_seen: Deque[bool] = deque(maxlen=4)          # the last frames: a line across in view?
         self._plan = LockPlan()     # where a left full lock begun now would end, by the path (path_lock)
+        self._left_tip_cm: Optional[float] = None   # how far ahead a left U-turn's tip is by now (None: none seen)
         self._turned = 0.0          # degrees this corner turn has turned toward its side (turn_by_angle)
         self._moved_deg = self._moved_s = 0.0        # ...and how many it had, and when, STUCK_DEG ago or less
         self._turn_frames = self._turn_missing = 0   # its frames since the start, and those the commands filled
@@ -590,6 +593,10 @@ class Controller:
                 self._far_side_t = t
             if lane.uturn_side != 0 and lane.uturn_seen_cm >= TIP_SEEN_CM:
                 self._tip_side, self._tip_t = lane.uturn_side, t
+            if self._left_tip_cm is not None:
+                self._left_tip_cm -= self._driven_cm()
+            if lane.uturn_side < 0 and lane.uturn_seen_cm >= TIP_SEEN_CM:
+                self._left_tip_cm = lane.uturn_cm
             if (lane.corner_cm is not None and lane.corner_side != 0
                     and not 0 < p.corner_side_max_cm < lane.corner_cm):
                 self._seen_side = self._vote_side(self._side_votes, lane.corner_side, t, p.corner_side_keep_s)
@@ -717,12 +724,24 @@ class Controller:
         lately = lambda since: t - since <= p.corner_side_keep_s
         right = (lane.uturn_side > 0 or (self._seen_side > 0 and lately(self._seen_side_t))
                  or (self._far_side > 0 and lately(self._far_side_t)))
-        return self._plan.ready(p.path_lock_left_cm) and not right and not self._resting(-1, t)
+        return (self._plan.ready(p.path_lock_left_cm) and not right and not self._resting(-1, t)
+                and not self._before_the_tip(lane))
+
+    def _before_the_tip(self, lane: LaneEstimate) -> bool:
+        """A left lock begun now would cut through the island: the car's circle ends too far before its tip, whatever
+        the path says. On the second white board (2026-12-24, 17:39 and 17:40) single frames' paths cut in front of
+        the island, and two locks began with its tip 16-18 cm ahead."""
+        if self._left_tip_cm is None:
+            return False
+        lag_cm = STEER_LAG_S * max(0.0, travel_cm_s(self.last, self.p))
+        road_cm = lane.road_width_cm if lane.road_width_cm is not None else ROAD_CM
+        return tip_lock_end(self._left_tip_cm, road_cm, -1, lag_cm, self.p) < self.p.path_lock_left_cm
 
     def _forget_plans(self) -> None:
         """Where a lock would end, and the lines across seen so far, are known no more: a lock has begun, or the
         car was moved."""
         self._plan.clear()
+        self._left_tip_cm = None
         self._line_seen.clear()
         for ends in self._ends.values():
             ends.clear()

@@ -114,6 +114,11 @@ def lock_end(path: Optional[Path], side: int, lag_cm: float, params: Params,
     return float(side * ((y - xy[k, 1]) * math.sin(side * a) - (x - xy[k, 0]) * math.cos(a)))
 
 
+def tip_lock_end(tip_cm: float, road_cm: float, side: int, lag_cm: float, params: Params) -> float:
+    """lock_end by the island's tip, tip_cm ahead of the camera: the road's middle goes around it half a road beyond it."""
+    return lock_radius_cm(side, params) + lag_cm - params.camera_to_rear_axle_cm - (tip_cm + road_cm / 2)
+
+
 def _beside(path: Path, points: Points, kind: int, near_cm: float) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The points of one kind beside the path (not past its ends): (along it, sorted; how far to its right; their xy)."""
     xy = points.xy[points.kind == kind]
