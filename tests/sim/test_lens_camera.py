@@ -33,9 +33,9 @@ def floor_with(points_cm, ppc=16.0, size_cm=80.0):
 def look(sim, right_cm, ahead_cm):
     """Where the camera of a car at the origin, heading +x, sees a dot at (right, ahead) of the camera."""
     x = car_specs.CAMERA_TO_REAR_AXLE_CM + ahead_cm
-    frame = Camera(sim, floor_with([(x, right_cm)]), np.random.default_rng(0)).clean(CarState(0.0, 0.0, 0.0))
-    dark = 255.0 - cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(float)
-    dark[:Camera(sim, floor_with([]), np.random.default_rng(0)).first_row + 4] = 0
+    frame, bare = (Camera(sim, floor_with(dots), np.random.default_rng(0)).clean(CarState(0.0, 0.0, 0.0))
+                   for dots in ([(x, right_cm)], []))
+    dark = cv2.cvtColor(cv2.absdiff(frame, bare), cv2.COLOR_BGR2GRAY).astype(float)
     dark[dark < 60] = 0
     rows, cols = np.nonzero(dark)
     w = dark[rows, cols]
@@ -43,12 +43,12 @@ def look(sim, right_cm, ahead_cm):
 
 
 @pytest.mark.parametrize("right, ahead", [(0.0, 12.0), (-6.0, 12.0), (7.0, 15.0), (3.0, 25.0)])
-@pytest.mark.parametrize("yaw", [0.0, 2.0])
-def test_a_floor_point_is_where_the_drivers_model_says(right, ahead, yaw):
-    sim = real_car_params(cam_yaw_deg=yaw, horizon_row=196.0, **CLEAN)
+@pytest.mark.parametrize("yaw, roll", [(0.0, 0.0), (2.0, 0.0), (0.0, 1.3), (1.0, -3.0)])
+def test_a_floor_point_is_where_the_drivers_model_says(right, ahead, yaw, roll):
+    sim = real_car_params(cam_yaw_deg=yaw, cam_roll_deg=roll, horizon_row=196.0, **CLEAN)
     lens = load_lens()
-    fx, fy, cx, _ = pinhole(lens)
-    flat = floor_to_pixel(right, ahead, Mount(196.0, yaw), fx, cx, sim.cam_height_cm, fy)
+    fx, fy, cx, cy = pinhole(lens)
+    flat = floor_to_pixel(right, ahead, Mount(196.0, yaw, roll), fx, cx, sim.cam_height_cm, fy, cy)
     want = lens.scaled(640, 360).distort(np.array([flat]))[0]
     assert np.hypot(*(np.array(look(sim, right, ahead)) - want)) < 1.0
 
@@ -59,7 +59,7 @@ def test_the_drivers_birds_eye_view_of_it_is_true():
     tex = floor_with([(car_specs.CAMERA_TO_REAR_AXLE_CM + z, x) for x, z in dots])
     frame = Camera(sim, tex, np.random.default_rng(0)).clean(CarState(0.0, 0.0, 0.0))
     p = Params()
-    be = BirdsEye(p, car_calibration(Mount(sim.horizon_row, sim.cam_yaw_deg), load_lens(), sim.cam_height_cm))
+    be = BirdsEye(p, car_calibration(Mount(sim.horizon_row, sim.cam_yaw_deg, sim.cam_roll_deg), load_lens(), sim.cam_height_cm))
     dark = 255.0 - cv2.cvtColor(be.warp(frame)[0], cv2.COLOR_BGR2GRAY).astype(float)
     for x, z in dots:
         c, r = be.width_px / 2 + x * be.px_per_cm, be.forward_cm_to_row(z)
@@ -78,8 +78,8 @@ def test_without_the_lens_the_picture_is_the_pinholes():
 
 
 def test_the_race_gives_the_driver_the_lens_and_the_mount():
-    r = Race(load_track("real_mat"), real_car_params(cam_yaw_deg=1.5, horizon_row=195.0, **CLEAN))
-    want = car_calibration(Mount(195.0, 1.5), load_lens(), r.sim.cam_height_cm)
+    r = Race(load_track("real_mat"), real_car_params(cam_yaw_deg=1.5, cam_roll_deg=-2.0, horizon_row=195.0, **CLEAN))
+    want = car_calibration(Mount(195.0, 1.5, -2.0), load_lens(), r.sim.cam_height_cm)
     assert r.driver.birdseye.near_cm == BirdsEye(Params(), want).near_cm
     probe = np.random.default_rng(0).integers(0, 255, (360, 640, 3), dtype=np.uint8)
     assert np.array_equal(r.driver.birdseye.warp(probe)[0], BirdsEye(Params(), want).warp(probe)[0])
@@ -88,6 +88,19 @@ def test_the_race_gives_the_driver_the_lens_and_the_mount():
 def test_the_real_cars_settings():
     sim = real_car_params(video_delay_frames=3)
     assert sim.lens and sim.cam_height_cm == car_specs.LENS_CAMERA_HEIGHT_CM and sim.video_delay_frames == 3
+    assert sim.cam_roll_deg == car_specs.CAMERA_ROLL_DEG       # it leans as the real one
+
+
+def test_the_shaken_picture_leans_as_the_still_one():
+    """render() turns the picture once, by the lean and the bounce together."""
+    sim = dataclasses.replace(real_car_params(cam_roll_deg=3.0), bounce_pitch_deg=0.0, bounce_roll_deg=0.0,
+                              noise_std=0.0, motion_blur=0.0, vignette=0.0, brightness_jitter=0.0, exposure=1.0, jpeg_quality=100)
+    tex, s = floor_with([(15.0, 3.0), (20.0, -4.0)]), CarState(0.0, 0.0, 0.0)
+    shaken = Camera(sim, tex, np.random.default_rng(0)).render(s)
+    still = {roll: Camera(dataclasses.replace(sim, effects=False, cam_roll_deg=roll), tex, np.random.default_rng(0)).clean(s)
+             for roll in (3.0, 0.0)}
+    off = {roll: int((cv2.absdiff(shaken, img)[230:].max(axis=2) > 60).sum()) for roll, img in still.items()}
+    assert off[3.0] == 0 and off[0.0] > 50
 
 
 def test_a_file_may_turn_the_camera_to_the_left(tmp_path):

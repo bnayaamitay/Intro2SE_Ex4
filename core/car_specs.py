@@ -18,6 +18,14 @@ CAMERA_HEIGHT_CM = 3.0          # floor to the center of the lens (ruler), with 
 LENS_CAMERA_HEIGHT_CM = 3.1     # ... with the measured lens (core/camera_lens.json): a ruler lying
                                 # ahead on the floor (output/calibration), corrected by the lens, 3.11 cm;
                                 # a photo of the car beside a standing ruler, 3.1-3.15 cm (2026-12-16)
+CAMERA_ROLL_DEG = 1.3           # the camera leans to the left in its housing. In its picture the room's
+                                # upright edges (doors, cupboards, table legs) lean to the right: 1.3 deg, the
+                                # median of 59 drives (2026-12-16 to 24; nearly all within 0.7-2.0). Laid on the
+                                # boards as they are drawn, the lines it saw fit best with it: 0.19 cm off
+                                # instead of 0.31 on the white one, 0.35 instead of 0.43 in the pink mat's first
+                                # U-turn. One look at the room does not measure it: the pink mat is not flat,
+                                # and on its start straight the car leans 3-4 deg the other way together with
+                                # the road (whose lines fit there without a lean, or with this one)
 WHEELBASE_CM = 3.8              # front axle to rear axle (ruler)
 CAMERA_TO_REAR_AXLE_CM = 3.9    # lens to rear axle, along the car (photos: the lens is just
                                 # ahead of the front axle)

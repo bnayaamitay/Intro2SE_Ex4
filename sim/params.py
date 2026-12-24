@@ -58,6 +58,7 @@ class SimParams:
     focal_px: float = car_specs.FOCAL_PX
     horizon_row: float = car_specs.HORIZON_ROW
     cam_yaw_deg: float = 0.0            # + = the camera looks to the right of the car (its magnet mount)
+    cam_roll_deg: float = 0.0           # + = it leans to the left (driver.camera.Mount.roll_deg)
     lens: bool = False                  # through the car's measured lens (core/camera_lens.json) instead of a
                                         # pinhole of focal_px; the driver gets the same lens and mount
 
@@ -112,14 +113,15 @@ def old_speed_params(**changes) -> SimParams:
 
 def real_car_params(**changes) -> SimParams:
     """The car as it drives on the real mat: seen through its measured lens, at the height measured
-    with it, at the frame rate its driver really gets (0.07 s from frame to frame, the median of
-    twelve drives of 2026-12-22/23). With the delays of two frames and one, the driver sees half the
-    turn rate about 0.26 s after a full-lock command; on the car it was 0.25 s, and all of it after
-    0.4 s (56 locks). The car's speeds on the mat come with the track: Track.surface.
+    with it, by a camera that leans as the car's does, at the frame rate its driver really gets (0.07 s
+    from frame to frame, the median of twelve drives of 2026-12-22/23). With the delays of two frames
+    and one, the driver sees half the turn rate about 0.26 s after a full-lock command; on the car it
+    was 0.25 s, and all of it after 0.4 s (56 locks). The car's speeds on the mat come with the track:
+    Track.surface.
     The mat and its floor have the colours its camera sees (sim/draw.py: MAT_RANGE, stone_tiles), and
     the lines are as dark as in five of those drives: 0.22-0.33 of the road's light near the car and
     0.30-0.46 far ahead (0.28 and 0.30 here; 0.12 and 0.15 without the shine)."""
-    real = dict(lens=True, cam_height_cm=car_specs.LENS_CAMERA_HEIGHT_CM, fps=15.0,
+    real = dict(lens=True, cam_height_cm=car_specs.LENS_CAMERA_HEIGHT_CM, cam_roll_deg=car_specs.CAMERA_ROLL_DEG, fps=15.0,
                 video_delay_frames=2, command_delay_frames=1, ink_shine=0.18)
     real.update(changes)
     return SimParams(**real)
@@ -148,7 +150,7 @@ _MAY_BE_ZERO = {
     "brightness_jitter", "vignette", "noise_std", "video_delay_frames", "command_delay_frames",
     "speed_delay_s", "lamp_glare", "lamp_rough_deg", "ink_shine",
 }
-_MAY_BE_NEGATIVE = {"cam_yaw_deg", "lamp_heading_deg"}
+_MAY_BE_NEGATIVE = {"cam_yaw_deg", "cam_roll_deg", "lamp_heading_deg"}
 
 
 def load_sim_params(path: Optional[Union[str, Path]], base: Optional[SimParams] = None) -> SimParams:

@@ -61,6 +61,9 @@ class CarStep:
     result: DriveResult
 
 
+UNMEASURED = Mount(roll_deg=car_specs.CAMERA_ROLL_DEG)     # the car's camera before key C
+
+
 class CarSession:
     has_track = False
     fps = WINDOW_FPS
@@ -71,7 +74,7 @@ class CarSession:
                  lens: Optional[Lens] = None):
         self.camera, self.link = camera, link
         self.lens = lens                    # the measured lens (None: a pinhole, as before)
-        self.mount = Mount()                # the camera's pitch and yaw (C measures them)
+        self.mount = UNMEASURED             # the camera's pitch and yaw (C measures them) and its lean
         self._notice: Optional[str] = None
         self._notice_until = 0.0
         self.params = params or Params()
@@ -359,7 +362,7 @@ class CarSession:
                 self.mode = "auto"
                 self._driven.clear()
                 self._slow_said = False
-                if self.mount == Mount():       # C never measured it (it drives all the same)
+                if self.mount == UNMEASURED:    # C never measured it (it drives all the same)
                     self.show("Camera angle not measured: stop and press C")
         elif action == Action.EMERGENCY_STOP:
             # the speed lock stays: after SPACE, M again goes on at the locked speed, not at

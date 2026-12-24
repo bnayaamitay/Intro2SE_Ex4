@@ -12,8 +12,8 @@ from the camera's ground point. Above the horizon is a drawn stadium scene
 (sim/assets/backdrop.jpg, cut from a real FPV frame), turning with the car.
 
 With SimParams.lens the picture is the real car's: every pixel is first undistorted through the
-measured lens (core/lens.py), and the camera may look a little to the side (cam_yaw_deg), as
-driver/camera.py models it.
+measured lens (core/lens.py), and the camera may look a little to the side (cam_yaw_deg) and lean
+(cam_roll_deg), as driver/camera.py models it.
 
 render() adds what makes real frames messy: the camera bounces (smoothly, more
 at speed, not at all when stopped), blurs at speed, the light changes, the corners are darker, and the video is noisy and
@@ -71,6 +71,7 @@ class Camera:
     def _build_floor_rays(self) -> None:
         p = self.p
         self.first_row = int(math.floor(p.horizon_row + 0.5)) + 1
+        self.lens_center = pinhole(load_lens() if p.lens else None)[2:]
         if p.lens or p.cam_yaw_deg:
             self._build_lens_rays()
             return
@@ -162,6 +163,23 @@ class Camera:
     def clean(self, state: CarState, t: float = 0.0) -> np.ndarray:
         """The camera picture at this pose (t: race time, for the moving scene), without
         any realism effects."""
+        frame = self._level(state, t)
+        return self._leaned(frame) if self.p.cam_roll_deg else frame
+
+    def _leaned(self, frame: np.ndarray, pitch: float = 0.0, roll: float = 0.0) -> np.ndarray:
+        """A level camera's picture as the car's camera has it: turned by the lean of its mount
+        (cam_roll_deg) about the lens's centre, where the lens bends nothing, so that the floor is where
+        driver.camera.floor_to_pixel has it; and by the bounce (degrees), about the frame's middle."""
+        p, center = self.p, (FRAME_WIDTH / 2, FRAME_HEIGHT / 2)
+        m = np.vstack([cv2.getRotationMatrix2D(center, roll, 1.0), (0.0, 0.0, 1.0)])
+        m[1, 2] += p.focal_px * math.tan(math.radians(pitch))
+        if p.cam_roll_deg:
+            lean = cv2.getRotationMatrix2D(self.lens_center, -p.cam_roll_deg, 1.0)
+            m = m @ np.vstack([lean, (0.0, 0.0, 1.0)])
+        return cv2.warpAffine(frame, m[:2], (FRAME_WIDTH, FRAME_HEIGHT), borderMode=cv2.BORDER_REFLECT)
+
+    def _level(self, state: CarState, t: float) -> np.ndarray:
+        """clean() of a camera that does not lean."""
         p = self.p
         fwd = np.array([math.cos(state.heading), math.sin(state.heading)])
         right = np.array([-fwd[1], fwd[0]])
@@ -232,15 +250,12 @@ class Camera:
 
     def render(self, state: CarState, t: float = 0.0) -> np.ndarray:
         """The camera picture with bounce, blur, light, vignette, noise and JPEG."""
-        frame = self.clean(state, t)
         p = self.p
         if not p.effects:
-            return frame
+            return self.clean(state, t)
         speed_frac = min(1.0, abs(state.speed) / p.max_speed_cm_s)
-        pitch, roll = self.bounce(state.speed)
-        m = cv2.getRotationMatrix2D((FRAME_WIDTH / 2, FRAME_HEIGHT / 2), roll, 1.0)
-        m[1, 2] += p.focal_px * math.tan(math.radians(pitch))
-        frame = cv2.warpAffine(frame, m, (FRAME_WIDTH, FRAME_HEIGHT), borderMode=cv2.BORDER_REFLECT)
+        frame = self._level(state, t)
+        frame = self._leaned(frame, *self.bounce(state.speed))
 
         if self.prev is not None and p.motion_blur > 0:
             w = p.motion_blur * speed_frac

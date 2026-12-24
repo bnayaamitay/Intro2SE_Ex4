@@ -76,6 +76,22 @@ def test_a_yawed_camera_is_measured():
     assert r.mount.horizon_row == pytest.approx(car_specs.HORIZON_ROW, abs=1.0)
 
 
+def test_the_lean_the_camera_is_known_to_have_is_kept_and_does_not_shift_the_rest():
+    """C cannot see the lean in the road's lines; it finds the horizon and the yaw of the camera that leans so."""
+    true = Mount(horizon_row=206.0, yaw_deg=4.0, roll_deg=3.0)
+    known = Mount(roll_deg=3.0)
+    be = BirdsEye(P, car_calibration(known))
+    cal = MountCalibration(be, P, mount=known)
+    img = road_frame(true)
+    for k in range(20):
+        cal.add(road_points(img, be, P), k * 0.05)
+    r = cal.result()
+    assert r.ok, r.reason
+    assert r.mount.roll_deg == 3.0
+    assert r.mount.horizon_row == pytest.approx(206.0, abs=0.6)       # 1.1 rows off with the lean left out
+    assert r.mount.yaw_deg == pytest.approx(4.0, abs=0.3)
+
+
 def test_a_mount_beyond_3_degrees_is_refused():
     r = measure([road_frame(Mount(horizon_row=car_specs.HORIZON_ROW + F * math.tan(math.radians(4.0))))] * 20)
     assert not r.ok and "3" in r.reason

@@ -1,5 +1,6 @@
 """
-C: the camera's mount (horizon row and yaw) from a straight road, at the start of a run.
+C: the camera's mount (horizon row and yaw) from a straight road, at the start of a run. How far the
+camera leans sideways the road's lines do not say (Mount.roll_deg): that is given, and kept.
 
 The car stands centred and straight on a straight section. For a second, each frame's line
 points (driver/simple/points.py) are grouped into lines by where they lie across the road
@@ -20,7 +21,7 @@ import numpy as np
 
 from core.lens import Lens
 from driver.birdseye import BirdsEye
-from driver.camera import Mount, car_calibration, pinhole, pitch_deg
+from driver.camera import Mount, car_calibration, pinhole, pitch_deg, turned
 from driver.params import Params
 from driver.simple.path import bev_to_cm, cm_to_bev
 import cv2
@@ -168,8 +169,9 @@ class MountCalibration:
         med = np.median(vps, axis=0)
         if np.mean(np.hypot(*(vps - med).T) <= STILL_PX) < STILL_SHARE:
             return self._refuse("the picture moved: keep the car and the camera still")
-        fx, fy, cx, _ = pinhole(self.lens)
-        new = Mount(horizon_row=float(med[1]), yaw_deg=math.degrees(math.atan((cx - med[0]) / fx)))
+        fx, fy, cx, cy = pinhole(self.lens)
+        u, v = turned(med[0], med[1], -self.mount.roll_deg, cx, cy)        # in the level picture
+        new = Mount(float(v), math.degrees(math.atan((cx - u) / fx)), self.mount.roll_deg)
         pitch = pitch_deg(new, self.lens) - pitch_deg(Mount(), self.lens)
         if abs(pitch) > MAX_PITCH_DEG:
             return self._refuse(f"pitch {pitch:+.1f} deg: more than {MAX_PITCH_DEG:.0f} degrees from the "

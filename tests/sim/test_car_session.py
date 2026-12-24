@@ -260,8 +260,11 @@ def test_the_car_session_builds_the_car_calibration_with_the_lens():
 
 
 def test_without_a_lens_the_session_drives_as_today():
+    from core import car_specs
+    from driver.camera import Mount, car_calibration
     s, cam, link, now = setup()
     ref = Driver(Params(), "car")
+    ref.set_calibration(car_calibration(Mount(roll_deg=car_specs.CAMERA_ROLL_DEG)))
     np.testing.assert_allclose(s.driver.birdseye._map_x, ref.birdseye._map_x)
 
 
@@ -322,6 +325,19 @@ def test_c_calibrates_and_rebuilds_the_drivers_view():
     assert all(c == Command.stop() for c in link.sent)
     s.handle(Action.RESTART)
     assert abs(s.mount.horizon_row - 206.0) < 1.0          # a restart keeps the mount
+
+
+def test_the_window_knows_the_cameras_lean():
+    """The camera leans sideways in its housing, the same in 59 drives; C keeps it (it cannot measure it)."""
+    from core import car_specs
+    from driver.camera import Mount
+    from tests.test_mount import road_frame
+    now = [0.0]
+    cam, link = FakeCamera(), FakeLink()
+    s = CarSession(cam, link, clock=lambda: now[0])
+    assert s.mount == Mount(roll_deg=car_specs.CAMERA_ROLL_DEG)
+    _calibrate(s, cam, now, road_frame(Mount(horizon_row=206.0, roll_deg=car_specs.CAMERA_ROLL_DEG)))
+    assert s.notice.startswith("Calibrated") and s.mount.roll_deg == car_specs.CAMERA_ROLL_DEG
 
 
 def test_c_while_driving_is_refused_and_does_not_move_the_car():
