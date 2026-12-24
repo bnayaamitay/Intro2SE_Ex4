@@ -7,7 +7,10 @@ import pytest
 os.environ["SDL_VIDEODRIVER"] = "dummy"          # no screen needed
 pygame = pytest.importorskip("pygame")
 
-from sim.broadcast import KEYS, Layout, render, run_window   # noqa: E402
+from driver.lane import Confidence                   # noqa: E402
+from driver.params import Params                       # noqa: E402
+from sim.broadcast import (HOLD_S, KEYS, Layout, StateHold, _surface, driving_state,    # noqa: E402
+                           gauge_end, render, run_window, speed_line)
 from sim.params import SimParams                       # noqa: E402
 from sim.session import Action, Held, Session          # noqa: E402
 from tests.sim.test_car_session import feed, setup      # noqa: E402
@@ -313,11 +316,145 @@ def test_b_key_is_push():
     assert ("B", "bump the car") in KEY_HELP
 
 
-def test_top_chip_shows_the_drivers_state():
+def test_top_chip_shows_the_drivers_state_in_words():
     from sim.broadcast import _top_texts
     s = Session(sim=SimParams(effects=False, race_seconds=20.0))
     s.tick(Held())
-    assert _top_texts(s)[-1] == s.last.result.confidence.name
+    words = {"BOTH_EDGES": "Both edges", "DASHES": "Dashed line", "ONE_EDGE": "One edge", "LOST": "Road lost"}
+    assert _top_texts(s)[-1] == words[s.last.result.confidence.name]
+
+
+@pytest.mark.parametrize("args, text, color", [
+    ((Confidence.BOTH_EDGES, 30, None, 0, False), "Both edges", "good"),
+    ((Confidence.DASHES, 30, None, 0, False), "Dashed line", "good"),
+    ((Confidence.ONE_EDGE, 30, None, 0, False), "One edge", "warn"),
+    ((Confidence.LOST, 0, None, 0, False), "Road lost", "bad"),
+    ((Confidence.ONE_EDGE, 6, 44.0, 1, False), "Turning right 45\u00b0", "turn"),
+    ((Confidence.LOST, 6, 12.4, -1, False), "Turning left 10\u00b0", "turn"),
+    ((Confidence.ONE_EDGE, 6, 121.0, 1, True), "U-turn right 120\u00b0", "turn"),
+    ((Confidence.ONE_EDGE, 6, None, -1, False), "Turning left", "turn"),     # turn_by_angle off
+    ((Confidence.ONE_EDGE, 6, -4.0, 1, False), "Turning right 0\u00b0", "turn"),
+    ((Confidence.BOTH_EDGES, -5, 40.0, 1, False), "Backing up", "warn"),
+])
+def test_driving_state(args, text, color):
+    state = driving_state(*args)
+    assert (state.text, state.color) == (text, color)
+
+
+def test_the_angle_does_not_make_a_new_state():
+    a = driving_state(Confidence.ONE_EDGE, 6, 40.0, 1, False)
+    b = driving_state(Confidence.ONE_EDGE, 6, 60.0, 1, False)
+    assert a.key == b.key != driving_state(Confidence.ONE_EDGE, 6, 40.0, -1, False).key
+
+
+def test_a_state_is_held_long_enough_to_read():
+    both = driving_state(Confidence.BOTH_EDGES, 6, None, 0, False)
+    one = driving_state(Confidence.ONE_EDGE, 6, None, 0, False)
+    hold = StateHold()
+    shown = [hold.update(both if i % 2 == 0 else one, i * 0.04).text for i in range(50)]     # flickering
+    changes = [i for i in range(1, 50) if shown[i] != shown[i - 1]]
+    assert changes and min(np.diff([0] + changes)) * 0.04 >= HOLD_S - 1e-9
+    assert hold.update(one, 0.0).text == "One edge"             # a restart's clock: at once
+
+
+def test_a_held_turn_keeps_counting_its_angle():
+    hold = StateHold()
+    hold.update(driving_state(Confidence.ONE_EDGE, 6, 10.0, 1, False), 0.0)
+    assert hold.update(driving_state(Confidence.ONE_EDGE, 6, 20.0, 1, False), 0.04).text.endswith("20\u00b0")
+
+
+@pytest.mark.parametrize("speed, top, lock, end", [
+    (6.0, 7.06, None, 10), (0.0, 7.06, None, 10), (26.0, 7.06, None, 30), (-30.0, 7.06, None, 30),
+    (5.0, 7.06, 15.0, 15), (60.0, 100.0, None, 100), (0.0, 10.0, None, 10), (0.0, 45.0, None, 50),
+])
+def test_gauge_arc_ends_just_above_the_speeds_in_use(speed, top, lock, end):
+    assert gauge_end(speed, top, lock) == end
+
+
+def test_speed_line_is_the_measured_speed():
+    assert speed_line(7.0) == "about 7 cm/s"
+    assert speed_line(-10.0) == "about 21 cm/s"
+    assert speed_line(7.0, "mat") == "about 5 cm/s"            # a third slower on the mat
+
+
+@pytest.mark.parametrize("track, surface", [("real_mat", "mat"), ("dark_mat", "tiles")])
+def test_the_speed_is_the_tracks_own(track, surface):
+    assert _surface(Session(track, sim=FAST)) == surface
+
+
+@pytest.mark.parametrize("on_mat, surface", [(True, "mat"), (False, "tiles")])
+def test_the_real_cars_speed_is_the_one_its_parameters_say(on_mat, surface):
+    session = setup()[0]
+    session.params = Params(on_mat=on_mat)
+    assert _surface(session) == surface
+
+
+@pytest.mark.parametrize("size", [(960, 540), (1280, 720), (1920, 1080)])
+def test_top_chips_stay_clear_of_the_map_and_the_switch(size):
+    from sim.broadcast import _draw_top
+    pygame.init()
+    s = Session(sim=FAST, params=Params(speed_max=10.0))
+    s.tick(Held())
+    layout = Layout(size)
+    boxes = _draw_top(pygame.Surface(size), s, layout)
+    map_left = layout.map_box.right - layout.track_map(s)[0].get_width()
+    for i, box in enumerate(boxes):
+        assert box.right <= map_left and box.left >= layout.mode_switch.right
+        assert box.collidelist(boxes[i + 1:]) == -1
+
+
+@pytest.mark.parametrize("size", [(960, 540), (1280, 720), (1920, 1080)])
+def test_the_menu_holds_all_its_keys(size):
+    from sim import broadcast
+    pygame.init()
+    s, layout = Session(sim=FAST), Layout(size)
+    s.handle(Action.TOGGLE_MENU)
+    screen = pygame.Surface(size)
+    bottom = broadcast._draw_menu(screen, s, layout)
+    assert layout.menu_panel.top >= 0 and bottom <= layout.menu_panel.bottom <= size[1]
+
+
+def test_i_key_turns_the_drivers_view_on_and_off():
+    from sim.broadcast import KEY_HELP
+    assert KEYS[pygame.K_i] is Action.TOGGLE_VIEW
+    assert ("I", "what the driver sees") in KEY_HELP
+    for s in (Session(sim=FAST), setup()[0]):
+        assert not s.show_view
+        s.handle(Action.TOGGLE_VIEW)
+        assert s.show_view
+        s.handle(Action.RESTART)
+        assert s.show_view                      # a choice about the window, not about the race
+        s.handle(Action.TOGGLE_VIEW)
+        assert not s.show_view
+
+
+def test_the_drivers_view_is_drawn_only_when_on(monkeypatch):
+    from sim import broadcast
+    pygame.init()
+    s, layout = Session(sim=FAST), Layout((1280, 720))
+    for _ in range(3):
+        s.tick(Held())
+    seen = []
+    real = broadcast._draw_view
+    monkeypatch.setattr(broadcast, "_draw_view", lambda *a: seen.append(real(*a)))
+    render(pygame.Surface((1280, 720)), s, layout)
+    assert not seen
+    s.handle(Action.TOGGLE_VIEW)
+    render(pygame.Surface((1280, 720)), s, layout)
+    map_surf = layout.track_map(s)[0]
+    assert seen[0].top >= layout.map_box.top + map_surf.get_height() and seen[0].right == layout.map_box.right
+    assert seen[0].bottom <= 720
+
+
+def test_the_cars_view_takes_the_maps_corner():
+    from sim.broadcast import _draw_view
+    pygame.init()
+    s, cam, link, now = setup()
+    feed(cam, now, 0)
+    s.tick(Held())
+    layout = Layout((1280, 720))
+    rect = _draw_view(pygame.Surface((1280, 720)), s, layout, layout.map_box.top)
+    assert rect.topright == layout.map_box.topright
 
 
 def test_two_digits_typed_quickly_lock_that_speed():

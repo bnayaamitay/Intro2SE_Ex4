@@ -77,6 +77,7 @@ class CarSession:
         self.mode = "manual"
         self.paused = self.menu_open = self.quit = False
         self.menu_index = 0
+        self.show_view = False          # the window draws the driver's bird's-eye inset
         self._want_record = record
         self._recorder: Optional[BackgroundRecorder] = None
         self._rec_size = None
@@ -330,6 +331,8 @@ class CarSession:
                 self._end_recording()
             else:
                 self._want_record = True
+        elif action == Action.TOGGLE_VIEW:
+            self.show_view = not self.show_view
         elif action == Action.CALIBRATE:
             self._start_calibration()
         elif action == Action.TOGGLE_PAUSE:

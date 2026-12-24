@@ -108,6 +108,7 @@ class Action(Enum):
     TRACKS = auto()             # back to the track screen
     PUSH = auto()               # bump the car: turn it by 40-120 degrees, either way
     CALIBRATE = auto()          # the real car: measure the camera's mount (driver/mount.py)
+    TOGGLE_VIEW = auto()        # the inset with what the driver sees from above
 
 
 # what still works while the menu is open
@@ -134,6 +135,7 @@ class Session:
         self.menu_index = 0
         self.quit = False
         self.want_tracks = False    # the window shows the track screen while this is set
+        self.show_view = False      # the window draws the driver's bird's-eye inset
         self.menu_items = MENU_ITEMS
         self._recorder: Optional[Recorder] = None
         self._new_race(track)
@@ -259,6 +261,8 @@ class Session:
                 self._stop_recording()
             else:
                 self._start_recording()
+        elif action == Action.TOGGLE_VIEW:
+            self.show_view = not self.show_view
         elif action == Action.TOGGLE_PAUSE:
             if not self.race_over:
                 self.paused = not self.paused

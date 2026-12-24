@@ -395,8 +395,9 @@ python simulate.py --track random:7 --record        # also save videos + CSV in 
 ```
 
 The simulated camera fills the window, with the yellow lane center the driver found. On top:
-the lap, best lap, exits, race clock and the driver's confidence; a map of the track with the
-car and its trail; a speed gauge and a steering wheel (both in percent, `R` for reverse).
+the lap, best lap, exits and race clock, and under them what the driver is doing ("Both edges",
+"Road lost", "Turning right 45°", "Backing up"); a map of the track with the car and its trail; a
+speed gauge (percent, with the car's measured cm/s) and a steering wheel (percent, `R` for reverse).
 Leaving the road shows "OFF TRACK -0.25" and a countdown: the driver (or you, in Manual) has
 5 s to get back on the road, then the car is put back on the center line, stopped, and the
 race goes on. The race-over banner shows the score. Needs `pygame` (in `requirements.txt`).
@@ -415,6 +416,7 @@ race goes on. The race-over banner shows the score. Needs `pygame` (in `requirem
 | `T` | back to the track screen (see below) |
 | `V` | start / stop recording (same files as `python -m sim.run --record`) |
 | `P` | quick pause |
+| `I` | show / hide what the driver sees from above: the road it believes in, the steering point (red) and the far point (blue); under the map, on the car in its place |
 | `B` | bump the car: turn it by 40-120°, either way (see the push benchmark above) |
 | `ESC` | menu: Resume, Restart, Tracks, Quit, and this list of keys |
 
@@ -506,7 +508,7 @@ The same window, on the live camera of the car: the driver gets the car's frames
 commands go to the car over UDP, about 20 times per second. It always drives on the newest
 frame (older ones are dropped), with the measured `car` calibration. There is no track map,
 no lap count and no off-track detection; the chips show the clock, how old the newest frame
-is (`VIDEO 0.05 s`) and the driver's confidence.
+is (`VIDEO 0.05 s`) and what the driver is doing.
 
 The window opens in **Manual at speed 0**: the car only moves after `W` (drive by hand, for
 example to the start line) or `M` (the driver takes over). The keys are those of the
