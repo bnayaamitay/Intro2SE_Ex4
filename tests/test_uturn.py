@@ -68,7 +68,7 @@ def test_the_tip_goes_once_the_car_turns_to_its_side():
 # --- the controller ------------------------------------------------------------------------
 
 from core.controls import Command                                          # noqa: E402
-from driver.controller import WHEEL_CENTER, Controller                      # noqa: E402
+from driver.controller import WHEEL_CENTER, Controller, travel_cm_s         # noqa: E402
 from tests.test_far_point import ROOM, lane, run                             # noqa: E402
 from tests.traced_world import traced_params                                 # noqa: E402
 
@@ -116,6 +116,22 @@ def test_out_of_a_corner_toward_a_u_turn_the_other_way():
     assert c.corner_since is None
     assert c.wide_offset_cm < -2.0
     assert min(cmd.wheel for cmd, _ in out) < WHEEL_CENTER - 10
+
+
+@pytest.mark.parametrize("on, tip, ends_at_deg", [(True, 1, 3.0), (True, 0, 25.0), (True, -1, 25.0), (False, 1, 25.0)])
+def test_a_turn_before_a_u_turn_the_other_way_goes_on_until_the_road_is_straight(on, tip, ends_at_deg):
+    # the real mat's second left corner, simulated 2026-12-24: its lock ended 33 deg short, the car came
+    # to the right U-turn 1 cm short of the outer side, and out of it over the line
+    p = dataclasses.replace(U, corner_on_to_uturn=on)
+    c = Controller(p)
+    run(c, [lane(0.0, corner_cm=U.corner_turn_left_cm - 1.0, corner_side=-1, p=p)], t0=0.0)
+    deg = 40.0
+    for i in range(200):
+        c.step(dataclasses.replace(ulane(tip, p=p), heading_deg=-deg), 1.1 + 0.04 * i)
+        if c.corner_since is None:
+            break
+        deg -= 0.4                                              # 10 deg/s to the left: the road comes round
+    assert deg == pytest.approx(ends_at_deg, abs=1.3)
 
 
 def test_a_corner_with_no_side_takes_the_tips_side():
@@ -254,3 +270,64 @@ def test_a_right_u_turn_line_ahead_does_not_hold_the_wheel_gentle():
     gentle = wheels(dataclasses.replace(p, uturn_out_wheel=0.0))
     assert min(gentle) >= WHEEL_CENTER - 15.0 - 1e-6
     assert min(wheels(p)) < WHEEL_CENTER - 15.0 - 5.0
+
+
+# --- a U-turn's own lock distance and exit -------------------------------------------------
+
+OWN = dataclasses.replace(LONG, corner_turn_cm=17.0, corner_turn_left_cm=18.0, uturn_turn_cm=14.0, speed_max=7.0)
+
+
+def _until_the_lock(c, frames, p=OWN):
+    """Feed frames 0.01 s apart; how far the car drove by its commands (cm) before the lock, or None."""
+    driven = 0.0
+    for i, f in enumerate(frames):
+        driven += travel_cm_s(c.last, p) * 0.01 if i else 0.0
+        c.step(f, i * 0.01)
+        if c.corner_since is not None:
+            return driven
+    return None
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_a_u_turn_locks_at_its_own_distance(side):
+    # the real mat's first right U-turn: from 17 cm the car's inner side ran over the island's line
+    c = Controller(OWN)
+    run(c, [ulane(side, corner_cm=14.6, corner_side=side, p=OWN)] * 2)
+    assert c.corner_since is None
+    run(c, [ulane(side, corner_cm=13.5, corner_side=side, p=OWN)] * 2, t0=0.08)
+    assert c.corner_since is not None and c.corner_side == side and c._uturn_turn
+    plain = Controller(OWN)                      # no tip: a corner, at the corners' own distance
+    run(plain, [ulane(0, corner_cm=14.6, corner_side=side, p=OWN)] * 2)
+    assert plain.corner_since is not None
+
+
+def test_a_u_turn_locks_there_also_when_its_line_is_lost():
+    c = Controller(OWN)
+    line = [ulane(1, corner_cm=16.9, corner_side=1, p=OWN)]
+    assert _until_the_lock(c, line + [ulane(0, p=OWN)] * 400) == pytest.approx(2.9, abs=0.2)
+
+
+def test_another_line_does_not_move_a_u_turns_lock():
+    c = Controller(OWN)
+    line = [ulane(1, corner_cm=16.9, corner_side=1, p=OWN)]
+    assert _until_the_lock(c, line + [ulane(1, corner_cm=9.0, corner_side=1, p=OWN)] * 400) == pytest.approx(2.9, abs=0.2)
+
+
+def test_a_put_back_forgets_the_wait_for_a_u_turn():
+    c = Controller(OWN)
+    run(c, [ulane(1, corner_cm=16.9, corner_side=1, p=OWN)] * 2)
+    c.forget_motion(Command.stop())
+    run(c, [ulane(0, p=OWN)] * 100, t0=0.08)
+    assert c.corner_since is None
+
+
+@pytest.mark.parametrize("hold", [True, False])
+def test_out_of_a_u_turn_the_car_goes_back_to_the_middle(hold):
+    # the circle of a U-turn is as wide as the two roads: the car comes out over the outer line
+    p = dataclasses.replace(LONG, corner_exit_hold_s=2.0, uturn_exit_hold=hold, corner_done_out_cm=10.0)
+    c = Controller(p)
+    run(c, [ulane(1, corner_cm=p.corner_turn_cm - 1.0, corner_side=1, p=p)], t0=0.0)
+    assert c.corner_since is not None
+    run(c, [ulane(0, x_cm=3.0, p=p)] * int(12.0 / 0.04), t0=0.04)
+    assert c.corner_since is None
+    assert (c._exit_shift < -1.0) == hold

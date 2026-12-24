@@ -135,9 +135,22 @@ class Params:
                                       # center: the lane kept its wrong side past those seconds (run 193052)
     corner_exit_hold_s: float = 0.0   # out of a corner turn on its outer side, stay there this long (0 = off;
                                       # needs far_point): the right U-turn comes 30 cm after a right corner (#50)
+    uturn_exit_hold: bool = True      # on/off: ...out of a U-turn too. The circle of a U-turn is as wide as the two
+                                      # roads (24 cm), so the car comes out over the outer line, and the hold kept
+                                      # its wheels there for 2 s more (the real mat's second U-turn)
     corner_speed: float = 30.0        # speed % meanwhile
     corner_slow_cm: float = 30.0      # a line across this near (any side, or none yet; up to corner_side_keep_s ago): no faster than corner_speed
     corner_done_deg: float = 25.0     # the turn ends on a lane within this of straight ahead, no line across,
+    corner_done_past_deg: float = 0.0 # ...or, on a lane sure enough and past corner_done_out_deg (a U-turn:
+                                      # uturn_done_one_edge_deg), turned up to this far the other way (0 = off): the
+                                      # car has turned enough, or the road ahead already bends back. Without it a
+                                      # left lock just before a right U-turn (the real mat's L90, simulated
+                                      # 2026-12-24) ran on to its 150 deg cap: the lane read 19-28 deg to the right
+    corner_on_to_uturn: bool = False  # on/off: a turn with an island's tip ahead on the other side (a U-turn the other
+                                      # way follows) goes on until the road is straight ahead, not corner_done_deg
+                                      # short of it. The real mat's second U-turn needs the car 3 cm out of the
+                                      # road's middle (+-1.3 cm: its circle fills both roads), and L90 ended 33 deg
+                                      # early left it 1 cm short (simulated 2026-12-24)
     corner_done_cm: float = 4.0       # its steering point at most this far to the side,
     corner_done_out_cm: float = 0.0   # ...or up to this far to the turn's outer side (the car ended on the inner side; 0 = corner_done_cm)
     corner_done_out_s: float = 0.0    # ...but to the outer side only after this long in the turn (earlier the car cannot have turned enough)
@@ -147,6 +160,11 @@ class Params:
     corner_rest_s: float = 2.0        # no new corner turn this soon after one (it sees its own corner's lines)
     corner_rest_same_side: bool = False  # ...only to the same side (a corner the other way is a new one)
     corner_turn_left_cm: float = 0.0  # a left corner turns at this distance instead (its full lock is wider; 0 = corner_turn_cm)
+    uturn_turn_cm: float = 0.0        # a U-turn (uturn_cue: its island's tip seen ahead) locks this near instead: from
+                                      # corner_turn_cm on, the car drives the rest by its own motion (0 = as any corner).
+                                      # At 17 cm the circle's inner side ran over the island's line: the real car's
+                                      # middle passed 1.5 cm from its tip and 11 cm from the outer line (phone video
+                                      # of the three clean laps, 2026-12-23)
     corner_out_right_cm: float = 0.0  # a right corner's line across within corner_out_from_cm: aim this far to the
     corner_out_from_cm: float = 25.0  # ...road's left (outer) side, so the right full lock has room (a U-turn)
     corner_pre_right_wheel: float = 50.0  # ...and steer at most this far (wheel units) toward it: the full lock turns
@@ -365,7 +383,7 @@ _NON_NEGATIVE = {"turn_commit_wheel", "turn_commit_ramp", "march_min_tilt", "bac
                  "line_far_threshold", "line_far_from_cm", "line_far_cm", "poly_line_span_cm", "dash_first_rows", "corner_done_out_cm", "corner_done_out_s",
                  "corner_turn_left_cm", "corner_out_right_cm", "corner_pre_right_wheel", "corner_done_line_cm",
                  "corner_out_right_wheel", "far_bend_min_cm", "far_out_wheel", "corner_done_one_edge_s",
-                 "corner_exit_hold_s", "path_after_corner_s", "jolt_after_corner_s",
+                 "corner_exit_hold_s", "path_after_corner_s", "jolt_after_corner_s", "corner_done_past_deg", "uturn_turn_cm",
                  "corner_done_one_edge_deg", "uturn_done_one_edge_deg", "corner_done_out_deg", "corner_max_deg",
                  "uturn_max_deg", "yaw_min_response", "corner_done_one_edge_right_deg", "yaw_missing_max",
                  "mend_gap_cm", "corner_side_max_cm", "uturn_keep_s"}

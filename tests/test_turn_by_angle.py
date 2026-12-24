@@ -292,3 +292,48 @@ def test_without_the_switch_the_driver_measures_no_yaw():
     from driver.driver import Driver
     from driver.params import Params
     assert Driver(Params()).yaw is None
+
+
+# --- the road already bends the other way (corner_done_past_deg) ----------------------------
+
+PAST = dataclasses.replace(ANGLE, corner_done_past_deg=60.0, corner_done_out_cm=10.0)
+
+
+def bent(deg, x_cm=0.0, conf=Confidence.BOTH_EDGES, p=PAST):
+    """The road ahead turned deg (+ = right) from where the car points."""
+    return dataclasses.replace(lane(x_cm=x_cm, conf=conf, p=p), heading_deg=deg)
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_a_road_that_bends_back_ends_the_turn_once_the_car_has_turned_enough(side):
+    # the real mat's second left corner in the simulator: a right U-turn begins right after it,
+    # the lane read 25-28 deg to the right, and the left lock ran on for 150 deg off the road
+    back = bent(-side * 28.0, x_cm=-side * 1.5)
+    c = turn(PAST, side=side, tip=False)
+    t = feed(c, back, side * 1.0, 60)            # 60 deg: before corner_done_out_deg
+    assert c.corner_since is not None
+    feed(c, back, side * 1.0, 10, t0=t)
+    assert c.corner_since is None
+    off = turn(dataclasses.replace(PAST, corner_done_past_deg=0.0), side=side, tip=False)
+    feed(off, back, side * 1.0, 120)
+    assert off.corner_since is not None
+
+
+def test_a_road_still_ahead_in_the_turn_does_not_end_it():
+    c = turn(PAST, tip=False)
+    feed(c, bent(28.0), 1.0, 100)                # 28 deg more to the right, the turn's own side
+    assert c.corner_since is not None
+
+
+def test_one_edge_alone_must_lie_nearly_straight_ahead():
+    c = turn(PAST, side=-1, tip=False)
+    feed(c, bent(28.0, conf=Confidence.ONE_EDGE), -1.0, 100)
+    assert c.corner_since is not None
+
+
+def test_a_u_turn_bends_back_only_past_its_one_edge_angle():
+    c = turn(PAST)
+    t = feed(c, bent(-28.0), 1.0, 145)
+    assert c.corner_since is not None
+    feed(c, bent(-28.0), 1.0, 10, t0=t)
+    assert c.corner_since is None
