@@ -459,6 +459,15 @@ def _calibrations(value) -> Dict[str, Calibration]:
     return out
 
 
+# What drives when no --params is given, on the real car (simulate.py --car) and in the simulator alike:
+# a race there shows the driver that is on the car. Params() alone is the driver before the car was
+# measured: its 70/45/20 % are 77/69/42 cm/s on the measured car, and in the simulator it left the
+# white board in each of 4 races. This file left neither that track (4 races) nor the real mat (2);
+# classic_out30.json, with the three clean laps of 2026-12-23 on the real car, left the simulated
+# mat in both.
+CAR_PARAMS = Path(__file__).resolve().parents[1] / "params" / "classic_circle.json"
+
+
 def load_params(path: Optional[Union[str, Path]]) -> Params:
     """Load parameters from a JSON file. None = all defaults; missing keys keep defaults.
     Unknown keys and wrong types raise ValueError naming the key."""

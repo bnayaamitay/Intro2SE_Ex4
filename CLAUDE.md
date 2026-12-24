@@ -16,7 +16,7 @@ python -m pytest -m "not slow"                       # skip the full closed-loop
 python -m pytest tests/simple/test_points.py -k pieces   # one file / one test
 python simulate.py                                   # the race window on a simulated track
 python simulate.py --track board:2001 --params params/classic_out30.json
-python -m sim.run --track random:7                   # one 60 s headless race
+python -m sim.run --track random:7                   # one 120 s headless race
 python drive.py --video <fpv.mp4>                    # the driver on a recorded video -> output/
 python -m tools.replay_stats --video output/car_X_original.mp4 --params params/classic_out30.json --commands output/car_X.csv
 ```
@@ -38,10 +38,14 @@ data), plus `ran(cmd)` (the command that really ran), `forget_motion(cmd)` and
 `set_calibration(cal)`. It knows nothing about files, streams, the simulator or the car.
 
 - The lane finder is `driver/lane.py` and the controller `driver/controller.py`. Their ~150
-  parameters are in `driver/params.py` (`Params`). The defaults are the simulator's; many features
-  are off there and turned on by the real car's files in `params/` (`classic_out30.json`: three
-  clean laps on 2026-12-23; `classic_circle.json`: the same with the turn rules of 2026-12-24, not
-  driven yet).
+  parameters are in `driver/params.py` (`Params`). The defaults are the driver before the real car
+  was measured, and most tests build on them; many features are off there and turned on by the real
+  car's files in `params/` (`classic_out30.json`: three clean laps on 2026-12-23;
+  `classic_circle.json`: the same with the turn rules of 2026-12-24, not driven yet).
+- The simulator and the real car drive with the same settings: `simulate.py`, `simulate.py --car` and
+  `sim.run` all start with the file `CAR_PARAMS` names (`driver/params.py`). Keep it so: a change of
+  the driver is for both. The other tools (`benchmark.py`, `tune.py`, `drive.py`, `sim.pushes`,
+  `sim.floors`, `replay_stats`) start with the defaults: give them `--params`.
 - `driver/turn_plan.py` lays the car's own full-lock circle on the road ahead: it says when a left
   corner's full lock begins (`path_lock`), and when a turn on the way to a U-turn may end
   (`corner_on_to_uturn`).

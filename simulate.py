@@ -2,6 +2,7 @@
 The race broadcast window: watch the driver race on simulated tracks, or drive.
 
     python simulate.py                                  # the track screen: choose a track
+                                                        # (the same driver settings as with --car)
     python simulate.py --track white_board --params my_params.json
     python simulate.py --track "My favorite S"          # a saved track, by its title
     python simulate.py --track random:7 --record        # also save videos + CSV in output/
@@ -21,13 +22,15 @@ import json
 import sys
 
 from core.car_link import RTSP_URL, CarCamera, CarLink
-from driver.params import load_params
+from driver.params import CAR_PARAMS, load_params
 from sim.params import read_sim_params
 from sim.run import _fail
 from sim.session import Session
 from sim.track import TRACK_NAMES, load_track
 
 FIRST_FRAME_WAIT_S = 5.0
+RACE_S = 360.0      # a race in the window, unless --sim-params says otherwise: three laps of the white board (100 s
+                    # each at the real car's speed), or one of the dark mat (300 s)
 
 
 def main(argv=None) -> int:
@@ -35,7 +38,8 @@ def main(argv=None) -> int:
     ap.add_argument("--car", action="store_true", help="drive the real car (camera and commands over its WiFi)")
     ap.add_argument("--track", default=None,
                     help=f"{TRACK_NAMES}, a saved track's title or a .json file (default: the track screen)")
-    ap.add_argument("--params", default=None, help="driver parameters JSON (default: built-in)")
+    ap.add_argument("--params", default=str(CAR_PARAMS),
+                    help=f"driver parameters JSON (default: params/{CAR_PARAMS.name}, on the car and in the simulator)")
     ap.add_argument("--sim-params", default=None, help="simulator parameters JSON, on top of the track's own")
     ap.add_argument("--seed", type=int, default=None, help="seed for the randomness (default 0)")
     ap.add_argument("--record", action="store_true", help="save original video, overlay video and CSV")
@@ -53,7 +57,7 @@ def main(argv=None) -> int:
             if args.track is not None:
                 load_track(args.track)
             # once, here: a bad file ends the program now, not when a track opens
-            sim = read_sim_params(args.sim_params) if args.sim_params is not None else None
+            sim = {"race_seconds": RACE_S, **(read_sim_params(args.sim_params) if args.sim_params is not None else {})}
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         return _fail(str(exc))
 

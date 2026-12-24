@@ -213,9 +213,12 @@ video and command delays) and keeps score: laps, best lap, leaving the track.
 Design: [docs/superpowers/specs/2026-12-06-simulator-design.md](docs/superpowers/specs/2026-12-06-simulator-design.md).
 
 ```bash
-python -m sim.run --track dark_mat              # one 60 s race, no window
+python -m sim.run --track white_board           # one 120 s race, no window
 python -m sim.run --track random:7 --record     # also save original video, overlay video and CSV
 ```
+
+The driver here is the one on the real car: without `--params` the simulator and the car start
+with the same settings file (see [Drive the real car](#drive-the-real-car)).
 
 Tracks: `dark_mat` and `white_board` (traced from the reference footage), `real_mat` (the
 real pink mat), `oval`, `wide_oval` (a bigger oval with gentle turns), `random:<number>`,
@@ -265,7 +268,7 @@ straightest.
   line, 33 % on the drive):
 
   ```bash
-  python simulate.py --track real_mat --params params/classic_out30.json --sim-params params/sim_hallway.json
+  python simulate.py --track real_mat --sim-params params/sim_hallway.json
   ```
 
   A `--sim-params` file changes only the values it names; the rest stay the track's own.
@@ -335,10 +338,10 @@ Design: [docs/superpowers/specs/2026-12-07-long-tracks-design.md](docs/superpowe
   <img src="docs/images/sim_vs_real.jpg" alt="Real FPV frames next to simulated ones" width="640">
 </p>
 
-The result line, for example on `wide_oval` (tightest turn about 31 cm radius):
+The result line, for example on `white_board`:
 
 ```
-score 3.71, laps 3 (3.71), best lap 15.7 s, exits 0, LOST 0% ONE_EDGE 21% DASHES 33% BOTH_EDGES 46%, 1200 frames in 24.8 s
+score 1.16, laps 1 (1.16), best lap 105.0 s, exits 0, LOST 0% ONE_EDGE 62% DASHES 26% BOTH_EDGES 12%, 2400 frames in 64.9 s
 ```
 
 `score` is the progress in laps minus the exit penalties, `laps` counts full laps (the number
@@ -368,22 +371,23 @@ driver handles this as follows:
   (a wheel of 65 or more, or 35 or less, for a few frames), it keeps turning the same way,
   slowly, for up to 0.8 s until the lane agrees again.
 
-Results in the simulator (60 s, default parameters, seed 0, tracks sized as in
-[The car](#the-car)):
+Results in the simulator with the settings of the real car (`params/classic_circle.json`, 115 s
+races, 2026-12-24):
 
-| Track | Tightest turn | Result |
+| Track | Lap | Races without leaving the road |
 |---|---|---|
-| `wide_oval` | ~31 cm | 3 laps, best lap 15.7 s, never off the track |
-| `oval` (A0) | ~16 cm | 4 laps, best lap 13.3 s, never off the track |
-| `dark_mat` | ~14 cm | 1 lap (1.22), best lap 49.3 s, never off the track |
-| `white_board` | ~14 cm | 3 laps, best lap 18.5 s, never off the track |
+| `real_mat` | 86-88 s | 2 of 2 |
+| `white_board` | 99-105 s | 4 of 4 |
+| `random:1`, `random:4`, `random:11` | 83-112 s | 1 of 3 |
+| `board:1`, `board:3`, `board:6` | 73-103 s | 1 of 3 |
 
-A single run depends a lot on chance (drawing details, steering offset, noise), so the
-driver is judged over many seeds per track. One lap without leaving the track, 40 seeds:
-36/40 on the dark mat and 40/40 on the white board (with 40 seeds, a difference of 3 or less
-is within chance). Two of the four dark mat failures are at a pedestrian crossing right
-after a turn, where the crossing's stripes are taken for a road edge. The camera shake matches the
-reference videos: smooth, growing with speed, none when the car stands still. Details:
+The laps are as slow as the real car's, which drives at 5-7 %. On the four tracks with exits the
+first one is in a full-lock turn: three cut over the inner line of a right corner (the road's radius
+there is 14-25 cm, the car's at full lock 11 cm), and one turns left too long in an S-bend. A single
+run depends a lot on chance (drawing details, steering offset, noise), so a change of the driver is
+judged over many seeds and tracks. The camera shake matches the reference videos: smooth, growing
+with speed, none when the car stands still. The numbers of the first simulated car (2026-12-06,
+faster and with a sharper left lock) are in
 [docs/superpowers/specs/2026-12-06-tight-turns-design.md](docs/superpowers/specs/2026-12-06-tight-turns-design.md).
 
 ## Simulator: broadcast window
@@ -394,6 +398,10 @@ python simulate.py --track white_board --params my_params.json
 python simulate.py --track long:3                   # a long winding track
 python simulate.py --track random:7 --record        # also save videos + CSV in output/
 ```
+
+Without `--params` the driver has the settings it has on the real car, so a race here shows what
+the car would do. The first track on the screen is the real mat. A race lasts 6 minutes (about
+three laps of the white board); `race_seconds` in a `--sim-params` file changes it.
 
 The simulated camera fills the window, with the yellow lane center the driver found. On top:
 the lap, best lap, exits and race clock, and under them what the driver is doing ("Both edges",
@@ -506,7 +514,8 @@ python simulate.py --car --record           # also save videos + CSV from the st
 python simulate.py --car --record --params params/classic_out30.json
 ```
 
-Without `--params` the driver has the simulator's settings. The real car has its own:
+Without `--params` the car drives with `params/classic_circle.json`, and so does the simulator
+(`CAR_PARAMS` in `driver/params.py` names the file for both). The car's files:
 
 | File | |
 |---|---|
