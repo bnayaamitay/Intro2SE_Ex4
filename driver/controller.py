@@ -59,7 +59,7 @@ from core.controls import WHEEL_CENTER, WHEEL_MAX, Command
 from driver.lane import Confidence, LaneEstimate
 from driver.params import Params
 from driver.recovery import RecoveryLadder
-from driver.turn_plan import LockPlan
+from driver.turn_plan import LockPlan, UturnApproach
 
 # turn_by_angle: a corner turn's own rate from the camera counts after this many seconds of its
 # frames, and the share of frames the commands' yaw filled after this many frames
@@ -83,7 +83,7 @@ WAIT_MATCH_CM = 3.0
 # ahead: the lane's view may end it only once it has turned this much (deg; the corners it is for: 75 and more)
 PATH_TURN_MIN_DEG = 45.0
 # corner_on_to_uturn: a turn with a U-turn the other way ahead goes on until the road is this near to straight
-# ahead (deg)
+# ahead (deg), as long as the island's place is not known well enough to say more (turn_plan.UturnApproach)
 ON_TO_UTURN_DEG = 3.0
 
 
@@ -145,6 +145,7 @@ class Controller:
         self._far_votes: Deque[Tuple[float, int]] = deque()    # ...and of the far point
         self._uturn_turn = False    # this corner turn began with an island's tip of its side ahead
         self._path_turn = False     # ...on the path's word alone, before the line across was near (path_lock)
+        self._approach: Optional[UturnApproach] = None   # ...with a U-turn the other way ahead: where its circle would lie
         self._tip_side, self._tip_t = 0, -math.inf   # the side of the last tip ahead, and when it was seen
         self._wait_cm: Optional[float] = None   # how far to drive on before a U-turn's lock (uturn_turn_cm), None = no wait
         self._wait_side = 0         # ...and that U-turn's side
@@ -619,6 +620,7 @@ class Controller:
             self._next_side = 0
             self._uturn_turn = uturn
             self._path_turn = by_path and not by_line
+            self._approach = None
             self._side_votes.clear()
             self._far_votes.clear()
             self._line_side_t = -math.inf
@@ -635,7 +637,9 @@ class Controller:
             out = -self._done_out(held, lane.confidence)
             if p.uturn_done_inner and self._uturn_turn and lane.confidence < p.corner_done_confidence:
                 out = 0.0                              # a U-turn's one-edge end: the road on its inner side
-            straight = (lane.confidence != Confidence.LOST and lane.confidence >= self._done_confidence(held) and line_far
+            fits = self._approach_fits(lane)
+            straight = fits if fits is not None else (
+                        lane.confidence != Confidence.LOST and lane.confidence >= self._done_confidence(held) and line_far
                         and lane.heading_deg is not None
                         and -self._done_past(held, lane.confidence) <= self.corner_side * lane.heading_deg <= self._done_deg(lane)
                         and not (self._path_turn and self._by_angle() and self._turned < PATH_TURN_MIN_DEG)
@@ -796,6 +800,19 @@ class Controller:
         if self._uturn_turn and p.uturn_done_one_edge_deg > 0:
             out_deg = max(out_deg, p.uturn_done_one_edge_deg)
         return self._turned >= out_deg
+
+    def _approach_fits(self, lane: LaneEstimate) -> Optional[bool]:
+        """With corner_on_to_uturn and a U-turn the other way ahead: this turn may end, the car comes out
+        of it where the U-turn's circle fits around the island. None: no such U-turn, or not enough seen
+        of it yet (or the turn's angle is not measured): the lane's own view decides."""
+        if (not self.p.corner_on_to_uturn or not self._by_angle() or lane.uturn_side != -self.corner_side
+                or lane.uturn_lateral_cm is None):
+            return None
+        if self._approach is None:
+            self._approach = UturnApproach(lane.uturn_side, self.p)
+        heading = lane.heading_deg if lane.confidence != Confidence.LOST else None
+        self._approach.update(heading, self._turned, (lane.uturn_lateral_cm, lane.uturn_cm))
+        return self._approach.fits() if self._approach.ready else None
 
     def _done_deg(self, lane: LaneEstimate) -> float:
         """How far the road may still turn to this turn's side for the turn to end: corner_done_deg; with

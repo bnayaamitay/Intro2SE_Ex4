@@ -116,7 +116,8 @@ class Driver:
         tip = (self.path_finder.tips.active()
                if self.params.uturn_cue and self.path_finder is not None else None)
         if tip is not None:
-            lane = replace(lane, uturn_side=tip.side, uturn_cm=tip.apex[1], uturn_seen=tip.seen)
+            lane = replace(lane, uturn_side=tip.side, uturn_cm=tip.apex[1], uturn_lateral_cm=tip.apex[0],
+                           uturn_seen=tip.seen)
         command = self.controller.step(lane, t)
         if tip is not None and self.controller.in_corner and self.controller.corner_side == tip.side:
             self.path_finder.tips.clear()                # the U-turn's own full lock: the tip did its work

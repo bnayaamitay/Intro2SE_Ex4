@@ -1,5 +1,6 @@
 """
-When to lock the wheel for a corner: the car's own full-lock circle, laid on the path ahead.
+When to lock the wheel for a corner, and when to let it go before a U-turn: the car's own full-lock
+circle, laid on the road ahead.
 
 The car turns a corner at full lock, on a circle whose size it cannot choose (16.4 cm to the left on
 the mat, the road's own bends are tighter). So where it comes out of the corner is settled where the
@@ -18,7 +19,7 @@ was up to 2 cm off either way.
 from __future__ import annotations
 
 import math
-from typing import Optional
+from typing import List, Optional, Tuple
 
 import numpy as np
 
@@ -38,6 +39,15 @@ MISSES = 3              # frames in a row that disagree start the estimate over 
 BLIND_FRAMES = 12       # ...and so many without any answer drop it
 LATE_CM = 3.5           # a corner first understood this far past the wanted place is not believed: both
                         # false ones in those ten drives appeared at once 6-8 cm to the outer side
+# The way out of a turn into a U-turn the other way (UturnApproach), measured on three filmed drives
+APPROACH_FAR_CM = 16.0  # the lane's heading is the road's before the U-turn while the island's tip is this
+                        # far ahead of the rear axle (-7 to +9 deg off, median -1); nearer, the lane bends
+                        # into the U-turn (8 deg off, up to 15)
+APPROACH_SIGHTINGS = 5  # so many headings before their median counts
+APPROACH_PAST_DEG = 12.0    # the turn goes on past straight ahead by this much at most: over the 5 cm that are
+                        # left it moves the car 1-2 cm, about as much as the island's place may be wrong
+APPROACH_SHORT_DEG = 10.0   # ...and never ends more than this short of it
+UTURN_TIP_CM = 5.0      # the U-turn's circle begins when the tip is this far ahead of the rear axle
 
 
 def lock_radius_cm(side: int, params: Params) -> float:
@@ -98,3 +108,45 @@ class LockPlan:
         """Lock now: enough frames, the last one too, agree that it ends at wanted_cm or past it."""
         return (self.end_cm is not None and self.sightings >= SIGHTINGS and self._misses == 0
                 and wanted_cm <= self.end_cm <= wanted_cm + LATE_CM)
+
+
+class UturnApproach:
+    """The way out of a turn into a U-turn the other way: where that U-turn's circle would lie if this
+    turn ended now. The circle fills both roads, so its center belongs on the island's axis; the car
+    has to come in one radius beside it. The road's direction is read from the lane while the tip is
+    far ahead, and from then on follows the turn the camera measured."""
+
+    def __init__(self, side: int, params: Params):
+        self.side = side                            # the U-turn's, +1 right, -1 left
+        self.past_deg: Optional[float] = None       # the nose past the road's direction, away from the island
+        self.center_cm: Optional[float] = None      # the circle's center beside the axis, + = away from the island
+        self._ways: List[float] = []                # the road's direction, from where the nose was at the turn's start
+        self._radius_cm = lock_radius_cm(side, params)
+        self._back_cm = params.camera_to_rear_axle_cm
+
+    @property
+    def ready(self) -> bool:
+        return len(self._ways) >= APPROACH_SIGHTINGS
+
+    def update(self, heading_deg: Optional[float], turned_deg: float, apex: Tuple[float, float]) -> None:
+        """This frame's lane heading (+ = right, None = no lane), how far this turn has turned the car,
+        and the island's tip (lateral, forward of the lens)."""
+        beside, ahead = self.side * apex[0], apex[1] + self._back_cm
+        if heading_deg is not None:
+            way = self.side * heading_deg - turned_deg
+            past = math.radians((float(np.median(self._ways)) if self._ways else way) + turned_deg)
+            if beside * math.sin(past) + ahead * math.cos(past) >= APPROACH_FAR_CM:
+                self._ways.append(way)
+        if not self.ready:
+            return
+        self.past_deg = float(np.median(self._ways)) + turned_deg
+        past = math.radians(self.past_deg)
+        to_go = max(0.0, beside * math.sin(past) + ahead * math.cos(past) - UTURN_TIP_CM)
+        self.center_cm = (beside * math.cos(past) - ahead * math.sin(past)       # the rear axle beside the axis,
+                          + to_go * math.sin(past)                               # ...where the U-turn begins,
+                          - self._radius_cm * math.cos(past))                    # ...and its circle's center
+
+    def fits(self) -> bool:
+        """End the turn now: the circle fits around the island, or the nose is as far past as it may be."""
+        return (self.ready and self.past_deg >= -APPROACH_SHORT_DEG
+                and (self.center_cm >= 0.0 or self.past_deg >= APPROACH_PAST_DEG))

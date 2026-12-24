@@ -11,10 +11,11 @@ from driver.driver import Driver
 from driver.params import Params
 from driver.simple.memory import move_points
 from driver.simple.path import Path
-from driver.turn_plan import STEER_LAG_S, LockPlan, lock_end, lock_radius_cm
+from driver.turn_plan import (APPROACH_FAR_CM, APPROACH_PAST_DEG, APPROACH_SHORT_DEG, APPROACH_SIGHTINGS, STEER_LAG_S,
+                              LockPlan, UturnApproach, lock_end, lock_radius_cm)
 from tests.synth import corner_chain
 from tests.test_far_point import lane, run
-from tests.test_uturn import frame
+from tests.test_uturn import U, frame, ulane
 from tests.traced_world import traced_params
 
 P = Params()
@@ -207,3 +208,132 @@ def test_the_driver_reads_the_left_corner_ahead(on):
         assert r.lane.left_lock_end_cm == pytest.approx(lock_end(corner(-1, 14.0), -1, lag_cm, p), abs=1.0)
     else:
         assert r.lane.left_lock_end_cm is None
+
+
+# --- the way out of a turn into a U-turn the other way (corner_on_to_uturn) --------------------
+
+MAT = dataclasses.replace(P, on_mat=True)
+
+
+def seen_from(x_cm, y_cm, past_deg, u=1):
+    """What a car sees of the island: the rear axle x_cm beside the axis and y_cm before the tip, its
+    nose past_deg past the road's direction (away from the island), a U-turn to u ahead. The road's
+    direction (deg, + right) and the tip's apex (lateral, forward of the lens)."""
+    a = math.radians(past_deg)
+    lateral = x_cm * math.cos(a) + y_cm * math.sin(a)
+    forward = y_cm * math.cos(a) - x_cm * math.sin(a)
+    return u * past_deg, (u * lateral, forward - MAT.camera_to_rear_axle_cm)
+
+
+def coming_round(x_cm, u=1, start_deg=-45.0, wrong=lambda past, y: 0.0):
+    """An approach fed by a car that turns 1 deg a frame until its nose is straight ahead, x_cm beside
+    the axis there; wrong: how far the lane's heading is off."""
+    plan, r, y0 = UturnApproach(u, MAT), lock_radius_cm(-u, MAT), 14.0
+    for k in range(int(-start_deg) + 1):
+        past = start_deg + k
+        a = math.radians(past)
+        x, y = x_cm + r * (1 - math.cos(a)), y0 - r * math.sin(a)
+        heading, apex = seen_from(x, y, past, u)
+        plan.update(heading + u * wrong(past, y), float(k), apex)
+    return plan
+
+
+@pytest.mark.parametrize("u", [1, -1])
+def test_an_approach_knows_where_the_u_turns_circle_will_lie(u):
+    r = lock_radius_cm(u, MAT)
+    for x in (9.0, r, 13.0):
+        plan = coming_round(x, u)
+        assert plan.past_deg == pytest.approx(0.0, abs=0.01)
+        assert plan.center_cm == pytest.approx(x - r, abs=0.05)
+        assert plan.fits() == (x >= r - 0.01)
+
+
+def test_the_approach_does_not_follow_a_lane_that_bends_into_the_u_turn():
+    # near the island the lane's heading was pulled 8 deg (up to 15) into the U-turn on the real mat
+    plan = coming_round(9.0, wrong=lambda past, y: 20.0 if y < APPROACH_FAR_CM else 0.0)
+    assert plan.past_deg == pytest.approx(0.0, abs=0.01)
+
+
+def test_a_few_wrong_headings_do_not_turn_the_approach():
+    plan = coming_round(9.0, wrong=lambda past, y: 40.0 if int(past) % 4 == 0 else 0.0)
+    assert plan.past_deg == pytest.approx(0.0, abs=0.01)
+
+
+def test_a_car_too_near_the_island_turns_on_past_straight_but_not_far():
+    plan = coming_round(9.0)
+    r, r0 = lock_radius_cm(1, MAT), lock_radius_cm(-1, MAT)
+    assert not plan.fits()
+    for past in range(1, 30):
+        a = math.radians(past)
+        x, y = 9.0 + r0 * (1 - math.cos(a)), 14.0 - r0 * math.sin(a)
+        heading, apex = seen_from(x, y, past)
+        plan.update(heading, 45.0 + past, apex)
+        if plan.fits():
+            break
+    assert 5 <= past <= APPROACH_PAST_DEG            # 2.8 cm short: as far as it may
+    near = coming_round(r - 0.4)
+    assert not near.fits()                           # 0.4 cm short: a few degrees are enough
+    for past in range(1, 30):
+        a = math.radians(past)
+        heading, apex = seen_from(r - 0.4 + r0 * (1 - math.cos(a)), 14.0 - r0 * math.sin(a), past)
+        near.update(heading, 45.0 + past, apex)
+        if near.fits():
+            break
+    assert past < 6
+
+
+def test_an_approach_says_nothing_before_it_saw_the_road_ahead():
+    plan = UturnApproach(1, MAT)
+    assert not plan.ready
+    for k in range(APPROACH_SIGHTINGS - 1):
+        plan.update(-30.0, float(k), (4.0, 20.0))
+    plan.update(None, 6.0, (4.0, 20.0))              # no lane in view
+    plan.update(-20.0, 7.0, (4.0, 8.0))              # the tip too near
+    assert not plan.ready and not plan.fits()
+    plan.update(-20.0, 8.0, (4.0, 20.0))
+    assert plan.ready
+
+
+ON_TO = dataclasses.replace(U, corner_on_to_uturn=True, turn_by_angle=True, on_mat=True, corner_max_deg=150.0)
+
+
+def leaves_at(x_cm, u=1, camera=True, bends=True):
+    """A turn to -u at 1 deg a frame that comes round x_cm beside the island of a U-turn to u: how far
+    past the road's direction the nose is when the turn ends."""
+    c, r, y0 = Controller(ON_TO), lock_radius_cm(-u, ON_TO), 14.0
+    turn_cm = ON_TO.corner_turn_left_cm if u > 0 else ON_TO.corner_turn_cm
+    run(c, [lane(0.0, corner_cm=turn_cm - 1.0, corner_side=-u, p=ON_TO)], t0=0.0)
+    for k in range(140):
+        past = k - 80.0
+        a = math.radians(past)
+        y = y0 - r * math.sin(a)
+        heading, apex = seen_from(x_cm + r * (1 - math.cos(a)), y, past, u)
+        if bends and y < APPROACH_FAR_CM:
+            heading += u * 12.0                      # near the island the lane bends into the U-turn
+        near = dataclasses.replace(ulane(u if y < 26.0 else 0, p=ON_TO), heading_deg=heading, target_cm=(0.0, 12.0),
+                                   uturn_cm=apex[1], uturn_lateral_cm=apex[0])
+        c.take_yaw(-u * 1.0 if camera else None)
+        c.step(near, 0.04 * (k + 1))
+        if c.corner_since is None:
+            return past
+    raise AssertionError("the turn never ended")
+
+
+@pytest.mark.parametrize("u", [1, -1])
+def test_the_turn_before_a_u_turn_ends_where_the_u_turns_circle_fits(u):
+    r = lock_radius_cm(u, ON_TO)
+    assert leaves_at(r, u) == pytest.approx(0.0, abs=ON_TO.corner_done_frames)
+    assert leaves_at(9.0, u) == pytest.approx(APPROACH_PAST_DEG, abs=ON_TO.corner_done_frames)    # too near: on past straight
+    assert -APPROACH_SHORT_DEG <= leaves_at(r + 1.5, u) < 0.0                                       # far enough already
+
+
+def test_without_the_cameras_angle_that_turn_ends_on_the_lanes_word():
+    assert leaves_at(9.0, camera=False, bends=False) == pytest.approx(-3.0, abs=ON_TO.corner_done_frames)
+
+
+def test_the_lane_says_where_the_islands_tip_is():
+    d = Driver(dataclasses.replace(P, uturn_cue=True, along_path=True), "car")
+    for i in range(4):
+        r = d.step(frame(corner_chain(9.0, 180.0, 1, 20.0, after_cm=40.0)), 0.04 * i)
+    assert r.lane.uturn_side == 1
+    assert r.lane.uturn_lateral_cm == pytest.approx(9.0, abs=1.0)       # the middle of the U-turn: one radius to the side

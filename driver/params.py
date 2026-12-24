@@ -153,10 +153,11 @@ class Params:
                                       # left lock just before a right U-turn (the real mat's L90, simulated
                                       # 2026-12-24) ran on to its 150 deg cap: the lane read 19-28 deg to the right
     corner_on_to_uturn: bool = False  # on/off: a turn with an island's tip ahead on the other side (a U-turn the other
-                                      # way follows) goes on until the road is straight ahead, not corner_done_deg
-                                      # short of it. The real mat's second U-turn needs the car 3 cm out of the
-                                      # road's middle (+-1.3 cm: its circle fills both roads), and L90 ended 33 deg
-                                      # early left it 1 cm short (simulated 2026-12-24)
+                                      # way follows) goes on until the U-turn's circle fits around the island
+                                      # (driver/turn_plan.UturnApproach), not until corner_done_deg short of straight.
+                                      # The real mat's second U-turn needs the car 3 cm out of the road's middle
+                                      # (+-1.3 cm: its circle fills both roads); the phone's videos of 2026-12-22/23
+                                      # show it 0-1 cm out of it
     corner_done_cm: float = 4.0       # its steering point at most this far to the side,
     corner_done_out_cm: float = 0.0   # ...or up to this far to the turn's outer side (the car ended on the inner side; 0 = corner_done_cm)
     corner_done_out_s: float = 0.0    # ...but to the outer side only after this long in the turn (earlier the car cannot have turned enough)
