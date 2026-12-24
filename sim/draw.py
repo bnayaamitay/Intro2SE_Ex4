@@ -20,7 +20,7 @@ from __future__ import annotations
 import copy
 import math
 from dataclasses import dataclass
-from typing import Tuple
+from typing import Optional, Tuple
 
 import cv2
 import numpy as np
@@ -51,6 +51,10 @@ class Texture:
     ppc: float                         # pixels per cm
     origin_cm: Tuple[float, float]     # world cm of pixel (0, 0)
     floor_bgr: Tuple[int, int, int]    # colour of the floor beyond the picture
+    # for the lamps' reflections (sim/camera.py): the paper's colour (None: not a paper sheet) and
+    # the sheet's size from world (0, 0) (None: unknown, the whole floor)
+    sheet_bgr: Optional[Tuple[int, int, int]] = None
+    sheet_cm: Optional[Tuple[float, float]] = None
 
     def world_to_px(self, xy: np.ndarray) -> np.ndarray:
         """World cm (..., 2) -> picture pixel (column, row)."""
@@ -169,6 +173,7 @@ def _paper(pen: _Pen, track: Track, rng) -> None:
         tint = rng.uniform(-10, 4)
         paper = tuple(int(v + tint) for v in (238, 240, 242))
     pen.rect(0, 0, w, h, paper)
+    pen.tex.sheet_bgr = paper
     for _ in range(int(rng.integers(1, 4))):               # faint creases
         a = np.array([rng.uniform(0, w), 0.0]); b = np.array([rng.uniform(0, w), h])
         if rng.random() < 0.5:
@@ -285,7 +290,8 @@ def render_texture(track: Track, ppc: float = 8.0, seed: int = 0) -> Texture:
     rng = np.random.default_rng(seed)
     w, h = track.sheet_cm
     size = (round((h + 2 * BORDER_CM) * ppc), round((w + 2 * BORDER_CM) * ppc), 3)
-    tex = Texture(np.zeros(size, np.uint8), float(ppc), (-BORDER_CM, -BORDER_CM), FLOORS[track.floor])
+    tex = Texture(np.zeros(size, np.uint8), float(ppc), (-BORDER_CM, -BORDER_CM), FLOORS[track.floor],
+                  sheet_cm=(w, h))
     pen = _Pen(tex)
     paper_floor = track.paper_floor or track.floor
     if paper_floor == track.floor:

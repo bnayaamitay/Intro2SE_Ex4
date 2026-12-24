@@ -36,7 +36,7 @@ def main(argv=None) -> int:
     ap.add_argument("--track", default=None,
                     help=f"{TRACK_NAMES}, a saved track's title or a .json file (default: the track screen)")
     ap.add_argument("--params", default=None, help="driver parameters JSON (default: built-in)")
-    ap.add_argument("--sim-params", default=None, help="simulator parameters JSON (default: built-in)")
+    ap.add_argument("--sim-params", default=None, help="simulator parameters JSON, on top of the track's own")
     ap.add_argument("--seed", type=int, default=None, help="seed for the randomness (default 0)")
     ap.add_argument("--record", action="store_true", help="save original video, overlay video and CSV")
     ap.add_argument("--out-dir", default="output", help="where recordings go (default: output)")
@@ -52,7 +52,7 @@ def main(argv=None) -> int:
         if not args.car:
             if args.track is not None:
                 load_track(args.track)
-            sim = load_sim_params(args.sim_params) if args.sim_params else None    # None: the track's own
+            load_sim_params(args.sim_params)                   # a bad file ends here, not when a track opens
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         return _fail(str(exc))
 
@@ -61,7 +61,7 @@ def main(argv=None) -> int:
         from sim.picker import TrackPicker
 
         def make_session(name: str) -> Session:
-            return Session(name, sim, params, seed, args.out_dir, args.record)
+            return Session(name, args.sim_params, params, seed, args.out_dir, args.record)
 
         session = make_session(args.track) if args.track is not None else None
         broadcast.run_app(make_session, TrackPicker(), session=session)

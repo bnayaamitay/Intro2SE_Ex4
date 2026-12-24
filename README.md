@@ -251,9 +251,23 @@ straightest.
   around a shape grown from 20 cm grid cells, 2 cm from the sheet edge, with turns down to
   9.5 cm. These tracks are not scaled to the car, so some turns are tighter than the car
   can drive on the center line (it turns no tighter than about 11 cm).
-- `real_mat`: the real pink mat, traced from an overhead video and kept at its real size
-  (100 x 70 cm, road 12.4 cm, lap 3.1 m). It loops around a Π-shaped island: two
-  hairpins and four corners whose mean radius is 10-11 cm, with hand-drawn spots of 6-8 cm.
+- `real_mat`: the real pink mat at its real size (100 x 70 cm, road 11-13 cm, lap 3.1 m), with
+  its own edge lines, dashes and road sign, traced from a phone video taken above it. It loops
+  around a Π-shaped island: two hairpins and four corners whose mean radius is 10-11 cm, with
+  hand-drawn spots of 6-8 cm. On this track the simulated car is the real one as it was measured
+  on the mat (`real_car_params` in `sim/params.py`): its speed and its turning circles there, its
+  lens, frame rate and delays, and a picture as dark as its camera's. Numbers for `real_mat` from
+  before 2026-12-24 in this README are on an older drawing, with the car's speeds on floor tiles.
+
+  In a hallway, rows of ceiling lamps mirror in the glossy marker and break the lines (the drive
+  of 2026-12-23). The same mat in such a light, as on that drive (31 % of the frames with a broken
+  line, 33 % on the drive):
+
+  ```bash
+  python simulate.py --track real_mat --params params/classic_out30.json --sim-params params/sim_hallway.json
+  ```
+
+  A `--sim-params` file changes only the values it names; the rest stay the track's own.
 
 **Floors.** Around the sheet: `dark_mat`, `tiles`, `wood` (orange-brown), `light_wood` (the
 real floor as the car's camera sees it in one light: grey, BGR about 112/116/112),

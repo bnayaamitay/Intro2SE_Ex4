@@ -1,6 +1,10 @@
+import json
+from pathlib import Path
+
 import pytest
 from driver.params import Params, _estimated_calibration
-from sim.params import SimParams, load_sim_params
+from sim.params import SimParams, load_sim_params, real_car_params, sim_for
+from sim.track import load_track
 
 def test_car_and_camera_defaults_match_the_driver():
     s, p = SimParams(), Params()
@@ -29,6 +33,15 @@ def test_bad_values_name_the_key(tmp_path, text, word):
 
 def test_none_gives_defaults():
     assert load_sim_params(None) == SimParams()
+
+
+def test_a_settings_file_goes_on_top_of_the_tracks_own():
+    mat, board = load_track("real_mat"), load_track("dark_mat")
+    hall = json.loads(Path("params/sim_hallway.json").read_text(encoding="utf-8"))
+    assert sim_for(mat, "params/sim_hallway.json") == real_car_params(**hall)
+    assert sim_for(board, "params/sim_hallway.json") == SimParams(**hall)
+    assert sim_for(mat, None) == real_car_params() and sim_for(board, None) == SimParams()
+    assert sim_for(mat, SimParams()) == SimParams()              # settings given whole are taken whole
 
 @pytest.mark.parametrize("value", [400, 359, 0])
 def test_horizon_must_be_inside_the_frame(tmp_path, value):

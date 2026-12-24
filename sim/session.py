@@ -120,10 +120,10 @@ class Session:
 
     has_track = True            # the window draws the map and the lap chips
 
-    def __init__(self, track: str = FIRST_TRACK, sim: Optional[SimParams] = None,
+    def __init__(self, track: str = FIRST_TRACK, sim: Optional[Union[SimParams, str]] = None,
                  params: Optional[Params] = None, seed: int = 0, out_dir: str = "output",
                  record: bool = False):
-        self._sim_given = sim       # None: every track's own (sim.params.sim_for)
+        self._sim_given = sim       # None: every track's own; a settings file goes on top of it (sim.params.sim_for)
         self.params = params or Params()
         self.seed = seed
         self._rng = np.random.default_rng(seed)     # the bumps
