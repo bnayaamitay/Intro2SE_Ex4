@@ -258,8 +258,9 @@ mount. A replay with the measured mount loses the same corner, so the mount is n
   side for the left corner, and outvoted its own line. In seven drives the side named was wrong in
   12 of 409 frames up to 26 cm, and in 5 of 15 from 26 to 30 cm.
 - **A U-turn is one also when its tip has just left the view** (`uturn_keep_s`, off by default;
-  real car 0.5 s): in 3 of 12 U-turns the island's tip was last seen 0.30-0.43 s before the full
-  lock, so the turn ended at a corner's 150 degrees. The car came out on the outer line and crept
+  real car 0.5 s): in 3 of 12 U-turns the tip's memory let go of the island's tip 0.30-0.43 s
+  before the full lock (the camera had last seen it 2.1-3.7 s before), so the turn ended at a
+  corner's 150 degrees. The car came out on the outer line and crept
   on for 8 s (2-4 s in the good laps). A tip the car has passed counts only when it was seen in 10
   frames: these three in 25-53. Just out of the first left corner, the second one's inner edge met
   the lens's dark corner and looked like a tip in 3 frames of two drives, and was remembered until
@@ -267,7 +268,9 @@ mount. A replay with the measured mount loses the same corner, so the mount is n
 - **The far point's side is voted** (`corner_side_votes`, as the line's side already was): with the
   lines mended, run 20261222_193052 would have turned right at a left corner. Its line across was
   found but named no side, and one odd frame of the far point (9 cm to the right) counted more than
-  the 15 before it (6-10 cm to the left).
+  the 15 before it (6-10 cm to the left). The vote goes over the last 0.5 s, not 2 s as the line's:
+  just after a turn the older frames still see its own side (over 22 recordings, 17 wrong of 215
+  frames instead of 34).
 - **What the replays show:** in this drive the second left corner is turned left, with the default
   mount and with the measured one. In the three clean laps (`output/car_20261223_144744`) all the
   turns stay, some of the left ones 0.4-1.1 s sooner (17 cm from the line instead of 16). A replay

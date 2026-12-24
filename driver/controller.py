@@ -71,6 +71,10 @@ GAP_TURN_MAX_S = 0.6
 # frames. In the drives of 2026-12-23 those were seen in 25-53 frames; the second left corner's inner edge,
 # which met the lens's dark corner and looked like a tip, in 3 (runs 144744, 261.4 s; 230502, 62.6 s).
 TIP_KEPT_SEEN = 10
+# corner_side_votes: the far point's side is voted over this many seconds only, not corner_side_keep_s. Right
+# after a turn the older frames still see its own side: over 22 recordings, in the 215 frames with a line across
+# within 2 s after a turn, the vote was wrong in 34 over 2 s and in 17 over 0.5 s
+FAR_VOTE_S = 0.5
 
 
 def steer_to_wheel(target_cm: Tuple[float, float], params: Params) -> float:
@@ -543,13 +547,14 @@ class Controller:
         p = self.p
         if self.corner_since is None:
             if lane.far_point_cm is not None and abs(lane.far_side_cm) >= p.far_bend_full_cm:
-                self._far_side = self._vote_side(self._far_votes, 1 if lane.far_side_cm > 0 else -1, t)
+                self._far_side = self._vote_side(self._far_votes, 1 if lane.far_side_cm > 0 else -1, t, FAR_VOTE_S)
                 self._far_side_t = t
             if lane.uturn_side != 0 and lane.uturn_seen >= TIP_KEPT_SEEN:
                 self._tip_side, self._tip_t = lane.uturn_side, t
             if (lane.corner_cm is not None and lane.corner_side != 0
                     and not 0 < p.corner_side_max_cm < lane.corner_cm):
-                self._seen_side, self._seen_side_t = self._vote_side(self._side_votes, lane.corner_side, t), t
+                self._seen_side = self._vote_side(self._side_votes, lane.corner_side, t, p.corner_side_keep_s)
+                self._seen_side_t = t
                 self._line_side_t = t
             elif (lane.corner_cm is not None and p.uturn_cue and lane.uturn_side != 0
                   and t - self._line_side_t > p.corner_side_keep_s):
@@ -610,14 +615,13 @@ class Controller:
         wheel = float(WHEEL_CENTER + self.corner_side * (WHEEL_MAX - WHEEL_CENTER))
         return Command(wheel=wheel, speed=min(p.corner_speed, p.speed_max))
 
-    def _vote_side(self, votes: Deque[Tuple[float, int]], side: int, t: float) -> int:
+    def _vote_side(self, votes: Deque[Tuple[float, int]], side: int, t: float, keep: float) -> int:
         """The corner's side, or the far point's: this frame's, or with corner_side_votes the side
-        most of the frames within corner_side_keep_s saw (a tie: this frame's). On run 152404 a
+        most of the frames within the last `keep` seconds saw (a tie: this frame's). On run 152404 a
         right corner was seen for 0.9 s; at the turn the car turned left at full lock off the
         board, so one frame must have read the side as left (the replay does not show which)."""
         if not self.p.corner_side_votes:
             return side
-        keep = self.p.corner_side_keep_s
         votes.append((t, side))
         while votes and t - votes[0][0] > keep:
             votes.popleft()

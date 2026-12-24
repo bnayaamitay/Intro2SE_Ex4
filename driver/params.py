@@ -284,9 +284,10 @@ class Params:
     uturn_cue: bool = False           # on/off (with along_path): an island's tip ahead, a line that turns back,
                                       # is a U-turn to its side, held until the turn (#50: the far point and
                                       # the line across both failed before the real mat's second right U-turn)
-    uturn_keep_s: float = 0.0         # a corner turn is a U-turn also when the tip was last seen up to this long before
-                                      # it (0 = only at its start): in 3 of 12 U-turns the car was past the tip
-                                      # 0.30-0.43 s before the full lock (2026-12-23, #50)
+    uturn_keep_s: float = 0.0         # a corner turn is a U-turn also when the tip was last held up to this long before
+                                      # it (0 = only at its start): in 3 of 12 U-turns the tip's memory let go of it
+                                      # 0.30-0.43 s before the full lock, the car past it. Held, not seen: the
+                                      # camera's own last sight of it was 2.1-3.7 s before (2026-12-23, #50)
     uturn_done_one_edge_s: float = 0.0  # a corner turn begun with an island's tip of its side ahead (a U-turn)
                                       # ends on one edge only after this long (0 = as any turn, by
                                       # corner_done_one_edge_s). Runs 221846/221944 (2026-12-22): the second

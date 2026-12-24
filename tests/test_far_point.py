@@ -471,6 +471,17 @@ def test_one_odd_frame_does_not_flip_the_far_points_side():
     assert c.corner_since is not None and c.corner_side == -1
 
 
+def test_the_far_point_changes_its_side_within_half_a_second():
+    # out of the second left corner the far point still lies to the left; the right U-turn after it
+    # comes 0.1-3.5 s later. Over the last 2 s the left still has the most votes
+    p = traced_params(far_point=True, corner=True, corner_side_from_far=True, corner_side_votes=True)
+    c = Controller(p)
+    run(c, [lane(-10.0)] * 30, t0=0.0)
+    run(c, [lane(10.0)] * 10, t0=1.2)
+    run(c, [lane(0.0, corner_cm=p.corner_turn_cm - 1.0, corner_side=0)] * 2, t0=1.6)
+    assert c.corner_since is not None and c.corner_side == 1
+
+
 def test_the_far_point_before_a_turn_does_not_vote_after_it():
     # a short turn (0.6 s) to the right; the frames before it, within corner_side_keep_s, say
     # nothing of the next corner, which the few frames since show to the left
