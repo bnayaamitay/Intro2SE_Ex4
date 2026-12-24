@@ -512,7 +512,7 @@ Without `--params` the driver has the simulator's settings. The real car has its
 |---|---|
 | `params/classic_out30.json` | three clean laps of the pink mat (2026-12-23) |
 | `params/classic_circle.json` | the same speeds, with turns that begin and end by the car's own circle ([design](docs/superpowers/specs/2026-12-24-lock-by-the-cars-circle-design.md)): in the simulator it stays on the road where the first file leaves it 16 times in 13 minutes. Not driven on the mat yet |
-| `params/classic_circle_step1.json`, `_step2.json` | the same turns, faster: 7 % in the turns, then also 8 % in their first part. Drive each only after clean laps with the one before it |
+| `params/classic_circle_step1.json`, `_step2.json` | the same turns, faster: 7 % in the turns and on the dashes and 6 % with one edge in view, then also 8 % in the first part of a turn. Drive each only after clean laps with the one before it |
 
 The same window, on the live camera of the car: the driver gets the car's frames and its
 commands go to the car over UDP, about 20 times per second. It always drives on the newest

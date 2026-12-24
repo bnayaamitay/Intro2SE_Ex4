@@ -59,9 +59,8 @@ came 1.5-8 cm too late.
   understood 3.5 cm too late: both false answers in ten drives came like that.
 - A lock begun this early goes on for 45 degrees at least; until then the old road is still
   straight ahead and looks like the end of the turn.
-- It counts as a U-turn's only with a tip seen in ten frames. Just before the second left corner its
-  own inner edge can look like a tip for about three, and with a U-turn's rules that lock may go on to
-  195 degrees.
+- It counts as a U-turn's only when the car drove 2 cm with an island's tip in view (see "What looks
+  like an island" below). With a U-turn's rules that lock may go on to 195 degrees.
 
 **A U-turn has its own lock distance** (`uturn_turn_cm`, 14 cm, the corners' is 17). It is counted
 on by the car's motion, since the line is often lost this near; when the whole lane is lost there, the
@@ -84,16 +83,32 @@ other side, the turn ends when that circle fits:
   ended 31 degrees early on the lane's word.
 - A car that comes out too near the island turns on past straight ahead, by up to 12 degrees, and
   drives outward over the 5 cm that are left.
-- Until the tip was seen often enough, the turn goes on until the road is within 3 degrees of straight
-  ahead.
+- A heading by which the whole turn is under 45 degrees is not counted: it is the old road, still
+  straight ahead.
+- Until then, from the first sight of a tip on, the turn goes on until the road is within 3 degrees of
+  straight ahead. Any tip does this, for the rest of the turn: with a false one the turn only ends nearer to
+  straight ahead. In a simulated race the true tip came and went, the turn ended 25 degrees early in a
+  frame without it, and the car came out of the U-turn 0.9 cm over the line.
+- A U-turn itself is never the way into another one.
 - The next lock to the tip's side is the U-turn's until the car has driven past the tip. Past straight
   ahead the tip is behind the edge of the view, and without this the lock counted as a corner's and
   ended 40 degrees too early.
 
 Checked against the phone in three real drives: near the turn's end the direction was 1.2 degrees off
 (-5 to +5) and the circle's center 0.6 cm (-1.4 to +0.5). In all three the car really came out 3-4 cm
-too near the axis, and the rule would have turned on. In the 12 left and 14 right locks of five drives
-it woke up only there, before the second U-turn.
+too near the axis, and the rule would have turned on. In 65 locks of ten
+real drives, replayed, it was used seven times, always in the second left corner before the second U-turn.
+
+**What looks like an island** (`TIP_SEEN_CM`, 2 cm). Two lines cut off by the side of the view, or a
+corner's inner edge where the picture is dark, can look like an island's tip for a few frames. On this mat
+driven clockwise every tip on the left is such a one. In ten real drives they stayed in view while the car
+drove 1.1 cm at most, and the real tips 2.9 cm or more (5-16 cm in the turn before the second U-turn). So a
+tip counts after 2 cm, and for the end of a turn the stretches in which it was in view are added up, since
+a real one may flicker. Two exceptions: at a right lock any tip still ahead counts at once, and one real tip
+was in view for 1.8 cm only, before a right lock. A way is compared, not a time or a number of frames: a
+faster car or a slower computer sees less of the same tip. The first version of the rule above believed a
+tip at once, and in a replay of a clean drive it would have ended the first right turn after 23 of its 72
+degrees.
 
 **A turn ends when the road already bends the other way** (`corner_done_past_deg`, 60 degrees).
 Otherwise that corner could run on to its 150 degree cap.
@@ -117,8 +132,8 @@ at once when the road already lies straight ahead, or in a frame whose yaw the c
 
 | File | Speeds | Laps in the simulator |
 |---|---|---|
-| `classic_circle.json` | those of `classic_out30.json` | 79-88 s |
-| `classic_circle_step1.json` | 7 % in the turns and on the dashes instead of 6 % | 65-82 s |
+| `classic_circle.json` | those of `classic_out30.json` | 77-88 s |
+| `classic_circle_step1.json` | 7 % in the turns and on the dashes instead of 6 %, 6 % with one edge in view instead of 5 % | 64-82 s |
 | `classic_circle_step2.json` | also 8 % in the first part of each turn | 55-70 s |
 
 Each step kept the road as well as the one before it. The car's turn rate at 8 % was never measured on
@@ -129,32 +144,48 @@ U-turn too fast and left the road (10 times in the eight races below, 8 with 25 
 
 ## Checks
 
-**Simulator**, the eight cars, 95 s each, all on the same code:
+**Simulator**, the eight cars, 95 s each, all on the same code. The picture came 15 times a second where
+nothing else is said; the real camera sends 25.
 
 | Settings | Light | Exits | Time off the road | Stuck |
 |---|---|---|---|---|
-| `classic_out30.json` | room | 16 | 47.6 s | 1 |
-| | hallway | 15 | 37.0 s | 0 |
+| `classic_out30.json` | room | 16 | 54.7 s | 2 |
+| | hallway | 13 | 35.6 s | 0 |
 | `classic_circle.json` | room | 0 | 0 s | 0 |
-| | hallway | 0 | 0 s | 0 |
+| | room, 25 frames a second | 0 | 0 s | 0 |
+| | hallway | 1 | 1.3 s | 0 |
 | `classic_circle_step1.json` | room | 0 | 0 s | 0 |
+| | room, 25 frames a second | 0 | 0 s | 0 |
 | `classic_circle_step2.json` | room | 0 | 0 s | 0 |
+| | room, 25 frames a second | 0 | 0 s | 0 |
 | | hallway | 0 | 0 s | 0 |
-| the same, 25 frames a second instead of 15 | room | 0 | 0 s | 0 |
 | the same, the camera's angle wrong by 2 rows and 1 degree | room | 2 | 1.4 s | 0 |
 
+In the one exit, in the hallway's light, the car had turned 190 degrees in the second U-turn and came out
+1 cm from the inner line; the last right corner's lock began there and went 0.7 cm over that line.
+
+With a false tip planted in every plain right turn, as in the real drive of 2026-12-23, eight more races
+had no exit; those turns went on to 94-98 degrees instead of 73. On eight other tracks (`narrow:1` to
+`narrow:8`, with the real car on them) `classic_circle.json` left the road 6 times, 30 s in all, and
+`classic_out30.json` 15 times, 57 s (measured just before the last fixes).
+
 The least room to a line in these laps is at the two U-turns: the wheels just touch the outer line
-before the first one, and pass it by 0-4 mm after the second.
+before the first one, and pass it by 0-5 mm after the second.
 
 Put down at 24 places all around the mat, up to 2.5 cm off the middle and 20 degrees off its
 direction, the simulated car left the road 18 times in 30 s each with `classic_out30.json` and 12
 times with `classic_circle.json`, only where it was put down inside a turn. Seven of those 24 starts
 end off the road with either file: finding the road again was not part of this work.
 
-**Recordings.** Over eight real drives the new rules begin no lock to a wrong side. The first left
-corner's locks stay where they were, and the second's come 1.2-2.0 s earlier; in the hallway drive
-that is 1.5 s before the corner the car missed. A replay follows the recorded car, so what the
-turns do after they begin is for a drive to show.
+**Recordings.** Over ten real drives the new rules begin no lock to a wrong side while the car is on the
+mat. The first left corner's locks stay where they were, and the second's come 1.2-2.0 s earlier; in the
+hallway drive that is 1.5 s before the corner the car missed. A replay follows the recorded car, so what
+the turns do after they begin is for a drive to show.
+
+**The old settings on this code.** Some fixes have no switch: which pieces of a line are joined, the far
+point's side by votes over half a second, and a left lock that is a U-turn's only with a believed tip.
+So `classic_out30.json` does not drive exactly as before. Over the ten drives its locks begin on the same
+sides and within 0.5 s of where they did.
 
 **The prediction against the phone.** At the second left corner it said 0.3, -0.5 and -1.2 cm where
 the car came out at -1.1, -0.4 and -1.3. At the first one it was up to 2 cm off either way. The
