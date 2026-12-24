@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import os
+import time
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
@@ -24,7 +25,7 @@ import pygame  # noqa: E402
 
 from core import car_specs  # noqa: E402
 from driver.lane import Confidence  # noqa: E402
-from driver.overlay import FAR_DOT, YELLOW, draw_center, draw_road  # noqa: E402
+from driver.overlay import FAR_DOT, YELLOW, draw_on, draw_road  # noqa: E402
 from sim.picker import TrackPicker  # noqa: E402
 from sim.look import (ASPHALT, BASE_SIZE, BUTTON_LIFT, BUTTON_LIGHT, BUTTON_LIGHT_DARK, BUTTON_LIGHT_ON,  # noqa: E402
                       CURB, FONTS, INK, LANE, MIN_SIZE, MUTED, PANEL, PANEL_2, SUPERSAMPLE, WHITE, Hover,
@@ -66,6 +67,10 @@ SPEED_KEYS: Dict[int, float] = {getattr(pygame, f"K_{d}"): (d or 10) * 10.0 for 
 SPEED_KEYS.update({pygame.K_PERIOD: 5.0, pygame.K_KP_PERIOD: 5.0})
 DIGIT_KEYS: Dict[int, int] = {getattr(pygame, f"K_{d}"): d for d in range(10)}
 TYPE_GAP_S = 1.0    # a second digit this soon after the first makes a two-digit speed
+# While the driver drives the real car its window is drawn at least this often. In between, a camera frame
+# that already waits goes first: at 2560x1440 the drawing took 20 ms of the 40 from frame to frame, and the
+# driver 35 (2026-12-24)
+DRAW_MAX_GAP_S = 0.15
 
 
 class SpeedTyping:
@@ -202,6 +207,7 @@ class Layout:
         self.map_box = pygame.Rect(w - m - round(0.28 * w), m, round(0.28 * w), round(0.28 * w * 0.62))
         g = round(150 * u)
         self.speed_gauge = pygame.Rect(round(16 * u), h - round(16 * u) - g, g, g)
+        self.faces: Dict[str, Tuple[object, pygame.Surface]] = {}     # the gauges as last drawn (_face)
         self.wheel_gauge = self.speed_gauge.move(g + round(16 * u), 0)
         # as tall as the menu's buttons and its list of keys (a fixed height cut the list off)
         pw = round(560 * u)
@@ -301,9 +307,8 @@ def _draw_camera(screen: pygame.Surface, session: Session) -> None:
     frame = session.last.frame
     big = cv2.resize(frame, screen.get_size(), interpolation=cv2.INTER_LINEAR)
     w, h = screen.get_size()
-    big = draw_center(big, session.last.result, scale=(w / frame.shape[1], h / frame.shape[0]))
-    rgb = cv2.cvtColor(big, cv2.COLOR_BGR2RGB)
-    screen.blit(pygame.image.frombuffer(rgb, screen.get_size(), "RGB"), (0, 0))   # no copy: drawn now
+    big = draw_on(big, session.last.result, scale=(w / frame.shape[1], h / frame.shape[0]))
+    screen.blit(pygame.image.frombuffer(big, screen.get_size(), "BGR"), (0, 0))   # no copy: drawn now
 
 
 def _top_texts(session, hold: Optional[StateHold] = None) -> List[str]:
@@ -447,6 +452,13 @@ def _smooth(rect: pygame.Rect, draw: Callable[[pygame.Surface, float], None], u:
     return pygame.transform.smoothscale(big, rect.size)
 
 
+def _face(layout: Layout, name: str, looks, rect: pygame.Rect, draw: Callable[[pygame.Surface, float], None]) -> pygame.Surface:
+    """A gauge's face (_smooth), drawn again only when it looks different: it takes 2 ms in a big window."""
+    if name not in layout.faces or layout.faces[name][0] != looks:
+        layout.faces[name] = (looks, _smooth(rect, draw, layout.u))
+    return layout.faces[name][1]
+
+
 def _draw_gauges(screen: pygame.Surface, session: Session, layout: Layout) -> pygame.Rect:
     """The speed gauge and the steering wheel; returns the rect of the wheel's caption."""
     u = layout.u
@@ -456,17 +468,17 @@ def _draw_gauges(screen: pygame.Surface, session: Session, layout: Layout) -> py
     # speed: an arc over 270 degrees, filled from the lower left, red when reversing
     g = layout.speed_gauge
     end = gauge_end(speed, session.params.speed_max, getattr(session, "speed_lock", None))
+    frac = round(min(1.0, abs(speed) / end), 3)
 
     def speed_face(surf: pygame.Surface, k: float) -> None:
         c = (g.w * k / 2, g.h * k / 2)
         pygame.draw.circle(surf, PANEL, c, r * k)
         ro, ri = (r - 8 * u) * k, (r - 17 * u) * k      # near the rim: room for the cm/s line
         _band(surf, c, ro, ri, 225, -45, PANEL_2)
-        frac = min(1.0, abs(speed) / end)
         if frac > 0:
             _band(surf, c, ro, ri, 225, 225 - 270 * frac, CURB if speed < 0 else LANE)
 
-    screen.blit(_smooth(g, speed_face, u), g)
+    screen.blit(_face(layout, "speed", (frac, speed < 0), g, speed_face), g)
     value = f"R {round(-speed)}%" if speed < 0 else f"{round(speed)}%"
     label = layout.value.render(value, True, WHITE)
     screen.blit(label, label.get_rect(center=(g.centerx, g.centery - round(4 * u))))
@@ -477,7 +489,7 @@ def _draw_gauges(screen: pygame.Surface, session: Session, layout: Layout) -> py
 
     # steering wheel, turned like the front wheels, raised so the caption fits under it
     g = layout.wheel_gauge
-    angle = math.radians((wheel - 50) / 50 * 90)
+    angle = math.radians(round((wheel - 50) / 50 * 90))
     rw, ring, lift = r * 0.5, 7 * u, 12 * u
 
     def wheel_face(surf: pygame.Surface, k: float) -> None:
@@ -496,7 +508,7 @@ def _draw_gauges(screen: pygame.Surface, session: Session, layout: Layout) -> py
         pygame.draw.circle(surf, WHITE, rot(0, 0), ring * k)
         pygame.draw.circle(surf, CURB, rot(0, -rw), 5.5 * u * k)
 
-    screen.blit(_smooth(g, wheel_face, u), g)
+    screen.blit(_face(layout, "wheel", angle, g, wheel_face), g)
     cap = layout.caption.render(f"WHEEL {round(wheel)}%", True, MUTED)
     rect = cap.get_rect(center=(g.centerx, g.centery + round(45 * u)))
     screen.blit(cap, rect)
@@ -576,10 +588,12 @@ def render(screen: pygame.Surface, session: Session, layout: Layout) -> None:
 _speed_typing = SpeedTyping()
 
 
-def _race_frame(screen: pygame.Surface, session, layout: Layout, events, stage: pygame.Rect, dt: float) -> None:
+def _race_frame(screen: pygame.Surface, session, layout: Layout, events, stage: pygame.Rect, dt: float,
+                may_skip: bool = False) -> bool:
     """One frame of the race: the events become session actions, then a tick and a draw.
     The race fills stage (16:9) and the rest of the window is plain bars; clicks and
-    the mouse are moved into the stage's own coordinates."""
+    the mouse are moved into the stage's own coordinates. may_skip: nothing is drawn when the
+    car's camera already has a newer frame. Returns whether it was drawn."""
     for event in events:
         action = None
         if event.type == pygame.QUIT:
@@ -602,9 +616,12 @@ def _race_frame(screen: pygame.Surface, session, layout: Layout, events, stage: 
     mouse = pygame.mouse.get_pos() if pygame.mouse.get_focused() else None
     inside = mouse is not None and stage.collidepoint(mouse)
     layout.update_hover(session, (mouse[0] - stage.left, mouse[1] - stage.top) if inside else None, dt)
+    if may_skip and session.frame_waiting:
+        return False
     if stage.size != screen.get_size():
         screen.fill(ASPHALT)
     render(screen.subsurface(stage), session, layout)
+    return True
 
 
 def _open_window(size: Optional[Tuple[int, int]]) -> Tuple[pygame.Surface, Tuple[int, int]]:
@@ -641,13 +658,14 @@ def run_window(session: Session, size: Optional[Tuple[int, int]] = None, max_fra
     """Open the window and run the session in real time until Quit (or max_frames).
     No track screen: this is the window of the real car (--car). A session with wait_frame
     (the car's) is driven on as soon as a frame arrives: a loop on a clock left each frame
-    waiting for its next tick."""
+    waiting for its next tick. While the driver drives, the next frame also goes before the
+    drawing (DRAW_MAX_GAP_S)."""
     try:
         screen, minimum = _open_window(size)
         stage = stage_rect(screen.get_size())
         layout = Layout(stage.size)
         clock = pygame.time.Clock()
-        frames = 0
+        frames, drawn = 0, -math.inf
         while not session.quit and (max_frames is None or frames < max_frames):
             events = pygame.event.get()
             for event in events:
@@ -655,8 +673,11 @@ def run_window(session: Session, size: Optional[Tuple[int, int]] = None, max_fra
                 if new is not None and stage_rect(new.get_size()) != stage:
                     screen, stage = new, stage_rect(new.get_size())
                     layout = Layout(stage.size)
-            _race_frame(screen, session, layout, events, stage, clock.get_time() / 1000)
-            pygame.display.flip()
+            may_skip = (hasattr(session, "wait_frame") and session.driver_drives
+                        and time.monotonic() - drawn < DRAW_MAX_GAP_S)
+            if _race_frame(screen, session, layout, events, stage, clock.get_time() / 1000, may_skip):
+                pygame.display.flip()
+                drawn = time.monotonic()
             if hasattr(session, "wait_frame"):
                 session.wait_frame(1.0 / session.fps)
                 clock.tick()                         # only measures the time

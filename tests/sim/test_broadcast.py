@@ -73,6 +73,30 @@ def test_window_runs_a_car_session_and_closes_the_link():
     assert link.closed and s.last is not None
 
 
+@pytest.mark.parametrize("mode, waiting, gap_s, draws", [
+    ("auto", True, 1e9, 1), ("auto", True, 0.0, 10), ("auto", False, 1e9, 10),
+    ("manual", True, 1e9, 10)])                      # driving by hand needs the picture
+def test_the_next_camera_frame_goes_before_the_drawing(monkeypatch, mode, waiting, gap_s, draws):
+    # at 2560x1440 the drawing takes 20 ms and the driver 35, and the camera sends a frame every 40: drawn
+    # each time, the car drove on 18 frames a second of the camera's 25, each 54 ms old when its command went
+    from sim import broadcast
+    s, cam, link, now = setup()
+    s.mode = mode
+    feed(cam, now, 0)
+    frame, count = cam.frame, [0]
+
+    def latest():
+        count[0] += 1                                # at every look a newer one
+        return replace(frame, index=count[0]) if waiting else frame
+
+    cam.latest = latest
+    seen = []
+    monkeypatch.setattr(broadcast, "render", lambda *a, **k: seen.append(1))
+    monkeypatch.setattr(broadcast, "DRAW_MAX_GAP_S", gap_s)
+    run_window(s, size=(960, 540), max_frames=10)
+    assert len(seen) == draws
+
+
 def test_window_closes_the_link_when_a_tick_raises():
     s, cam, link, now = setup()
     feed(cam, now, 0)
@@ -135,13 +159,13 @@ def test_camera_line_is_drawn_at_window_size(monkeypatch):
     for _ in range(5):
         s.tick(Held())
     seen = []
-    real = broadcast.draw_center
+    real = broadcast.draw_on
 
     def spy(frame, result, scale=1.0):
         seen.append((frame.shape[:2], scale))
         return real(frame, result, scale=scale)
 
-    monkeypatch.setattr(broadcast, "draw_center", spy)
+    monkeypatch.setattr(broadcast, "draw_on", spy)
     render(pygame.Surface((2560, 1440)), s, Layout((2560, 1440)))
     assert seen == [((1440, 2560), (4.0, 4.0))]
 
@@ -301,13 +325,13 @@ def test_camera_line_follows_a_frame_that_is_not_16_9(monkeypatch):
         s.tick(Held())
     s.last = replace(s.last, frame=np.zeros((480, 640, 3), np.uint8))    # a 4:3 camera
     seen = []
-    real = broadcast.draw_center
+    real = broadcast.draw_on
 
     def spy(frame, result, scale=1.0):
         seen.append(scale)
         return real(frame, result, scale=scale)
 
-    monkeypatch.setattr(broadcast, "draw_center", spy)
+    monkeypatch.setattr(broadcast, "draw_on", spy)
     render(pygame.Surface((1280, 720)), s, Layout((1280, 720)))
     assert seen == [(2.0, 1.5)]
 

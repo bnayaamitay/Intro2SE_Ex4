@@ -135,6 +135,12 @@ class CarSession:
     def _held_still(self) -> bool:
         return self.paused or self.menu_open or self.no_video or self._calibration is not None
 
+    @property
+    def frame_waiting(self) -> bool:
+        """The camera has a newer frame than the last one the driver saw."""
+        frame = self.camera.latest()
+        return frame is not None and frame.index != self._seen
+
     # --- one window frame -----------------------------------------------------------
 
     def wait_frame(self, seconds: float) -> bool:

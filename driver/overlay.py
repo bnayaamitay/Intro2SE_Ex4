@@ -76,12 +76,16 @@ def draw_road(out: np.ndarray, view: RoadView, scale=1.0) -> None:
 
 def draw_center(frame: np.ndarray, result: DriveResult,
                 scale: Union[float, Tuple[float, float]] = 1.0) -> np.ndarray:
-    """A copy of the frame with the road the driver believes in (when it gives one), the lane
+    """A copy of the frame with what draw_on draws."""
+    return draw_on(frame.copy(), result, scale)
+
+
+def draw_on(out: np.ndarray, result: DriveResult, scale: Union[float, Tuple[float, float]] = 1.0) -> np.ndarray:
+    """Draws on the picture itself: the road the driver believes in (when it gives one), the lane
     center (yellow), the point the driver steers toward (a red dot in a white ring) and the
-    far point that shows a turn ahead (a blue dot). scale is the frame's size over the size of the
+    far point that shows a turn ahead (a blue dot). scale is the picture's size over the size of the
     frame the driver saw, one number or (x, y) (the window scales the camera up first,
     then draws sharp lines)."""
-    out = frame.copy()
     h = out.shape[0]
     scale = np.broadcast_to(np.asarray(scale, float), (2,))
     if result.road is not None:
