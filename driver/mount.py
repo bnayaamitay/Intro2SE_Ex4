@@ -34,6 +34,9 @@ MIN_LINE_ROWS = 40.0        # a line counts when its points span this many rows
 STILL_PX = 3.0              # the vanishing point stays this close to its median...
 STILL_SHARE = 0.8           # ...in this share of the frames
 MAX_PITCH_DEG = 3.0         # farther than this from the measured mount: refused
+MAX_ROWS_OFF = 5.0          # farther than this from the car's usual horizon (usual_row): refused. Where the road narrows
+                            # ahead its lines meet too low, as with a camera that points higher: C gave 197.5-201.2
+                            # on the second white board (2026-12-24), and a line 15 cm ahead seemed 18 cm away
 MAX_YAW_DEG = 6.0           # the real camera looks ~3.3 deg to the left on its magnet (2026-12-15)
 WIDTH_CM = (9.0, 15.0)      # the road's width after calibration, at WIDTH_AT_CM ahead
 WIDTH_AT_CM = 15.0
@@ -132,8 +135,10 @@ class MountCalibration:
     the frames' own (add and done take the same clock)."""
 
     def __init__(self, birdseye: BirdsEye, params: Params, lens: Optional[Lens] = None,
-                 mount: Mount = Mount(), seconds: float = 1.0, start: Optional[float] = None):
+                 mount: Mount = Mount(), seconds: float = 1.0, start: Optional[float] = None,
+                 usual_row: Optional[float] = None):
         self.birdseye, self.params, self.lens, self.mount = birdseye, params, lens, mount
+        self.usual_row = usual_row
         self.seconds = seconds
         self._t0: Optional[float] = start
         self._frames = 0
@@ -176,6 +181,9 @@ class MountCalibration:
         if abs(pitch) > MAX_PITCH_DEG:
             return self._refuse(f"pitch {pitch:+.1f} deg: more than {MAX_PITCH_DEG:.0f} degrees from the "
                                 "measured mount")
+        if self.usual_row is not None and abs(new.horizon_row - self.usual_row) > MAX_ROWS_OFF:
+            return self._refuse(f"horizon {new.horizon_row - self.usual_row:+.0f} rows from its usual place: the road "
+                                "narrows or bends here, use a long straight")
         if abs(new.yaw_deg) > MAX_YAW_DEG:
             return self._refuse(f"yaw {new.yaw_deg:+.1f} deg: more than {MAX_YAW_DEG:.0f} degrees to the side")
         check = self._check_road(new)

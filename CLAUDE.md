@@ -75,7 +75,8 @@ data), plus `ran(cmd)` (the command that really ran), `forget_motion(cmd)` and
 - The lens is `core/lens.py`, with the measurements in `core/camera_lens.json`. Its distortion is
   folded into the BEV maps.
 - Key C in the car window runs `driver/mount.py`: it measures the horizon row and the yaw from the
-  vanishing point of a straight road. The lean it cannot see: that is a constant
+  vanishing point of a straight road, and refuses one far from the camera's usual horizon
+  (`car_specs.CAMERA_HORIZON_ROW`): a road that narrows ahead gives a wrong one. The lean it cannot see: that is a constant
   (`car_specs.CAMERA_ROLL_DEG`), and recordings from before 2026-12-24 replay without it, as driven.
 - A recording keeps its camera in `output/car_X_camera.json`, so replays and
   `tools/speed_from_video.py` see the recording as the car did.

@@ -61,7 +61,7 @@ class CarStep:
     result: DriveResult
 
 
-UNMEASURED = Mount(roll_deg=car_specs.CAMERA_ROLL_DEG)     # the car's camera before key C
+UNMEASURED = Mount(horizon_row=car_specs.CAMERA_HORIZON_ROW, roll_deg=car_specs.CAMERA_ROLL_DEG)     # the car's camera before key C
 
 
 class CarSession:
@@ -260,7 +260,8 @@ class CarSession:
         elif self._calibration is None:
             # frames arriving within the camera's delay were taken before the key
             self._calibration = MountCalibration(self.driver.birdseye, self.params, self.lens, self.mount,
-                                                 start=self.clock + car_specs.CAMERA_DELAY_S)
+                                                 start=self.clock + car_specs.CAMERA_DELAY_S,
+                                                 usual_row=car_specs.CAMERA_HORIZON_ROW)
             self.show("Calibrating: keep the car still", seconds=1.5)
 
     def _calibrate_step(self, step: Optional[CarStep]) -> None:

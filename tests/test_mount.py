@@ -98,6 +98,17 @@ def test_a_mount_beyond_3_degrees_is_refused():
     assert r.mount == Mount()
 
 
+@pytest.mark.parametrize("row, ok", [(195.0, True), (201.0, False)])
+def test_a_horizon_far_from_the_cameras_usual_row_is_refused(row, ok):
+    """A road that narrows ahead looks like a camera that points higher. On the second white board C gave 197.5, 200.3 and
+    201.2, on 52 other drives 187-196: a line 15 cm ahead then seems to be 18 cm ahead."""
+    be = BirdsEye(P, P.calibration("car"))
+    cal = MountCalibration(be, P, usual_row=192.5)
+    for k in range(25):
+        cal.add(road_points(road_frame(Mount(horizon_row=row)), be, P), k * 0.05)
+    assert cal.result().ok == ok
+
+
 def test_a_moving_vanishing_point_is_refused():
     frames = [road_frame(Mount(horizon_row=h)) for h in (199.0, 207.0)] * 10
     r = measure(frames)

@@ -18,6 +18,8 @@ CAMERA_HEIGHT_CM = 3.0          # floor to the center of the lens (ruler), with 
 LENS_CAMERA_HEIGHT_CM = 3.1     # ... with the measured lens (core/camera_lens.json): a ruler lying
                                 # ahead on the floor (output/calibration), corrected by the lens, 3.11 cm;
                                 # a photo of the car beside a standing ruler, 3.1-3.15 cm (2026-12-16)
+CAMERA_HORIZON_ROW = 192.5      # the horizon in the 640x360 picture: the median of what key C gave on 52 drives
+                                # (2026-12-16 to 24; 187-196, on one board with a narrowing road up to 201)
 CAMERA_ROLL_DEG = 1.3           # the camera leans to the left in its housing. In its picture the room's
                                 # upright edges (doors, cupboards, table legs) lean to the right: 1.3 deg, the
                                 # median of 59 drives (2026-12-16 to 24; nearly all within 0.7-2.0). Laid on the

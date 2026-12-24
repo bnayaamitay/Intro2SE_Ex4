@@ -77,6 +77,11 @@ FAR_VOTE_S = 0.5
 WAIT_MATCH_CM = 3.0
 # The road's width while the lane has not measured it (the four boards: 9-14.5 cm)
 ROAD_CM = 12.0
+# The path's right bend is the near line's corner when a lock begun now ends at most so far before it (cm; a line at
+# 17 cm: about 3). In run 20261224_180318 the path bent to the right 30 cm beyond a left corner, and the car locked right
+RIGHT_NEAR_CM = 12.0
+# ...and only when fewer frames than this read the line as a left one (in the last corner_side_keep_s)
+SIDE_SURE = 3
 # A turning car is stuck when so many degrees take it longer than at corner_stuck_deg_s (3 s at 5 deg/s)
 STUCK_DEG = 15.0
 # A lock begun by the path (path_lock) begins before the line across is near, the old road still straight
@@ -662,7 +667,10 @@ class Controller:
                 d = lane.far_side_cm
                 if abs(d) >= p.far_bend_full_cm and (1 if d > 0 else -1) == -self.corner_side:
                     self._next_side, self._next_side_t = -self.corner_side, t
-            line_far = lane.corner_cm is None or 0 < p.corner_done_line_cm < lane.corner_cm
+            # (a line ahead this early in the turn is the corner's own, however far: the old road still lies straight
+            # ahead. Run 20261224_182022: a left lock begun 18 cm before its line was dropped after 14 deg, four times)
+            early = self._by_angle() and self._turned < PATH_TURN_MIN_DEG
+            line_far = lane.corner_cm is None or (0 < p.corner_done_line_cm < lane.corner_cm and not early)
             if lane.corner_cm is not None or lane.confidence == Confidence.LOST:
                 self._across_t = t                     # (a view that shows nothing does not say that nothing is there)
             out = -self._done_out(held, lane.confidence)
@@ -725,17 +733,18 @@ class Controller:
         right = (lane.uturn_side > 0 or (self._seen_side > 0 and lately(self._seen_side_t))
                  or (self._far_side > 0 and lately(self._far_side_t)))
         return (self._plan.ready(p.path_lock_left_cm) and not right and not self._resting(-1, t)
-                and not self._before_the_tip(lane))
+                and (self._tip_short_cm(lane) or 0.0) <= 0)
 
-    def _before_the_tip(self, lane: LaneEstimate) -> bool:
-        """A left lock begun now would cut through the island: the car's circle ends too far before its tip, whatever
-        the path says. On the second white board (2026-12-24, 17:39 and 17:40) single frames' paths cut in front of
-        the island, and two locks began with its tip 16-18 cm ahead."""
+    def _tip_short_cm(self, lane: LaneEstimate) -> Optional[float]:
+        """How far the car must drive on before its left circle no longer cuts through the island (below 0: it is past
+        that). None: no island's tip to the left was seen. The path is not enough: on the second white board
+        (2026-12-24, 17:39 and 17:40) it cut in front of the island in single frames, and two locks began with the tip
+        16-18 cm ahead."""
         if self._left_tip_cm is None:
-            return False
+            return None
         lag_cm = STEER_LAG_S * max(0.0, travel_cm_s(self.last, self.p))
         road_cm = lane.road_width_cm if lane.road_width_cm is not None else ROAD_CM
-        return tip_lock_end(self._left_tip_cm, road_cm, -1, lag_cm, self.p) < self.p.path_lock_left_cm
+        return self.p.path_lock_left_cm - tip_lock_end(self._left_tip_cm, road_cm, -1, lag_cm, self.p)
 
     def _forget_plans(self) -> None:
         """Where a lock would end, and the lines across seen so far, are known no more: a lock has begun, or the
@@ -751,19 +760,29 @@ class Controller:
         A round corner's line across has hardly a side: simulated on real_board2, one frame of the last second
         read left before the first right corner, and the car locked left. (Not the other way round: a left corner
         may come from the path alone, and once that followed the floor beside the board.)"""
-        return self.p.path_wait and self._ends[1].end_cm is not None and self._ends[-1].end_cm is None
+        right = self._ends[1].end_cm
+        left_read = sum(side < 0 for _, side in self._side_votes)
+        return (self.p.path_wait and right is not None and right > -RIGHT_NEAR_CM and self._ends[-1].end_cm is None
+                and left_read < SIDE_SURE)
 
-    def _short_cm(self, side: int) -> Optional[float]:
+    def _short_cm(self, side: int, lane: LaneEstimate) -> Optional[float]:
         """With path_wait: how far the car must drive on before a lock to side ends where it should (below 0:
-        it is past that). None: the path does not show the corner."""
+        it is past that). None: nothing says so. For a right corner that is the path's word. A left corner's line at
+        corner_turn_left_cm is where the wider left circle needs it, so there only an island in the way holds the
+        lock back. (The path's word did too: on the second white board, driven the other way round, until the line
+        was 7-13 cm ahead, off the board four times in a row; runs 20261224_180222 and _180318.)"""
+        if not self.p.path_wait:
+            return None
+        if side < 0:
+            return self._tip_short_cm(lane)
         end = self._ends[side].end_cm
-        return self.p.path_wait_cm - end if self.p.path_wait and end is not None else None
+        return self.p.path_wait_cm - end if end is not None else None
 
     def _must_wait(self, lane: LaneEstimate, side: int, uturn: bool) -> bool:
         """A line across came within a corner's distance: True when the car drives on first, to a U-turn's own
         distance (uturn_turn_cm), and with path_wait until the lock ends where it should (_waited)."""
         p = self.p
-        short = self._short_cm(side)
+        short = self._short_cm(side, lane)
         by_line = uturn and p.uturn_turn_cm > 0
         line_cm = lane.corner_cm - p.uturn_turn_cm if by_line else 0.0
         if lane.corner_cm <= p.path_wait_line_cm:
@@ -787,7 +806,7 @@ class Controller:
         self._wait_line_cm -= driven
         if lane.corner_cm is not None and abs(lane.corner_cm - self._wait_line_cm) <= WAIT_MATCH_CM:
             self._wait_line_cm = (self._wait_line_cm + lane.corner_cm) / 2
-        short = self._short_cm(self._wait_side)
+        short = self._short_cm(self._wait_side, lane)
         if self._wait_line:
             self._wait_cm = self._wait_line_cm - p.uturn_turn_cm
             if self._wait_cm > 0:

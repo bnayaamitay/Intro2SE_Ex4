@@ -377,6 +377,26 @@ around it half a road beyond it, and by that too the car's circle must end at -2
 camera). In the two drives it would have ended at -13 and -14.5. The day's other 17 left locks had no tip in view, or
 one right beside the car. The tip's place goes on with the car's motion when it is lost from view.
 
+**The other way round** (runs `20261224_180222` and `_180318`). Driven in the opposite direction the board has four left
+corners, and the car passed all of them but one: at the end of the long straight it left the board four times out of
+four. Three causes, all found by replaying the four tries with a little noise in the picture, eight times each:
+
+- `path_wait` held the left lock back too, until the line was 7-13 cm ahead. The car's left circle is wider than the
+  right one (radius 16.4 cm against 11.8) and needs the whole 18 cm at which the line begins the lock. A left lock now
+  waits only for an island's tip. The path's word was late as well: the car still rolled at 10-13 cm/s after the
+  straight, more than twice what its command says.
+- One of the four locks was to the right. The path bent to the right 30 cm beyond the corner, and the rule that the path
+  names the side when a round corner's line has none took that for the corner. It now asks for a bend that near, and for
+  a line that hardly any frame read as a left one.
+- Key C gave a horizon 5-9 rows too low on this board, three times out of seven: its road narrows ahead, so its lines meet
+  too low. A line 15 cm ahead then seems to be 18 cm ahead. C now refuses a horizon more than 5 rows from the camera's
+  usual one (192.5, the median of 52 drives), and without C the car starts from that one, not from 199.
+
+With this the lock begins to the left with the line 16.5-18 cm ahead in all 32 replays. The next drive
+(`20261224_182022`) was three laps in a row, 77-86 s each. In the fourth the car left the road at the wide left bend:
+there the lock had been dropped after 14 degrees in every lap, because the old road still lay straight ahead, and it
+began a second time, once to the right. A lock is now not over before 45 degrees while a line lies across the road.
+
 **What stays.** The board's bend around its island has a radius of 13 cm, and the car's left circle 16.3. However
 the lock begins, the wheels touch the outer line on the bend's second leg, by about 1 cm. In `_145347` the car
 hardly moved in that bend: 31 degrees in 5.6 s at full left lock and 6 %. That is not a matter of rules; the

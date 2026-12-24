@@ -137,17 +137,35 @@ def drive_up(p, side, line_cm, end_cm, see=lambda k, line, end: (line, end), fra
     return None
 
 
-@pytest.mark.parametrize("side", [-1, 1])
 @pytest.mark.parametrize("end_at_17, line_cm", [
     (0.5, 17.0),            # on the road's middle already: at once, as before
     (-4.5, 15.0),           # the mats' right corners (-3.0 to -4.6): 2 cm later
     (-8.9, 12.0)])          # the white board's first one: until the line is 12 cm ahead, whatever the path says
-def test_a_lock_waits_until_it_ends_at_the_middle(side, end_at_17, line_cm):
-    p = dataclasses.replace(WAIT, corner_turn_left_cm=17.0, path_lock=False)
-    line, end = drive_up(p, side, 22.0, end_at_17 - 5.0)
+def test_a_right_lock_waits_until_it_ends_at_the_middle(end_at_17, line_cm):
+    line, end = drive_up(WAIT, 1, 22.0, end_at_17 - 5.0)
     assert line == pytest.approx(line_cm, abs=0.35)
-    before, _ = drive_up(dataclasses.replace(p, path_wait=False), side, 22.0, end_at_17 - 5.0)
+    before, _ = drive_up(dataclasses.replace(WAIT, path_wait=False), 1, 22.0, end_at_17 - 5.0)
     assert before == pytest.approx(17.0, abs=0.35)
+
+
+@pytest.mark.parametrize("end_at_18", [-3.0, -9.0])
+def test_a_left_lock_does_not_wait(end_at_18):
+    """The car's left circle needs the 18 cm (16.4 cm radius, the right one's 11.8). On the second white board, driven the
+    other way round, the wait held the lock back until the line was 7-13 cm ahead, and the car left the board at the same
+    corner four times in a row (runs 20261224_180222 and _180318)."""
+    line, _ = drive_up(WAIT, -1, 22.0, end_at_18 - 4.0)
+    assert line == pytest.approx(18.0, abs=0.35)
+
+
+@pytest.mark.parametrize("right_end, left_frames", [(-28.0, 1), (-8.0, 6)])
+def test_a_path_to_the_right_does_not_make_a_left_corner_a_right_one(right_end, left_frames):
+    """There the path bent to the right 30 cm beyond the corner, and one of the four locks was a right one. So it must be
+    the near corner that it shows, and a line that several frames read as a left one is one."""
+    c = Controller(dataclasses.replace(WAIT, corner_side_votes=True))
+    seen = dataclasses.replace(lane(p=WAIT), corner_cm=20.0, right_lock_end_cm=right_end)
+    left = dataclasses.replace(seen, corner_side=-1)
+    run(c, [seen] * (7 - left_frames) + [left] * (left_frames - 1) + [dataclasses.replace(left, corner_cm=17.0)])
+    assert c.corner_side == -1
 
 
 def test_a_corner_the_path_does_not_show_locks_at_the_lines_distance():
@@ -291,6 +309,22 @@ def test_the_lines_from_before_a_turn_do_not_count_after_it():
     line = dataclasses.replace(lane(p=WAIT), corner_cm=10.0, corner_side=1)
     run(c, [line] * 4)
     assert c.corner_side == 1 and not any(c._line_seen)
+
+
+@pytest.mark.parametrize("line_cm, turned, over", [
+    (17.5, 14.0, False),        # the corner's own line is still ahead
+    (None, 14.0, True),         # nothing lies across the road: there was no corner
+    (17.5, 60.0, True)])        # far enough round: that is the next road's line
+def test_a_lock_is_not_over_while_its_line_is_still_ahead(line_cm, turned, over):
+    """The second white board, run 20261224_182022: in all four laps the left lock begun with the line 18 cm ahead was
+    dropped after 14 deg, because the old road still lay straight ahead. The car locked again, once to the right."""
+    p = dataclasses.replace(ANGLE, corner_done_line_cm=16.0)
+    c = turn(p, tip=False)
+    n = int(2.0 / DT)
+    t = feed(c, LOST, turned / n, n)
+    assert c.corner_since is not None
+    feed(c, dataclasses.replace(lane(p=p), corner_cm=line_cm), 0.0, 10, t0=t)
+    assert (c.corner_since is None) == over
 
 
 # --- a slow turn is not a stuck car -------------------------------------------------------------

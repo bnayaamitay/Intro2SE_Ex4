@@ -264,7 +264,7 @@ def test_without_a_lens_the_session_drives_as_today():
     from driver.camera import Mount, car_calibration
     s, cam, link, now = setup()
     ref = Driver(Params(), "car")
-    ref.set_calibration(car_calibration(Mount(roll_deg=car_specs.CAMERA_ROLL_DEG)))
+    ref.set_calibration(car_calibration(Mount(horizon_row=car_specs.CAMERA_HORIZON_ROW, roll_deg=car_specs.CAMERA_ROLL_DEG)))
     np.testing.assert_allclose(s.driver.birdseye._map_x, ref.birdseye._map_x)
 
 
@@ -318,13 +318,13 @@ def test_c_calibrates_and_rebuilds_the_drivers_view():
     cam, link = FakeCamera(), FakeLink()
     s = CarSession(cam, link, clock=lambda: now[0])
     before = s.driver.birdseye
-    _calibrate(s, cam, now, road_frame(Mount(horizon_row=206.0)))
-    assert s.notice.startswith("Calibrated: pitch +")
-    assert abs(s.mount.horizon_row - 206.0) < 1.0
+    _calibrate(s, cam, now, road_frame(Mount(horizon_row=196.0)))
+    assert s.notice.startswith("Calibrated: pitch ")
+    assert abs(s.mount.horizon_row - 196.0) < 1.0
     assert s.driver.birdseye is not before
     assert all(c == Command.stop() for c in link.sent)
     s.handle(Action.RESTART)
-    assert abs(s.mount.horizon_row - 206.0) < 1.0          # a restart keeps the mount
+    assert abs(s.mount.horizon_row - 196.0) < 1.0          # a restart keeps the mount
 
 
 def test_the_window_knows_the_cameras_lean():
@@ -335,8 +335,8 @@ def test_the_window_knows_the_cameras_lean():
     now = [0.0]
     cam, link = FakeCamera(), FakeLink()
     s = CarSession(cam, link, clock=lambda: now[0])
-    assert s.mount == Mount(roll_deg=car_specs.CAMERA_ROLL_DEG)
-    _calibrate(s, cam, now, road_frame(Mount(horizon_row=206.0, roll_deg=car_specs.CAMERA_ROLL_DEG)))
+    assert s.mount == Mount(horizon_row=car_specs.CAMERA_HORIZON_ROW, roll_deg=car_specs.CAMERA_ROLL_DEG)
+    _calibrate(s, cam, now, road_frame(Mount(horizon_row=196.0, roll_deg=car_specs.CAMERA_ROLL_DEG)))
     assert s.notice.startswith("Calibrated") and s.mount.roll_deg == car_specs.CAMERA_ROLL_DEG
 
 
@@ -363,7 +363,7 @@ def test_auto_says_when_the_cameras_angle_was_not_measured():
     s.handle(Action.TOGGLE_MODE)
     assert s.mode == "auto" and s.notice.endswith("press C")
     s.handle(Action.EMERGENCY_STOP)
-    _calibrate(s, cam, now, road_frame(Mount(horizon_row=206.0)))
+    _calibrate(s, cam, now, road_frame(Mount(horizon_row=196.0)))
     now[0] += 10.0
     s.handle(Action.TOGGLE_MODE)
     assert s.mode == "auto" and s.notice is None
@@ -393,22 +393,23 @@ def test_a_recording_keeps_its_camera_next_to_it(tmp_path):
     s.tick(Held())
     path = next(tmp_path.glob("car_*_camera.json"))
     mount, lens = load_camera(path)
-    assert mount.horizon_row == 199.0 and lens is not None
+    from core import car_specs
+    assert mount.horizon_row == car_specs.CAMERA_HORIZON_ROW and lens is not None
     s2 = CarSession(cam, link, out_dir=str(tmp_path / "b"), record=True, clock=lambda: now[0])
     (tmp_path / "b").mkdir()
     feed(cam, now, 1, road_frame())
     s2.tick(Held())
     from driver.camera import Mount
-    _calibrate(s2, cam, now, road_frame(Mount(horizon_row=206.0)))
+    _calibrate(s2, cam, now, road_frame(Mount(horizon_row=196.0)))
     s2._stop_recording()
     mount, lens = load_camera(next((tmp_path / "b").glob("car_*_camera.json")))
-    assert abs(mount.horizon_row - 206.0) < 1.0 and lens is None
+    assert abs(mount.horizon_row - 196.0) < 1.0 and lens is None
 
 
 def _still_road(s, cam, now, until, start_index=100, dt=0.05):
     from tests.test_mount import road_frame
     from driver.camera import Mount
-    image, i = road_frame(Mount(horizon_row=206.0)), start_index
+    image, i = road_frame(Mount(horizon_row=196.0)), start_index
     while now[0] < until - 1e-9:
         now[0] += dt
         feed(cam, now, i, image)
