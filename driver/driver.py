@@ -16,13 +16,14 @@ import numpy as np
 
 from core.controls import FRAME_HEIGHT, FRAME_WIDTH, Command
 from driver.birdseye import BirdsEye
-from driver.controller import Controller
+from driver.controller import Controller, travel_cm_s
 from driver.lane import Confidence, LaneEstimate, LaneFinder, extend_to, far_point
 from driver.params import Calibration, Params
 from driver.road_view import RoadView
 from driver.simple.params import SimpleParams
 from driver.simple.path import cm_to_bev
 from driver.simple.perception import PathFinder
+from driver.turn_plan import STEER_LAG_S, lock_end
 
 
 @dataclass
@@ -109,6 +110,9 @@ class Driver:
         lane = self.lane_finder.find(bev, valid)
         if path is not None:
             lane = self._with_path(lane, path, t)
+            if self.params.path_lock and not self.controller.in_corner:
+                lag_cm = STEER_LAG_S * max(0.0, travel_cm_s(self.controller.last, self.params))
+                lane = replace(lane, left_lock_end_cm=lock_end(path, -1, lag_cm, self.params))
         tip = (self.path_finder.tips.active()
                if self.params.uturn_cue and self.path_finder is not None else None)
         if tip is not None:

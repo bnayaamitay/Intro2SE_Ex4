@@ -165,6 +165,14 @@ class Params:
                                       # At 17 cm the circle's inner side ran over the island's line: the real car's
                                       # middle passed 1.5 cm from its tip and 11 cm from the outer line (phone video
                                       # of the three clean laps, 2026-12-23)
+    path_lock: bool = False           # on/off: with along_path, a left corner's full lock also begins where the path
+                                      # says it ends path_lock_left_cm beside the road's center (driver/turn_plan.py):
+                                      # the line across alone was read late in 8 of 32 real left locks. Not a right
+                                      # corner's: there the path hooks at its far end (3-5 cm off, simulated)
+    path_lock_left_cm: float = -1.0   # ...+ = the corner's outer side. The clean laps' first left corners (2026-12-23)
+                                      # began their lock at -1.4 to -3.0 cm, the second ones at 0.0 to 0.3. The real
+                                      # car's file has -2.5: after the second one comes the right U-turn, which needs
+                                      # the car on that side (+-1.3 cm), and an error to this side is harmless
     corner_out_right_cm: float = 0.0  # a right corner's line across within corner_out_from_cm: aim this far to the
     corner_out_from_cm: float = 25.0  # ...road's left (outer) side, so the right full lock has room (a U-turn)
     corner_pre_right_wheel: float = 50.0  # ...and steer at most this far (wheel units) toward it: the full lock turns
