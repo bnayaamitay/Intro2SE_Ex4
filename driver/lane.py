@@ -57,6 +57,7 @@ class LaneEstimate:
     uturn_seen_cm: float = 0.0                # ...how far the car drove with it in view, not only remembered
     left_lock_end_cm: Optional[float] = None  # a full lock to the left begun now: where beside the road's center it
                                               # would end, + = the corner's outer side (driver/turn_plan.lock_end)
+    right_lock_end_cm: Optional[float] = None # ...and one to the right (with path_wait)
 
 
 def _lost(road_width_cm: Optional[float]) -> LaneEstimate:

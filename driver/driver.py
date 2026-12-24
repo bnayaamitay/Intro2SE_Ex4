@@ -24,7 +24,7 @@ from driver.road_view import RoadView
 from driver.simple.params import SimpleParams
 from driver.simple.path import cm_to_bev
 from driver.simple.perception import PathFinder
-from driver.turn_plan import STEER_LAG_S, lock_end
+from driver.turn_plan import RIGHT_TURN_DEG, STEER_LAG_S, lock_end, onto_middle
 
 
 @dataclass
@@ -118,8 +118,7 @@ class Driver:
         if path is not None:
             lane = self._with_path(lane, path, t)
             if self.params.path_lock and not self.controller.in_corner:
-                lag_cm = STEER_LAG_S * max(0.0, travel_cm_s(self.controller.last, self.params))
-                lane = replace(lane, left_lock_end_cm=lock_end(path, -1, lag_cm, self.params))
+                lane = self._with_lock_ends(lane, path)
         tip = (self.path_finder.tips.active()
                if self.params.uturn_cue and self.path_finder is not None else None)
         if tip is not None:
@@ -139,6 +138,23 @@ class Driver:
         return DriveResult(command, center, lane.center_offset, lane.confidence, bev, lane, target,
                            road, road_bev, far, self._cm_to_frame(tip.apex, w, h) if tip is not None else None,
                            self.controller.turned_deg)
+
+    def _with_lock_ends(self, lane: LaneEstimate, path) -> LaneEstimate:
+        """The lane with where a full lock begun now would end, by the path along the road. With path_wait
+        by the path moved onto the road's middle as the frame shows it, to the right only by that; and nothing
+        when the path runs beside the road that the lane sees well: simulated on real_board2, it followed the
+        floor's joints beside the board for 4 frames, and the car locked left on a straight."""
+        p = self.params
+        lag_cm = STEER_LAG_S * max(0.0, travel_cm_s(self.controller.last, p))
+        if not p.path_wait:
+            return replace(lane, left_lock_end_cm=lock_end(path, -1, lag_cm, p))
+        width = lane.road_width_cm or self.path_finder.width.value
+        if (lane.confidence >= Confidence.DASHES and lane.target_cm is not None
+                and abs(path.offset(np.array([lane.target_cm]))[0]) > width / 2):
+            return lane
+        middle = onto_middle(path, self.path_finder.last_points, width)
+        return replace(lane, left_lock_end_cm=lock_end(path if middle is None else middle, -1, lag_cm, p),
+                       right_lock_end_cm=lock_end(middle, 1, lag_cm, p, RIGHT_TURN_DEG))
 
     def _with_path(self, lane: LaneEstimate, path, t: float = 0.0) -> LaneEstimate:
         """The lane with what the path along the road knows better. Always the far point: the

@@ -83,7 +83,8 @@ class Params:
     mend_gap_cm: float = 0.0           # a line a lamp's glare broke is one line again: gaps up to this long, where the
                                        # line is still seen (lines.mend_lines; 0 = off; run 20261223_230502, #50)
     mat_color: bool = False            # on/off: a road with a color of its own (the pink mat): only lines with that
-                                       # color around them count, not the floor's (driver/mat.py; run 20261224_112719)
+                                       # color around them count, not the floor's (driver/mat.py; run 20261224_112719).
+                                       # One without (a white board) is told from the floor by its brightness
     surface_patch_frac: float = 0.25   # bottom part of the view used to measure the road color (large enough that
                                        # stripes under the car, like the start line, are not taken for the road)
 
@@ -166,6 +167,13 @@ class Params:
     corner_done_frames: int = 3       # that many frames in a row,
     corner_min_s: float = 1.0         # held at least this long...
     corner_max_s: float = 8.0         # ...and at most this long (the real car is slow)
+    corner_stuck_deg_s: float = 0.0   # ...unless the turn is measured (turn_by_angle) and faster than this on average (0
+                                      # = off): then its angle ends it. One throttle turns the car at 14-24 deg/s on the
+                                      # mats and at 8-10 on a white board, where 15 s ended both of a drive's long turns
+                                      # before their end (after 144 and 132 deg of 175, run 20261224_145116)
+    corner_line_frames: int = 1       # a lock by the line across needs one in so many of the last 4 frames: on a
+                                      # straight, both edges in view, a single frame showed one 6.8 cm ahead, to the
+                                      # left (the white board, run 20261224_145116, 109.4 s)
     corner_rest_s: float = 2.0        # no new corner turn this soon after one (it sees its own corner's lines)
     corner_rest_same_side: bool = False  # ...only to the same side (a corner the other way is a new one)
     corner_turn_left_cm: float = 0.0  # a left corner turns at this distance instead (its full lock is wider; 0 = corner_turn_cm)
@@ -177,11 +185,22 @@ class Params:
     path_lock: bool = False           # on/off: with along_path, a left corner's full lock also begins where the path
                                       # says it ends path_lock_left_cm beside the road's center (driver/turn_plan.py):
                                       # the line across alone was read late in 8 of 32 real left locks. Not a right
-                                      # corner's: there the path hooks at its far end (3-5 cm off, simulated)
+                                      # corner's: there the path lies up to 3 cm too far (see path_wait)
     path_lock_left_cm: float = -1.0   # ...+ = the corner's outer side. The clean laps' first left corners (2026-12-23)
                                       # began their lock at -1.4 to -3.0 cm, the second ones at 0.0 to 0.3. The real
                                       # car's file has -2.5: after the second one comes the right U-turn, which needs
                                       # the car on that side (+-1.3 cm), and an error to this side is harmless
+    path_wait: bool = False           # on/off: with path_lock, a corner whose line across is near enough still waits
+                                      # until the path, moved onto the road's middle, says that the lock ends
+                                      # path_wait_cm beside it. How far the line is says little where the outer line
+                                      # is rounded and the road narrow: on a white board the car locked at 17 cm as on
+                                      # the mats and came out 8.1 and 7.5 cm to the inner side, over the line (runs
+                                      # 20261224_145116 and _144307; predicted -8.9 and -9.2). On the pink mats the
+                                      # same locks came out at -1.2 to -4.6, predicted -3.0 to -3.8 (nine right
+                                      # corners of the same afternoon). The path also says right where the line's
+                                      # ends read left
+    path_wait_cm: float = -2.5        # ...+ = the corner's outer side
+    path_wait_line_cm: float = 12.0   # ...and with the line this near the lock begins whatever the path says
     corner_out_right_cm: float = 0.0  # a right corner's line across within corner_out_from_cm: aim this far to the
     corner_out_from_cm: float = 25.0  # ...road's left (outer) side, so the right full lock has room (a U-turn)
     corner_pre_right_wheel: float = 50.0  # ...and steer at most this far (wheel units) toward it: the full lock turns
@@ -396,7 +415,7 @@ _POSITIVE = {
     "wide_step_cm", "wide_return_cm", "steer_lookahead_max_cm",
     "dash_gap_cm", "dash_gap_piece_cm", "dash_chain_cm", "dash_chain_angle_deg", "one_edge_flip_rows", "corner_max_cm", "corner_max_angle_deg", "corner_side_toward_deg", "corner_turn_cm", "corner_side_keep_s",
     "corner_speed", "corner_slow_cm", "corner_done_deg", "corner_done_cm", "corner_done_frames", "corner_min_s", "corner_max_s", "corner_rest_s", "speed_max",
-    "corner_out_from_cm", "corner_done_confidence",
+    "corner_out_from_cm", "corner_done_confidence", "corner_line_frames", "path_wait_line_cm",
     "far_point_cm", "far_dir_cm", "far_bend_full_cm", "far_min_gap_cm", "path_max_turn_deg",
     "yaw_deg_px", "yaw_max_deg_s", "yaw_max_gap_s",
 }
@@ -410,7 +429,7 @@ _NON_NEGATIVE = {"turn_commit_wheel", "turn_commit_ramp", "march_min_tilt", "bac
                  "turn_fast_speed", "turn_fast_to_deg", "uturn_fast_to_deg",
                  "corner_done_one_edge_deg", "uturn_done_one_edge_deg", "corner_done_out_deg", "corner_max_deg",
                  "uturn_max_deg", "yaw_min_response", "corner_done_one_edge_right_deg", "corner_done_clear_s", "yaw_missing_max",
-                 "mend_gap_cm", "corner_side_max_cm", "uturn_keep_s"}
+                 "mend_gap_cm", "corner_side_max_cm", "uturn_keep_s", "corner_stuck_deg_s"}
 
 
 def _check(name: str, value, default):
