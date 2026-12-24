@@ -21,8 +21,8 @@ from sim import library
 from sim.library import TrackFileError
 from sim.track import load_track
 
-FIXED = (("Real mat", "real_mat"), ("Dark mat", "dark_mat"), ("White board", "white_board"), ("Oval", "oval"),
-         ("Wide oval", "wide_oval"))
+FIXED = (("Real mat", "real_mat"), ("Real mat 2", "real_mat2"), ("Real board", "real_board"), ("Dark mat", "dark_mat"),
+         ("White board", "white_board"), ("Oval", "oval"), ("Wide oval", "wide_oval"))
 RANDOM_KINDS = (("A0", "random"), ("Board", "board"), ("Long", "long"))
 COLUMNS = 4
 MAX_TITLE = 40

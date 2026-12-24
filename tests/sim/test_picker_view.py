@@ -103,8 +103,10 @@ def test_plus_card_loads_the_chosen_file(tmp_path, monkeypatch):
     src.mkdir()
     load_track("oval").to_json(src / "mine.json")
     p, layout = picker(tmp_path / "saved"), PickerLayout(SIZE)
-    script(monkeypatch, [[click(layout.card_rect(len(p.cards) - 1).center)]])
-    run_app(maker([]), p, size=SIZE, max_frames=2, ask_file=lambda: str(src / "mine.json"))
+    layout.scroll_by(10000, len(p.cards))                       # the card is in the last row: the wheel first
+    script(monkeypatch, [[pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=-100)],
+                         [click(layout.card_rect(len(p.cards) - 1).center)]])
+    run_app(maker([]), p, size=SIZE, max_frames=3, ask_file=lambda: str(src / "mine.json"))
     assert p.cards[p.selected].kind == "saved"
 
 

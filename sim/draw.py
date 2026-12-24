@@ -47,6 +47,8 @@ FLOORS = {"tiles": (182, 184, 186), "wood": (70, 110, 160), "dark_mat": (60, 50,
           "stone_tiles": (113, 121, 126)}    # the floor under the real mat, as the car's camera sees it: the
                                              # middle of its 18 drives of 2026-12-22 to 24...
 MAT_RANGE = ((115, 146), (97, 125), (159, 198))   # ...and the mat itself: the middle half of them (B, G, R)
+BOARD_WHITE = (190, 194, 193)       # the real white board, where that floor has 0.60-0.63 of its light (drive
+                                    # 20261224_122836). Its lines are still darker than ours: 0.04-0.06 of its light
 MAT_INK = (20, 20, 20)
 # The joints between the stone tiles, with the mat as the ruler (phone video of 2026-12-24): every 60 cm each
 # way, along the mat's sides, one of them at x = -14.3 and one at y = 2.3 cm on the sheet. In the car's view a
@@ -199,7 +201,7 @@ def _paper(pen: _Pen, track: Track, rng) -> None:
         paper = tuple(int(lo + light * (hi - lo)) for lo, hi in colors)
     else:
         tint = rng.uniform(-10, 4)
-        paper = tuple(int(v + tint) for v in (238, 240, 242))
+        paper = tuple(int(v + tint) for v in (BOARD_WHITE if track.surface == "mat" else (238, 240, 242)))
     pen.rect(0, 0, w, h, paper)
     pen.tex.sheet_bgr = paper
     for _ in range(int(rng.integers(1, 4))):               # faint creases
