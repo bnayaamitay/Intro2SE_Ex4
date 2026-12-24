@@ -29,7 +29,7 @@ from typing import List, Optional, Tuple
 import cv2
 import numpy as np
 
-from driver.lines import find_lines
+from driver.lines import blob_points, covariance, find_lines, nonzero, view_side
 from driver.params import Params
 from driver.simple.params import SimpleParams
 from driver.simple.path import Path, bev_to_cm
@@ -121,8 +121,7 @@ def _dash_mask(mask: np.ndarray, valid: np.ndarray, width_px: float, params: Par
     gap check), and not a broken line that was mended (its joints are in it)."""
     p = params
     out = np.zeros_like(mask)
-    side = valid & ~cv2.erode(valid.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
-    side[-3:] = False                                    # the bottom row of the view is not a side
+    side = view_side(valid)
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
     long_max = p.dash_max_len_frac * width_px
     for i in range(1, n):
@@ -130,15 +129,14 @@ def _dash_mask(mask: np.ndarray, valid: np.ndarray, width_px: float, params: Par
         if area < 4 or max(w, h) > 2 * long_max:
             continue
         blob = labels[y:y + h, x:x + w] == i
-        ys, xs = np.nonzero(blob)
-        pts = np.stack([xs + x, ys + y], axis=1).astype(np.float32)
+        pts = blob_points(blob, x, y)
         (_, _), (rw, rh), _ = cv2.minAreaRect(pts)
         long_side, short_side = max(rw, rh) + 1, min(rw, rh) + 1
         if not (p.dash_min_len_frac * width_px <= long_side <= long_max):
             continue
         if short_side > p.dash_max_thick_frac * width_px or long_side / short_side < p.dash_min_aspect:
             continue
-        evals, evecs = np.linalg.eigh(np.cov(pts.T))
+        evals, evecs = np.linalg.eigh(covariance(pts))
         axis = evecs[:, np.argmax(evals)]                # (dx, drow)
         mid = bev_to_cm(birdseye, pts.mean(axis=0, keepdims=True))
         road = np.array([-_guide_slopes(guide, mid)[0], 1.0])
@@ -154,19 +152,24 @@ def _dash_mask(mask: np.ndarray, valid: np.ndarray, width_px: float, params: Par
     return out
 
 
-def _long_lines(mask: np.ndarray, min_len_px: float, min_span_px: float) -> np.ndarray:
-    """Blobs that reach far enough forward to be an edge line, or that are longer than the
-    road is wide (the outer edge of a hairpin runs sideways): a label image, 0 elsewhere."""
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
-    keep = np.zeros(n, bool)
+def _pieces(mask: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """(label image, stats) of the mask's connected pieces."""
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    return labels, stats
+
+
+def _long_lines(stats: np.ndarray, min_len_px: float, min_span_px: float) -> np.ndarray:
+    """The labels of the pieces that reach far enough forward to be an edge line, or that are
+    longer than the road is wide (the outer edge of a hairpin runs sideways)."""
     h, w = stats[1:, cv2.CC_STAT_HEIGHT], stats[1:, cv2.CC_STAT_WIDTH]
-    keep[1:] = (h >= min_len_px) | (np.hypot(h, w) >= min_span_px)
-    return np.where(keep[labels], labels, 0)
+    return np.flatnonzero((h >= min_len_px) | (np.hypot(h, w) >= min_span_px)) + 1
 
 
-def _near_end_offset(line: np.ndarray, birdseye, guide: Optional[Path]) -> float:
-    """Lateral cm of an edge line's end nearest the car, from the guide there."""
-    ys, xs = np.nonzero(line)
+def _near_end_offset(line: np.ndarray, origin: Tuple[int, int], birdseye, guide: Optional[Path]) -> float:
+    """Lateral cm of an edge line's end nearest the car, from the guide there. line: a mask cut
+    from the BEV at origin (x, row)."""
+    ys, xs = nonzero(line)
+    xs, ys = xs + origin[0], ys + origin[1]
     near = ys >= ys.max() - NEAR_END_CM * birdseye.px_per_cm
     x, forward = bev_to_cm(birdseye, np.array([[xs[near].mean(), ys[near].mean()]]))[0]
     return float(_guide_offset(guide, np.array([[x, forward]]))[0])
@@ -177,28 +180,29 @@ def _cells(mask: np.ndarray, cell_px: float, origin: Tuple[int, int] = (0, 0)) -
     there (the main axis of the pixels in the 3 x 3 cells around it, (dx, drow), unit). Cells
     whose neighborhood is not line-like (a line's end) give no point. origin: where the mask's
     corner lies in the BEV (x, row), for a mask cut from it (the same cells, less work)."""
-    ys, xs = np.nonzero(mask)
+    ys, xs = nonzero(mask)
     if len(xs) == 0:
         return np.zeros((0, 2)), np.zeros((0, 2))
     ys, xs = ys + origin[1], xs + origin[0]
     gh, gw = int((mask.shape[0] + origin[1]) // cell_px) + 1, int((mask.shape[1] + origin[0]) // cell_px) + 1
     cy, cx = (ys // cell_px).astype(int), (xs // cell_px).astype(int)
     xs, ys = xs.astype(np.float64), ys.astype(np.float64)
-    grids = []
-    for values in (np.ones_like(xs), xs, ys, xs * xs, xs * ys, ys * ys):
-        g = np.zeros((gh, gw))
-        np.add.at(g, (cy, cx), values)
-        grids.append(g)
-    count = grids[0]
-    box = [cv2.filter2D(g, -1, np.ones((3, 3)), borderType=cv2.BORDER_CONSTANT) for g in grids]
-    rows, cols = np.nonzero(count)
-    n = count[rows, cols]
-    centers = np.stack([grids[1][rows, cols] / n, grids[2][rows, cols] / n], axis=1)
-    bn = box[0][rows, cols]
-    mx, my = box[1][rows, cols] / bn, box[2][rows, cols] / bn
-    sxx = box[3][rows, cols] / bn - mx * mx
-    sxy = box[4][rows, cols] / bn - mx * my
-    syy = box[5][rows, cols] / bn - my * my
+    # the sums in each cell and in the 3 x 3 around it (bincount and one filter for all six:
+    # ~3x faster than np.add.at and a filter each; whole numbers, so the same sums)
+    cell = cy * gw + cx
+    grids = np.stack([np.bincount(cell, values, gh * gw)
+                      for values in (np.ones_like(xs), xs, ys, xs * xs, xs * ys, ys * ys)],
+                     axis=1).reshape(gh, gw, 6)
+    box = cv2.filter2D(grids, -1, np.ones((3, 3)), borderType=cv2.BORDER_CONSTANT)
+    rows, cols = nonzero(grids[:, :, 0] != 0)
+    grids, box = grids[rows, cols].T, box[rows, cols].T   # (6, cells with pixels)
+    n = grids[0]
+    centers = np.stack([grids[1] / n, grids[2] / n], axis=1)
+    bn = box[0]
+    mx, my = box[1] / bn, box[2] / bn
+    sxx = box[3] / bn - mx * mx
+    sxy = box[4] / bn - mx * my
+    syy = box[5] / bn - my * my
     angle = 0.5 * np.arctan2(2 * sxy, sxx - syy)          # main axis of the 2 x 2 covariance
     axis = np.stack([np.cos(angle), np.sin(angle)], axis=1)
     # the end of a line is not longer than it is thick: no direction there
@@ -219,18 +223,22 @@ def _to_car(birdseye, centers_px: np.ndarray, axis_px: np.ndarray) -> Tuple[np.n
     return xy, t / np.linalg.norm(t, axis=1, keepdims=True)
 
 
-def _hops(near: np.ndarray, start: int) -> np.ndarray:
-    """Hops from start through the neighbor graph near (N x N bool); inf where unreached."""
-    dist = np.full(len(near), np.inf)
+def _hops(near: List[List[int]], start: int) -> np.ndarray:
+    """Hops from start through the neighbor graph near (each point's neighbors); inf where
+    unreached. Plain lists: a line is a long thin graph, ~10x faster than a matrix step a hop."""
+    dist = [math.inf] * len(near)
     dist[start] = 0
-    front = np.zeros(len(near), bool)
-    front[start] = True
-    k = 0
-    while front.any():
+    front, k = [start], 0
+    while front:
         k += 1
-        front = near[front].any(axis=0) & np.isinf(dist)
-        dist[front] = k
-    return dist
+        ahead = []
+        for i in front:
+            for j in near[i]:
+                if dist[j] == math.inf:
+                    dist[j] = k
+                    ahead.append(j)
+        front = ahead
+    return np.array(dist, float)
 
 
 def _rank_along(xy: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
@@ -240,8 +248,11 @@ def _rank_along(xy: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     be the middle of a line across the view, and a greedy chain skips points and comes back to
     them: both turned half a line around, review 2026-12-20)."""
     d2 = (xy[:, 0, None] - xy[None, :, 0]) ** 2 + (xy[:, 1, None] - xy[None, :, 1]) ** 2
-    near = d2 <= LINK_CM ** 2
-    np.fill_diagonal(near, False)
+    linked = d2 <= LINK_CM ** 2
+    np.fill_diagonal(linked, False)
+    near: List[List[int]] = [[] for _ in range(len(xy))]
+    for i, j in zip(*(a.tolist() for a in nonzero(linked))):
+        near[i].append(j)
     def far_end(start: int) -> Tuple[int, np.ndarray]:
         hops = _hops(near, start)
         top = np.flatnonzero(hops == np.max(np.where(np.isfinite(hops), hops, -1)))
@@ -281,6 +292,8 @@ def _orient_ranked(xy: np.ndarray, tangent: np.ndarray) -> Tuple[np.ndarray, np.
 def _tip(xy: np.ndarray, tangent: np.ndarray, guide: Optional[Path], width_cm: float) -> Optional[Tip]:
     """The line of these points (cm, tangents from _cells) as an island's tip, or None (see
     the TIP_ constants)."""
+    if xy[:, 1].max() > TIP_MAX_CM:                  # no tip's apex is that far: most edge lines
+        return None                                  # end here, before the costly ordering
     tangent, known, rank = _orient_ranked(xy, tangent)
     if known.sum() < TIP_MIN_LEN_FRAC * width_cm / CELL_CM:
         return None
@@ -306,13 +319,13 @@ def _tip(xy: np.ndarray, tangent: np.ndarray, guide: Optional[Path], width_cm: f
     return Tip(1 if float(np.median(off)) > 0 else -1, (float(apex[0]), float(apex[1])))
 
 
-def _tips(lines: np.ndarray, birdseye, guide: Optional[Path], width_cm: float) -> Tuple[Tip, ...]:
-    """The islands' tips among the lines of a mask (BEV px), each line tested whole: close to
-    the car a tip is a U too short to be an edge line (run 204554, 43.1 s). With none, each two
-    lines whose far ends nearly meet are tested as one (_joined)."""
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(lines.astype(np.uint8), connectivity=8)
+def _tips(labels: np.ndarray, stats: np.ndarray, birdseye, guide: Optional[Path],
+          width_cm: float) -> Tuple[Tip, ...]:
+    """The islands' tips among the lines of a mask (BEV px, given as its _pieces), each line
+    tested whole: close to the car a tip is a U too short to be an edge line (run 204554, 43.1 s).
+    With none, each two lines whose far ends nearly meet are tested as one (_joined)."""
     out, pieces = [], []
-    for i in range(1, n):
+    for i in range(1, len(stats)):
         x, y, w, h, _ = stats[i]
         if max(w, h) < TIP_MIN_LEN_FRAC * width_cm * birdseye.px_per_cm / 2:
             continue                                     # too small to hold that much line
@@ -429,11 +442,12 @@ def _piece_cm(mask: np.ndarray, centers_px: np.ndarray, birdseye) -> np.ndarray:
     length = np.hypot(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT]) / birdseye.px_per_cm
     length[0] = 0.0
     h, w = labels.shape
-    out = np.zeros(len(centers_px))
-    for i, (x, y) in enumerate(np.rint(centers_px).astype(int)):
-        window = labels[max(y - 1, 0):min(y + 2, h), max(x - 1, 0):min(x + 2, w)]
-        out[i] = length[window.max()] if window.size else 0.0
-    return out
+    # the highest label in the 3 x 3 window of each point, all windows at once (~0.3 ms less than
+    # one by one); at the picture's side the window's pixels outside repeat the ones inside
+    x, y = np.rint(centers_px).astype(int).T
+    d = np.arange(-1, 2)
+    rows, cols = np.clip(y[:, None] + d, 0, h - 1), np.clip(x[:, None] + d, 0, w - 1)
+    return length[labels[rows[:, :, None], cols[:, None, :]].max(axis=(1, 2))]
 
 
 def _drop_areas(mask: np.ndarray, px_per_cm: float) -> np.ndarray:
@@ -461,17 +475,19 @@ def find_points(bev: np.ndarray, valid: np.ndarray, params: Params, sp: SimplePa
     dashes = _dash_mask(mask, valid, width_px, params, birdseye, guide, any_angle=turning,
                         any_from_cm=any_from, joints=joints)
     lines = mask & ~dashes
-    tips = _tips(lines, birdseye, guide, sp.road_width_cm) if params.uturn_cue else ()
-    edges = _long_lines(lines, params.edge_min_len_frac * width_px,
+    labels, stats = _pieces(lines)                     # once, for the tips and for the edges
+    tips = _tips(labels, stats, birdseye, guide, sp.road_width_cm) if params.uturn_cue else ()
+    edges = _long_lines(stats, params.edge_min_len_frac * width_px,
                         params.edge_min_span_frac * width_px)
     cell_px = CELL_CM * birdseye.px_per_cm
     parts = []
-    for label in np.unique(edges[edges > 0]):          # one edge line at a time
-        line = edges == label
-        offset = _near_end_offset(line, birdseye, guide)
+    for label in edges:                                # one edge line at a time, in its own box
+        x, y, w, h, _ = stats[label]
+        line, origin = labels[y:y + h, x:x + w] == label, (int(x), int(y))
+        offset = _near_end_offset(line, origin, birdseye, guide)
         if not MIN_SIDE_FRAC * sp.road_width_cm <= abs(offset) <= MAX_SIDE_FRAC * sp.road_width_cm:
             continue
-        centers, axis = _cells(line, cell_px)
+        centers, axis = _cells(line, cell_px, origin)
         if len(centers):
             xy, t = _to_car(birdseye, centers, axis)
             t, known = _orient_along(xy, t)

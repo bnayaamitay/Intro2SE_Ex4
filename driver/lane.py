@@ -24,7 +24,7 @@ from typing import List, Optional, Tuple
 import cv2
 import numpy as np
 
-from driver.lines import find_lines
+from driver.lines import blob_points, covariance, find_lines, view_side
 from driver.params import Params
 
 
@@ -128,12 +128,29 @@ def extend_to(points_cm: np.ndarray, ahead_cm: float, dir_cm: float = 3.0) -> Tu
 
 def _runs(row: np.ndarray) -> List[Tuple[int, int]]:
     """Runs of True in a 1-D bool array -> [(start, end), ...], end inclusive."""
-    if not row.any():
-        return []
-    padded = np.concatenate([[False], row, [False]]).astype(np.int8)
-    d = np.diff(padded)
-    starts, ends = np.flatnonzero(d == 1), np.flatnonzero(d == -1) - 1
-    return list(zip(starts.tolist(), ends.tolist()))
+    # searched as bytes (a bool is one byte, 0 or 1): ~10x faster than numpy on rows this short
+    data, runs = row.tobytes(), []
+    start = data.find(1)
+    while start >= 0:
+        end = data.find(0, start)
+        if end < 0:
+            end = len(data)
+        runs.append((start, end - 1))
+        start = data.find(1, end)
+    return runs
+
+
+def _slope(ys: list, xs: list) -> float:
+    """The slope dx/dy of the straight line that fits a few points best (ys not all the same)."""
+    return float(np.polyfit(ys, xs, 1)[0])
+
+
+def _polyval(coeffs: list, x: float) -> float:
+    """np.polyval for one number and coefficients as a list: the same sum, ~5x faster."""
+    y = 0.0
+    for c in coeffs:
+        y = y * x + c
+    return y
 
 
 @dataclass
@@ -202,13 +219,14 @@ class LaneFinder:
         return self.near_cm + (h - row) / self.ppc
 
     def _prev_x(self, y: float) -> Optional[float]:
-        return None if self.prev_coeffs is None else float(np.polyval(self.prev_coeffs, y))
+        return None if self.prev_coeffs is None else _polyval(self.prev_coeffs.tolist(), y)
 
     def _road_direction(self, y: float) -> float:
         """dx/drow of the road at row y (0 = straight up)."""
         if self.prev_coeffs is None:
             return 0.0
-        return float(np.polyval(np.polyder(self.prev_coeffs), y))
+        c = self.prev_coeffs.tolist()
+        return _polyval([v * (len(c) - 1 - i) for i, v in enumerate(c[:-1])], y)
 
     # --- step 2: dash-shaped blobs -------------------------------------------
 
@@ -220,8 +238,7 @@ class LaneFinder:
         joints in it (what mending drew): a broken line is not one of the road's dashes."""
         p = self.p
         out = np.zeros_like(mask)
-        side = valid & ~cv2.erode(valid.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
-        side[-3:] = False                                # the bottom row of the view is not a side
+        side = view_side(valid)
         n, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
         taken: list = []                                 # (center, axis) of the dashes along the road
         turned: list = []                                # dash-shaped blobs too far from the road's direction
@@ -232,8 +249,7 @@ class LaneFinder:
             long_max = p.dash_max_len_frac * width_px
             if max(w, h) > 2 * long_max:  # cheap reject of big blobs (edges, outside areas)
                 continue
-            ys, xs = np.nonzero(labels[y:y + h, x:x + w] == i)
-            pts = np.stack([xs + x, ys + y], axis=1).astype(np.float32)
+            pts = blob_points(labels[y:y + h, x:x + w] == i, x, y)
             (_, _), (rw, rh), _ = cv2.minAreaRect(pts)
             long_side, short_side = max(rw, rh) + 1, min(rw, rh) + 1
             if not (p.dash_min_len_frac * width_px <= long_side <= long_max):
@@ -241,8 +257,7 @@ class LaneFinder:
             if short_side > p.dash_max_thick_frac * width_px or long_side / short_side < p.dash_min_aspect:
                 continue
             # direction of the blob's long axis vs the road direction
-            cov = np.cov(pts.T)
-            evals, evecs = np.linalg.eigh(cov)
+            evals, evecs = np.linalg.eigh(covariance(pts))
             axis = evecs[:, np.argmax(evals)]            # (dx, dy)
             road = np.array([self._road_direction(y + h / 2), 1.0])
             cos = abs(axis @ road) / np.linalg.norm(road)
@@ -302,12 +317,11 @@ class LaneFinder:
             pts.append((y, x))
         if len(pts) < 3:
             return math.hypot(1.0, fallback_slope)
-        ey = np.array([a for a, _ in pts], float)
-        ex = np.array([b for _, b in pts], float)
-        near = np.argsort(np.abs(ey - y))[:5]
-        if len(np.unique(ey[near])) < 2:
+        near = np.argsort(np.abs(np.array([a for a, _ in pts], float) - y))[:5].tolist()
+        ey, ex = [pts[i][0] for i in near], [pts[i][1] for i in near]
+        if min(ey) == max(ey):                          # (min and max: ~10x faster than np.unique)
             return math.hypot(1.0, fallback_slope)
-        return math.hypot(1.0, float(np.polyfit(ey[near], ex[near], 1)[0]))
+        return math.hypot(1.0, _slope(ey, ex))
 
     def _flip_one_edge(self, rows: List[_Row], dash_px: np.ndarray, W: float) -> None:
         """One edge line in view, and dashes half a road beyond it in more rows than on the
@@ -322,10 +336,13 @@ class LaneFinder:
         for r in rows:
             if r.rule != Confidence.ONE_EDGE:
                 continue
+            runs = _runs(dash_px[r.y])
+            if not runs:
+                continue                                  # no dash here: where it would be is not needed
             edge, sign = (r.left, -1.0) if r.left is not None else (r.right, 1.0)
             want = edge + sign * W / 2 * self._across(rows, "left" if r.left is not None else "right", r.y)
             best = None
-            for s, e in _runs(dash_px[r.y]):
+            for s, e in runs:
                 mid = (s + e) / 2
                 if abs(mid - want) <= band and (best is None or abs(mid - want) < abs(best - want)):
                     best = mid
@@ -352,7 +369,7 @@ class LaneFinder:
         blob = (window == i).astype(np.uint8)
         near = cv2.dilate(blob, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * g + 1, 2 * g + 1)))
         piece = p.dash_gap_piece_cm * self.ppc
-        for j in np.unique(window[near.astype(bool)]):
+        for j in np.flatnonzero(np.bincount(window[near.view(bool)])):   # np.unique, ~5x faster
             if j not in (0, i) and max(stats[j][2], stats[j][3]) >= piece:
                 return True
         return False
@@ -453,16 +470,16 @@ class LaneFinder:
             if len(edge) < 3:
                 continue                                  # too short to know its direction
             ey = np.array([y for y, _ in edge], float)
-            ex = np.array([x for _, x in edge], float)
             for q in rows:
                 x_edge = getattr(q, side)
                 other = q.right if side == "left" else q.left
                 if q.rule != Confidence.ONE_EDGE or x_edge is None or other is not None or q.flipped == 2:
                     continue
-                near = np.argsort(np.abs(ey - q.y))[:5]
-                if len(np.unique(ey[near])) < 2:
+                near = np.argsort(np.abs(ey - q.y))[:5].tolist()
+                ys, xs = [edge[i][0] for i in near], [edge[i][1] for i in near]
+                if min(ys) == max(ys):
                     continue
-                slope = np.polyfit(ey[near], ex[near], 1)[0]          # x change per row
+                slope = _slope(ys, xs)                                # x change per row
                 forward = np.array([-slope, -1.0]) / math.hypot(slope, 1.0)   # rows go up = forward
                 right = np.array([-forward[1], forward[0]])           # image x right, y down
                 into = -sign if q.flipped else sign               # the road is beyond a crossed line
@@ -558,11 +575,10 @@ class LaneFinder:
         near = both[max(0, i - 2):i + 3]
         if len(near) < 3 or near[0].y - near[-1].y > 2 * self.p.row_step_px * (len(near) - 1):
             return None
-        ys = np.array([n.y for n in near], float)
-        if len(np.unique(ys)) < 2:
+        ys = [float(n.y) for n in near]
+        if min(ys) == max(ys):
             return None
-        return (float(np.polyfit(ys, [n.left for n in near], 1)[0]),
-                float(np.polyfit(ys, [n.right for n in near], 1)[0]))
+        return _slope(ys, [n.left for n in near]), _slope(ys, [n.right for n in near])
 
     def _drop_false_pairs(self, rows: List[_Row], W: float) -> List[float]:
         """Two lines seen in a row are the two sides of the road only if they are about

@@ -48,15 +48,52 @@ def find_lines(bev: np.ndarray, valid: np.ndarray, params: Params,
     if surface is None:
         surface = surface_color(bev, valid, params)
     # the sum over the channels of |pixel - surface| against 3 x the threshold (the mean's test),
-    # in OpenCV: about 3x faster than numpy, and exact (2026-12-20)
-    sfc = [float(v) for v in surface] + [0.0]
-    total = cv2.transform(cv2.absdiff(bev.astype(np.float32), tuple(sfc)), np.ones((1, 3), np.float32))
+    # in OpenCV: about 3x faster than numpy, and exact (2026-12-20). |pixel - surface| comes from
+    # a table of the 256 levels: the same numbers, ~0.5 ms a call less than converting the picture
+    table = np.abs(_LEVELS - np.asarray(surface, np.float32).reshape(1, 1, 3))
+    total = cv2.transform(cv2.LUT(bev, table), np.ones((1, 3), np.float32))
     inner = cv2.erode(valid.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=2).astype(bool)
     mask = inner & (total > 3.0 * brightness_scale(surface, params) * row_thresholds(valid.shape[0], params)[:, None])
     if params.mend_gap_cm <= 0:
         return mask, np.zeros_like(mask)
     whole = mend_lines(mask, bev, params, float(np.sum(surface)))
     return whole, whole & ~mask
+
+
+_LEVELS = np.repeat(np.arange(256, dtype=np.float32), 3).reshape(256, 1, 3)
+
+
+def nonzero(mask: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """np.nonzero of a 2-D bool picture (rows, columns, row by row), about twice as fast."""
+    found = cv2.findNonZero(mask.view(np.uint8))
+    if found is None:
+        return np.zeros(0, np.intp), np.zeros(0, np.intp)
+    found = found.reshape(-1, 2)                      # (N, 1, 2) or (N, 2), by OpenCV's version
+    return found[:, 1].astype(np.intp), found[:, 0].astype(np.intp)
+
+
+def view_side(valid: np.ndarray) -> np.ndarray:
+    """The pixels of the view within 4 of its sides."""
+    side = valid & ~cv2.erode(valid.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
+    side[-3:] = False                                    # the bottom row of the view is not a side
+    return side
+
+
+def blob_points(blob: np.ndarray, x: int, y: int) -> np.ndarray:
+    """(N, 2) float32 (x, row) of the pixels of a blob cut from the picture at (x, row)."""
+    ys, xs = nonzero(blob)
+    pts = np.empty((len(xs), 2), np.float32)
+    pts[:, 0], pts[:, 1] = xs + x, ys + y
+    return pts
+
+
+def covariance(pts: np.ndarray) -> np.ndarray:
+    """np.cov(pts.T) for (N, 2) points: the same arithmetic without its checks, ~5x faster."""
+    d = np.array(pts.T, np.float64)
+    d -= d.mean(axis=1)[:, None]
+    c = np.dot(d, d.T)
+    c *= np.true_divide(1, d.shape[1] - 1)
+    return c
 
 
 def brightness_scale(surface: np.ndarray, params: Params) -> float:
@@ -124,7 +161,7 @@ def mend_lines(mask: np.ndarray, bev: np.ndarray, params: Params, surface_sum: f
     piece = (size >= MEND_PIECE_CM * ppc) & (stats[:, cv2.CC_STAT_AREA] <= MEND_THICK_CM * ppc * size)
     piece[0] = False                                     # the road itself
     ids = np.flatnonzero(piece)
-    if len(ids) < 2:
+    if len(ids) < 2 or size[ids].max() < MEND_LONG_CM * ppc:     # no pair would have a long side
         return mask
     ends = [e for k in ids for e in _line_ends(labels, stats[k], k, ppc)]
     own, at, out = np.repeat(ids, 2), np.array([e[0] for e in ends]), np.array([e[1] for e in ends])
@@ -132,12 +169,21 @@ def mend_lines(mask: np.ndarray, bev: np.ndarray, params: Params, surface_sum: f
     across = at[j] - at[i]
     gap = np.hypot(across[:, 0], across[:, 1])
     ahead = math.cos(math.radians(MEND_TURN_DEG)) * gap
-    light = cv2.transform(bev[top:].astype(np.float32), np.ones((1, 3), np.float32))
-    sign = np.where(np.bincount(labels.ravel(), light.ravel(), n) / stats[:, cv2.CC_STAT_AREA] <= surface_sum, 1.0, -1.0)
-    facing = ((own[i] != own[j]) & (sign[own[i]] == sign[own[j]])
+    facing = ((own[i] != own[j])
               & (np.maximum(size[own[i]], size[own[j]]) >= MEND_LONG_CM * ppc)
               & (gap >= MEND_MIN_GAP_CM * ppc) & (gap <= params.mend_gap_cm * ppc)
               & (np.sum(across * out[i], axis=1) >= ahead) & (np.sum(across * out[j], axis=1) <= -ahead))
+    if not facing.any():
+        return mask
+    # darker or lighter than the road: only for the pieces that face another (most frames have
+    # none), each inside its own box (~1 ms a call less than over the whole picture)
+    light = cv2.transform(bev[top:].astype(np.float32), np.ones((1, 3), np.float32))
+    sign = np.zeros(n)
+    for k in np.unique(np.concatenate([own[i[facing]], own[j[facing]]])):
+        x, y, w, h, area = stats[k]
+        inside = labels[y:y + h, x:x + w] == k
+        sign[k] = 1.0 if float(light[y:y + h, x:x + w][inside].sum(dtype=np.float64)) / area <= surface_sum else -1.0
+    facing &= sign[own[i]] == sign[own[j]]
     if not facing.any():
         return mask
     road = cv2.blur(light, (3, 3))
@@ -159,7 +205,7 @@ def _main_axis(points: np.ndarray) -> np.ndarray:
 def _line_ends(labels: np.ndarray, stat: np.ndarray, k: int, ppc: float) -> List[Tuple[np.ndarray, np.ndarray]]:
     """Both ends of the piece of line labeled k: (its middle there, the direction out of it)."""
     x, y, w, h = (int(v) for v in stat[:4])
-    ys, xs = np.nonzero(labels[y:y + h, x:x + w] == k)
+    ys, xs = nonzero(labels[y:y + h, x:x + w] == k)
     points = np.stack([xs + x, ys + y], axis=1).astype(float)
     along = points @ _main_axis(points)
     ends = []

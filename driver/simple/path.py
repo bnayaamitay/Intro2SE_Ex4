@@ -195,8 +195,9 @@ def walk_path(points, carried_xy: np.ndarray, carried_w: np.ndarray, sp: SimpleP
         idx = np.flatnonzero(near)
         if len(idx):
             w = w_all[idx]
-            wx = float(np.dot(w, rx[idx])) / float(w.sum())
-            wy = float(np.dot(w, ry[idx])) / float(w.sum())
+            total = float(w.sum())
+            wx = float(np.dot(w, rx[idx])) / total
+            wy = float(np.dot(w, ry[idx])) / total
             turn = math.atan2(hx * wy - hy * wx, hx * wx + hy * wy)
             turn = max(-max_turn, min(max_turn, turn))
             turned += abs(turn)
