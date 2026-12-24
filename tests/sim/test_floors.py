@@ -42,6 +42,17 @@ def test_beige_wood_matches_the_real_floor_in_warm_light():
     assert np.all((std >= 6) & (std <= 22))
 
 
+def test_the_stone_tiles_joints_lie_as_around_the_real_mat():
+    """Measured in a phone video with the mat as the ruler: every 60 cm, at x -14.3 and y 2.3 on the sheet.
+    The one at y 62.3 goes straight on from the bottom of the left U-turn, where the car took it for a road."""
+    tex = render_texture(load_track("real_mat"), ppc=10.0)
+    dark = tex.image.astype(int).sum(axis=2) < 0.8 * sum(FLOORS["stone_tiles"])
+    col, row = (int(v) for v in tex.world_to_px((-30.0, -30.0)))          # only floor along this row and this column
+    for seen, joints in ((dark[row], (-14.3, 45.7, 105.7)), (dark[:, col], (-57.7, 2.3, 62.3, 122.3))):
+        at = np.flatnonzero(seen) / tex.ppc - BORDER_CM
+        assert np.abs(at[:, None] - joints).min(axis=1).max() < 0.4 and np.abs(at[:, None] - joints).min(axis=0).max() < 0.1
+
+
 def test_each_floor_is_drawn():
     for floor in FLOORS:
         tex = render_texture(_on_floor("board:2000", floor))

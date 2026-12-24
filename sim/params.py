@@ -77,7 +77,7 @@ class SimParams:
     vignette: float = 0.25
     jpeg_quality: int = 60
     noise_std: float = 3.0
-    exposure: float = 1.0               # how bright the picture is (the real camera's: 0.65, see real_car_params)
+    exposure: float = 1.0               # how bright the picture is (a hallway: 0.85, params/sim_hallway.json)
     ink_shine: float = 0.0              # the glossy marker mirrors the lit room: the ink's colour is this much of the
                                         # way to the paper's
     # ceiling lamps mirrored in the glossy floor (sim/lamps.py). The sizes are round numbers for a
@@ -116,11 +116,11 @@ def real_car_params(**changes) -> SimParams:
     twelve drives of 2026-12-22/23). With the delays of two frames and one, the driver sees half the
     turn rate about 0.26 s after a full-lock command; on the car it was 0.25 s, and all of it after
     0.4 s (56 locks). The car's speeds on the mat come with the track: Track.surface.
-    The picture is as bright, and the lines in it as dark, as in five of those drives: the road's
-    B + G + R is 350-480 (416 here; 640 at full exposure), and a line's is 0.22-0.33 of the road's
-    near the car and 0.30-0.46 far ahead (0.25 and 0.32 here; 0.11 and 0.20 without the shine)."""
+    The mat and its floor have the colours its camera sees (sim/draw.py: MAT_RANGE, stone_tiles), and
+    the lines are as dark as in five of those drives: 0.22-0.33 of the road's light near the car and
+    0.30-0.46 far ahead (0.28 and 0.30 here; 0.12 and 0.15 without the shine)."""
     real = dict(lens=True, cam_height_cm=car_specs.LENS_CAMERA_HEIGHT_CM, fps=15.0,
-                video_delay_frames=2, command_delay_frames=1, exposure=0.65, ink_shine=0.18)
+                video_delay_frames=2, command_delay_frames=1, ink_shine=0.18)
     real.update(changes)
     return SimParams(**real)
 

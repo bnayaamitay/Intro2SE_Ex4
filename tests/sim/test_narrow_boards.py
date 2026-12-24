@@ -59,7 +59,8 @@ def test_narrow_stays_on_the_sheet(narrow):
 def test_narrow_floors_vary(narrow):
     floors = {t.floor for t in narrow}
     assert len(floors) >= 4 and floors <= set(FLOORS)
-    assert set(generate.ALL_FLOORS) == set(FLOORS)
+    # not the real mat's own floor, which came later: a number stays the same track on the same floor
+    assert set(generate.ALL_FLOORS) == set(FLOORS) - {"stone_tiles"}
 
 
 def test_narrow_is_deterministic():

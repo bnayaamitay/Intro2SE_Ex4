@@ -1,7 +1,7 @@
 {
  "name": "real_mat",
  "style": "pink_paper",
- "floor": "light_wood",
+ "floor": "stone_tiles",
  "surface": "mat",
  "sheet_cm": [100.0, 70.0],
  "line_cm": 0.45,

@@ -16,7 +16,30 @@ def test_real_mat_is_real_size():
 def test_real_mat_road():
     t = load_track("real_mat")
     assert 11.5 <= t.widths.mean() <= 13.5
-    assert t.style == "pink_paper" and t.floor == "light_wood" and t.center_line
+    assert t.style == "pink_paper" and t.floor == "stone_tiles" and t.center_line
+
+
+def test_real_mat_has_the_cameras_colors():
+    """As pink as the car's camera sees it (color_of 0.08-0.19 in 16 drives), so the driver tells the mat from
+    its floor in the simulator as on the car (driver/mat.py)."""
+    from driver.lines import color_of
+    from driver.mat import COLORED
+    from sim.draw import FLOORS, render_texture
+    for seed in range(4):
+        assert np.hypot(*color_of(render_texture(load_track("real_mat"), 4.0, seed).sheet_bgr)) > 1.3 * COLORED
+    assert np.hypot(*color_of(FLOORS["stone_tiles"])) < 0.5 * COLORED
+
+
+def test_real_mat_is_drawn_with_a_black_marker():
+    """Whatever the seed: the other sheets' ink is at times blue, red or green."""
+    from sim.draw import INKS, MAT_INK, render_texture
+    drawn = []
+    for seed in range(12):
+        tex = render_texture(load_track("real_mat"), 6.0, seed)
+        col, row = (int(v) for v in tex.world_to_px(load_track("real_mat").left_line[0]))
+        near = tex.image[row - 2: row + 3, col - 2: col + 3].reshape(-1, 3)
+        drawn.append(tuple(int(v) for v in near[near.sum(axis=1).argmin()]))
+    assert set(drawn) == {MAT_INK} and MAT_INK not in INKS
 
 
 def test_real_mat_is_one_clean_loop():

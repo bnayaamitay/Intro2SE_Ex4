@@ -39,7 +39,8 @@ RATE_HZ = 10.0              # frames followed a second, and the rate of the path
 WORKERS = 4
 REFERENCE_EVERY_S = 1.5     # how often the video is searched for a frame with the whole sheet
 EDGE_PX = 3                 # a sheet corner this near the frame's edge may be the edge, not the corner
-MIN_PINK_SATURATION = 45    # the real mat is well over it; the simulator's paler paper is about 57
+MIN_PINK_SATURATION = 45    # the real mat and the simulated one (about 98) are well over it; the pale paper of
+                            # the other simulated tracks is about 57
 MIN_FILL = 0.93             # the pink inside the four corners, of their area: less is not the sheet
 MIN_SHEET_PART = 0.08       # of the frame: a smaller pink thing is not the sheet
 SIFT_FEATURES = 1500
