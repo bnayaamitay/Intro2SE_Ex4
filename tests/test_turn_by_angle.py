@@ -8,7 +8,7 @@ import pytest
 from core import car_specs
 from driver.controller import Controller, travel_cm_s
 from driver.lane import Confidence
-from driver.params import Params
+from driver.params import CAR_PARAMS, Params, load_params
 from tests.test_far_point import lane
 from tests.test_uturn import LONG, ulane
 
@@ -68,6 +68,58 @@ def test_a_right_corner_ends_on_one_edge_past_its_own_angle():
     left = turn(p, side=-1, tip=False)
     feed(left, ONE_EDGE, -0.5, 130)              # 65 deg: a left corner keeps corner_done_one_edge_deg
     assert left.corner_since is None
+
+
+def test_a_right_corner_with_nothing_across_the_road_ends_on_one_edge_as_a_left_one():
+    # a wide right bend on a white board (run 20261224_122836, and simulated: 154 deg instead of 88): one edge
+    # in view all along, the road straight ahead, and the lock went on over the inner line. In a U-turn whose
+    # tip was missed the outer line lies across the road; here nothing does
+    p = dataclasses.replace(ANGLE, corner_done_one_edge_right_deg=115.0, corner_done_clear_s=0.5)
+    c = turn(p, tip=False)
+    t = feed(c, ONE_EDGE, 0.5, 110)              # 55 deg, no line across for 4.4 s
+    assert c.corner_since is not None
+    feed(c, ONE_EDGE, 0.5, 16, t0=t)             # past 60 deg
+    assert c.corner_since is None
+
+
+def test_a_line_across_lately_keeps_a_right_corner_from_ending_on_one_edge():
+    p = dataclasses.replace(ANGLE, corner_done_one_edge_right_deg=115.0, corner_done_clear_s=0.5, corner_done_line_cm=14.0)
+    across = ulane(0, corner_cm=20.0, conf=Confidence.ONE_EDGE, p=p)     # too far ahead to hold the turn by itself
+    c = turn(p, tip=False)
+    t = feed(c, across, 0.5, 160)                # 80 deg, the line in view all along
+    t = feed(c, ONE_EDGE, 0.5, 11, t0=t)         # out of view for 0.44 s
+    assert c.corner_since is not None
+    t = feed(c, across, 0.5, 1, t0=t)            # and again
+    t = feed(c, ONE_EDGE, 0.5, 11, t0=t)
+    assert c.corner_since is not None
+    feed(c, ONE_EDGE, 0.5, 6, t0=t)              # gone for 0.5 s and more
+    assert c.corner_since is None
+
+
+def test_a_view_that_shows_nothing_does_not_say_that_nothing_lies_across():
+    # past the mat's corner only the floor is in view, and no line on it counts (mat_color). In a U-turn whose tip
+    # was missed the outer line may lie across the road all the same
+    p = dataclasses.replace(ANGLE, corner_done_one_edge_right_deg=115.0, corner_done_clear_s=0.5, corner_done_line_cm=14.0)
+    c = turn(p, tip=False)
+    t = feed(c, ulane(0, corner_cm=20.0, conf=Confidence.ONE_EDGE, p=p), 0.5, 130)     # 65 deg
+    t = feed(c, LOST, 0.5, 20, t0=t)             # nothing in view for 0.8 s
+    t = feed(c, ONE_EDGE, 0.5, 11, t0=t)
+    assert c.corner_since is not None
+    feed(c, ONE_EDGE, 0.5, 6, t0=t)              # a clear road for 0.5 s and more
+    assert c.corner_since is None
+
+
+def test_the_cars_files_end_a_clear_right_corner_so():
+    for name in ("classic_circle", "classic_circle_step1", "classic_circle_step2"):
+        p = load_params(CAR_PARAMS.with_name(name + ".json"))
+        assert (p.corner_done_clear_s, p.corner_done_one_edge_deg, p.corner_done_one_edge_right_deg) == (0.5, 60.0, 115.0)
+
+
+def test_a_u_turn_ends_on_one_edge_at_its_own_angle_with_nothing_across_too():
+    p = dataclasses.replace(ANGLE, corner_done_one_edge_right_deg=115.0, corner_done_clear_s=0.5)
+    c = turn(p)
+    feed(c, ONE_EDGE, 0.5, 280)                  # 140 deg
+    assert c.corner_since is not None
 
 
 def test_a_corner_ends_on_one_edge_past_corner_done_one_edge_deg():

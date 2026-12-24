@@ -201,6 +201,11 @@ class Params:
                                              # real mat the right corners (R81, R72) always ended on both
                                              # edges, while a right U-turn whose island tip was missed showed
                                              # false one-edge views at 62-90 deg
+    corner_done_clear_s: float = 0.0         # ...unless the road was in view for this long with no line across it (0 =
+                                             # off): then as a left one. In those U-turns the outer line lay across the road all
+                                             # along; of the 88 right turns of 18 drives (2026-12-22 to 24) this ends
+                                             # five, each with both edges of the next road in view within 0.5 s. On
+                                             # a wide bend (a white board, 2026-12-24) one edge is all there is
     uturn_done_one_edge_deg: float = 150.0   # ...uturn_done_one_edge_s (0 = as any turn): a U-turn's false
                                              # one-edge views reached 110-112 deg (single frames 144-146),
                                              # its real end showed from 153-159 deg
@@ -404,7 +409,7 @@ _NON_NEGATIVE = {"turn_commit_wheel", "turn_commit_ramp", "march_min_tilt", "bac
                  "corner_exit_hold_s", "path_after_corner_s", "jolt_after_corner_s", "corner_done_past_deg", "uturn_turn_cm",
                  "turn_fast_speed", "turn_fast_to_deg", "uturn_fast_to_deg",
                  "corner_done_one_edge_deg", "uturn_done_one_edge_deg", "corner_done_out_deg", "corner_max_deg",
-                 "uturn_max_deg", "yaw_min_response", "corner_done_one_edge_right_deg", "yaw_missing_max",
+                 "uturn_max_deg", "yaw_min_response", "corner_done_one_edge_right_deg", "corner_done_clear_s", "yaw_missing_max",
                  "mend_gap_cm", "corner_side_max_cm", "uturn_keep_s"}
 
 

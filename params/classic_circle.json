@@ -70,6 +70,7 @@
   "turn_by_angle": true,
   "corner_done_one_edge_deg": 60.0,
   "corner_done_one_edge_right_deg": 115.0,
+  "corner_done_clear_s": 0.5,
   "uturn_done_one_edge_deg": 150.0,
   "uturn_done_inner": true,
   "corner_done_out_deg": 65.0,

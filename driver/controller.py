@@ -141,6 +141,7 @@ class Controller:
         self._far_votes: Deque[Tuple[float, int]] = deque()    # ...and of the far point
         self._uturn_turn = False    # this corner turn began with an island's tip of its side ahead
         self._path_turn = False     # ...on the path's word alone, before the line across was near (path_lock)
+        self._across_t = -math.inf  # when this corner turn last saw a line across, or nothing at all (or it began)
         self._approach: Optional[UturnApproach] = None   # ...with a U-turn the other way ahead: where its circle would lie
         self._tip_side, self._tip_t = 0, -math.inf   # the side of the last tip ahead, and when it was seen
         self._ahead_side, self._ahead_cm = 0, 0.0    # the U-turn the last turn came out before (UturnApproach), and
@@ -625,6 +626,7 @@ class Controller:
             self._next_side = 0
             self._uturn_turn = uturn
             self._path_turn = by_path and not by_line
+            self._across_t = t
             self._approach, self._ahead_side = None, 0
             self._side_votes.clear()
             self._far_votes.clear()
@@ -641,12 +643,14 @@ class Controller:
                 if abs(d) >= p.far_bend_full_cm and (1 if d > 0 else -1) == -self.corner_side:
                     self._next_side, self._next_side_t = -self.corner_side, t
             line_far = lane.corner_cm is None or 0 < p.corner_done_line_cm < lane.corner_cm
+            if lane.corner_cm is not None or lane.confidence == Confidence.LOST:
+                self._across_t = t                     # (a view that shows nothing does not say that nothing is there)
             out = -self._done_out(held, lane.confidence)
             if p.uturn_done_inner and self._uturn_turn and lane.confidence < p.corner_done_confidence:
                 out = 0.0                              # a U-turn's one-edge end: the road on its inner side
             fits = self._approach_fits(lane)
             straight = fits if fits is not None else (
-                        lane.confidence != Confidence.LOST and lane.confidence >= self._done_confidence(held) and line_far
+                        lane.confidence != Confidence.LOST and lane.confidence >= self._done_confidence(held, t) and line_far
                         and lane.heading_deg is not None
                         and -self._done_past(held, lane.confidence) <= self.corner_side * lane.heading_deg <= self._done_deg(lane)
                         and not (self._path_turn and self._by_angle() and self._turned < PATH_TURN_MIN_DEG)
@@ -780,10 +784,11 @@ class Controller:
         cap = p.uturn_max_deg if self._uturn_turn and p.uturn_max_deg > 0 else p.corner_max_deg
         return 0 < cap < self._turned
 
-    def _done_confidence(self, held: float) -> int:
+    def _done_confidence(self, held: float, t: float) -> int:
         """How sure the lane must be to end the turn: corner_done_confidence, but one edge
         after corner_done_one_edge_s (when set; in a U-turn, uturn_done_one_edge_s), or with
-        turn_by_angle past corner_done_one_edge_deg (uturn_done_one_edge_deg). On the real
+        turn_by_angle past corner_done_one_edge_deg (uturn_done_one_edge_deg; to the right
+        corner_done_one_edge_right_deg, unless corner_done_clear_s says otherwise). On the real
         mat the car circled at full lock for 15-20 s three times, the road straight ahead with one
         edge in view, while the turn waited for the dashes or both edges (2026-12-22 run 131048);
         good turns took 5-11 s."""
@@ -792,7 +797,8 @@ class Controller:
             gate, done = p.corner_done_one_edge_deg, self._turned
             if self._uturn_turn and p.uturn_done_one_edge_deg > 0:
                 gate = p.uturn_done_one_edge_deg
-            elif self.corner_side > 0 and p.corner_done_one_edge_right_deg > 0:
+            elif (self.corner_side > 0 and p.corner_done_one_edge_right_deg > 0
+                  and not 0 < p.corner_done_clear_s <= t - self._across_t):
                 gate = p.corner_done_one_edge_right_deg
         else:
             gate, done = p.corner_done_one_edge_s, held

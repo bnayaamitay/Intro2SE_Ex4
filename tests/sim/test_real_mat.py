@@ -2,7 +2,10 @@ import numpy as np
 import pytest
 
 from core import car_specs
+from driver.params import CAR_PARAMS, load_params
 from sim.generate import check_track
+from sim.params import sim_for
+from sim.race import Race
 from sim.track import load_track, tightest_turn_cm
 
 
@@ -63,6 +66,16 @@ def test_the_real_white_board_is_no_brighter_than_the_camera_sees_it():
     for seed in range(4):
         white = render_texture(load_track("real_board"), 4.0, seed).sheet_bgr
         assert 0.55 < sum(FLOORS["stone_tiles"]) / sum(white) < 0.70 and max(white) - min(white) < 8
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name, seed, laps", [("real_board", 2, 0.6), ("real_mat2", 1, 0.8)])
+def test_the_real_cars_settings_keep_to_the_road_on_the_other_two(name, seed, laps):
+    """The race of the white board that failed (off the road after 42 s, in a right lock of 154 degrees)
+    before a right corner could end on one edge with nothing across the road (corner_done_clear_s)."""
+    track = load_track(name)
+    res = Race(track, sim_for(track, dict(race_seconds=60.0)), load_params(CAR_PARAMS), seed=seed).run()
+    assert res.exits == 0 and res.progress_laps > laps, res
 
 
 @pytest.mark.parametrize("name", ["real_mat", "real_mat2", "real_board"])
