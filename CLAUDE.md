@@ -40,7 +40,11 @@ data), plus `ran(cmd)` (the command that really ran), `forget_motion(cmd)` and
 - The lane finder is `driver/lane.py` and the controller `driver/controller.py`. Their ~150
   parameters are in `driver/params.py` (`Params`). The defaults are the simulator's; many features
   are off there and turned on by the real car's files in `params/` (`classic_out30.json`: three
-  clean laps on 2026-12-23).
+  clean laps on 2026-12-23; `classic_circle.json`: the same with the turn rules of 2026-12-24, not
+  driven yet).
+- `driver/turn_plan.py` lays the car's own full-lock circle on the road ahead: it says when a left
+  corner's full lock begins (`path_lock`), and when a turn on the way to a U-turn may end
+  (`corner_on_to_uturn`).
 - `driver/simple/` finds the path along the road (`along_path`), which the driver steers by in turns
   and for the far point; key C measures the mount with it. `points.py` finds typed line points
   (LEFT, RIGHT or DASH, by shape and by place across the road), `path.py` fits one center path,
@@ -76,7 +80,10 @@ data), plus `ran(cmd)` (the command that really ran), `forget_motion(cmd)` and
   camera model, the driver sees frames a few frames late, and its commands reach `car.py`
   (rate-limited steering, speed build-up) one frame later.
 - `track.py`, `generate.py` and `library.py` make the named tracks: `random:N`, `board:N`,
-  `long:N`, `real_mat`, and so on.
+  `long:N`, `real_mat`, and so on. `real_mat` is the real mat, traced from a phone video, and the car
+  on it is the real one as measured there (`real_car_params`).
+- `lamps.py` mirrors ceiling lamps in the marker, which breaks the lines; `params/sim_hallway.json`
+  is the hallway's light.
 - `session.py` and `broadcast.py` are the pygame window.
 - `car_session.py` is the same window on the real car. It talks to the car through
   `core/car_link.py` and reads the video through `core/stream.py`: GStreamer (about 105 ms), else

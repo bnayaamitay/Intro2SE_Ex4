@@ -194,7 +194,8 @@ FPV videos from the course folder, default parameters, estimated calibrations
 
 What this means:
 
-- The driver itself takes about 10-12 ms per frame (80+ fps), well within real time. The
+- The driver itself takes about 6 ms per frame with these settings, and about 20 ms with the real
+  car's, which also find the path along the road (2026-12-24); a frame comes every 40 ms. The
   whole `drive.py` run, which also decodes the file and writes the overlay video at the file's
   size, does 37 fps on a 1080p dark mat video and 66 fps on the white board video; the live
   car loop does not have to write video.
@@ -502,13 +503,28 @@ loads, with a warning on the card.
 ```bash
 python simulate.py --car                    # on the car's WiFi
 python simulate.py --car --record           # also save videos + CSV from the start
+python simulate.py --car --record --params params/classic_out30.json
 ```
+
+Without `--params` the driver has the simulator's settings. The real car has its own:
+
+| File | |
+|---|---|
+| `params/classic_out30.json` | three clean laps of the pink mat (2026-12-23) |
+| `params/classic_circle.json` | the same speeds, with turns that begin and end by the car's own circle ([design](docs/superpowers/specs/2026-12-24-lock-by-the-cars-circle-design.md)): in the simulator it stays on the road where the first file leaves it 16 times in 13 minutes. Not driven on the mat yet |
+| `params/classic_circle_step1.json`, `_step2.json` | the same turns, faster: 7 % in the turns, then also 8 % in their first part. Drive each only after clean laps with the one before it |
 
 The same window, on the live camera of the car: the driver gets the car's frames and its
 commands go to the car over UDP, about 20 times per second. It always drives on the newest
 frame (older ones are dropped), with the measured `car` calibration. There is no track map,
 no lap count and no off-track detection; the chips show the clock, how old the newest frame
 is (`VIDEO 0.05 s`) and what the driver is doing.
+
+Drive with the laptop **plugged in**: on battery the driver takes almost twice as long for a frame.
+Plugged in, a frame's command goes out about 22 ms after the frame came in (90 % within 30 ms), and
+the driver uses all of the camera's 25 frames a second (a recorded drive played through the window at
+2560x1440, recording on, 2026-12-24). The camera's own delay, about 0.1 s, comes before that. In Auto
+the driving comes first: while a newer frame waits the window is not drawn, for up to 0.15 s.
 
 The window opens in **Manual at speed 0**: the car only moves after `W` (drive by hand, for
 example to the start line) or `M` (the driver takes over). The keys are those of the
