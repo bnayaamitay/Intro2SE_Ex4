@@ -5,6 +5,7 @@ floor. The joint between two tiles lay straight ahead, broken into short pieces:
 on. The turn ended after 98 of its 160 degrees, and the car left the mat along the joint."""
 
 import dataclasses
+import math
 
 import cv2
 import numpy as np
@@ -271,10 +272,10 @@ CAR = dataclasses.replace(load_params(CAR_PARAMS), mat_color=True)
 OFF = dataclasses.replace(CAR, mat_color=False)
 
 
-def camera(view):
+def camera(view, floor=FLOOR):
     """The camera's frame of a view from above, the floor going on beyond it."""
     img = render_frame(view, BirdsEye(CAR, CAR.calibration("car")))
-    img[(img == 150).all(axis=2)] = FLOOR
+    img[(img == 150).all(axis=2)] = floor
     return img
 
 
@@ -321,6 +322,130 @@ def test_the_driver_learns_the_mat_by_driving_on_it_and_sees_the_road_as_before(
     assert d.mat.color is not None
     assert a.confidence == b.confidence >= Confidence.DASHES
     assert b.command.wheel == pytest.approx(a.command.wheel, abs=3.0)
+
+
+# --- a road without a color of its own: the floor is told by its brightness ------------------------
+
+WHITE, INK, GREY = (160, 158, 155), (45, 45, 45), (92, 98, 98)      # run 20261224_144307's board, line and floor
+
+
+def board_edge(sheet=WHITE, ink=INK, floor=GREY, beside_cm=5.5):
+    """What the camera saw in that run at 21.9 s: the car points 25 degrees over the board's left edge, the road goes on
+    to the right, and more than half of what lies in front of the car is floor. (the view, the pixels of its road)"""
+    a = math.radians(25.0)
+    at = lambda x, y: (beside_cm + x * math.cos(a) + y * math.sin(a), 7.0 - x * math.sin(a) + y * math.cos(a))
+    img, road = np.full((H, W, 3), floor, np.uint8), np.zeros((H, W), np.uint8)
+    cv2.fillPoly(img, [px(at(-7, -30), at(-7, 25), at(30, 25), at(30, -30))], sheet)
+    cv2.fillPoly(road, [px(at(-4, -30), at(-4, 14), at(4, 14), at(4, -30))], 1)
+    for x in (-5, 5):
+        line(img, ink, 0.6, at(x, -30), at(x, 18))
+    for y in range(-6, 18, 4):
+        line(img, ink, 0.8, at(0, y), at(0, y + 1.5))
+        line(road, 0, 1.6, at(0, y - 0.4), at(0, y + 1.9))
+    return img, road.astype(bool)
+
+
+def test_past_the_edge_of_a_white_board_the_floor_is_not_the_road():
+    """The road's color was taken from the floor, the board itself passed for a line across the road, 7.7 cm ahead, and
+    the car locked left, off the board."""
+    view, road = board_edge()
+    assert find_lines(view, VALID, CAR)[0][road].mean() > 0.9                # the run's mistake
+    m = learned(straight_road(WHITE, INK, GREY), CAR)
+    assert m.color is None
+    assert m.lines(view, VALID)[0][road].mean() < 0.02
+
+
+def test_the_driver_sees_no_line_across_where_the_board_ends_beside_the_road():
+    lane, road = {}, camera(straight_road(WHITE, INK, GREY), GREY)
+    for p in (OFF, CAR):
+        d = Driver(p, "car")
+        driven(d, road, LEARN_FRAMES + 5)
+        for k, beside in enumerate(np.arange(2.0, 5.6, 0.5)):           # the car comes nearer to the edge
+            lane[p.mat_color] = driven(d, camera(board_edge(beside_cm=beside)[0], GREY), 1, t=2.0 + k * DT).lane
+    assert lane[False].corner_cm is not None and lane[False].corner_cm < 10.0       # the run's mistake
+    assert lane[True].corner_cm is None and lane[True].target_cm[0] > 3.0
+
+
+@pytest.mark.parametrize("sheet, ink, floor", [(WHITE, INK, GREY), ((60, 50, 45), (235, 235, 235), (150, 160, 165)),
+                                               (GREY, INK, WHITE)])
+def test_a_board_of_any_brightness_is_told_from_the_floor(sheet, ink, floor):
+    view, road = board_edge(sheet, ink, floor)
+    m = learned(straight_road(sheet, ink, floor), CAR)
+    assert m.lines(view, VALID)[0][road].mean() < 0.02
+
+
+def test_the_floor_is_not_the_road_however_long_it_is_in_front_of_the_car():
+    """Deep in a right turn of run 20261224_145116 the floor filled the patch for 5.5 s; the board was right before the
+    wheels all along."""
+    view, road = board_edge()
+    m = learned(straight_road(WHITE, INK, GREY), CAR)
+    assert see(m, view, 300, Confidence.ONE_EDGE)[0][road].mean() < 0.02
+
+
+def test_a_turn_from_the_board_to_the_floor_leaves_the_kept_brightness():
+    """In that turn the patch went from the board's 456 to the floor's 340 in 12 frames, not all at once. Kept along with
+    it, the floor was the road, and the board that came back into view passed for a line."""
+    m = learned(straight_road(WHITE, INK, GREY), CAR)
+    for k in range(13):
+        view = straight_road(tuple(int(w + (g - w) * k / 12) for w, g in zip(WHITE, GREY)), INK, GREY)
+        view[H - 24:] = straight_road(WHITE, INK, GREY)[H - 24:]                # the board, 3 cm of it
+        see(m, view, 1, Confidence.ONE_EDGE)
+    assert np.abs(m.light - WHITE).sum() < 10
+    assert m.lines(straight_road(WHITE, INK, GREY), VALID) is None
+
+
+def test_off_the_board_its_brightness_is_forgotten():
+    """The car stands on the floor: nothing before it is the board, and what comes into view next may be another one."""
+    m = learned(straight_road(WHITE, INK, GREY), CAR)
+    floor = np.full((H, W, 3), GREY, np.uint8)
+    assert see(m, floor, ODD_FRAMES - 1, Confidence.ONE_EDGE) is None and m.light is not None
+    assert see(m, floor, 1, Confidence.ONE_EDGE) is None and m.light is None
+
+
+def test_a_marking_right_before_the_wheels_is_not_the_road():
+    """The start line's black squares."""
+    m, view = learned(straight_road(WHITE, INK, GREY), CAR), straight_road(WHITE, INK, GREY)
+    view[H - 24:] = INK
+    assert see(m, view, 2 * ODD_FRAMES, Confidence.ONE_EDGE) is None
+    assert np.abs(m.light - WHITE).sum() < 10
+
+
+@pytest.mark.parametrize("confidence", [Confidence.BOTH_EDGES, Confidence.ONE_EDGE])
+def test_the_kept_brightness_follows_the_light(confidence):
+    """A lamp in view darkens the whole picture, a little in every frame, in a turn as well."""
+    m = learned(straight_road(WHITE, INK, GREY), CAR)
+    darker = lambda color, k: tuple(int(v * (1 - 0.4 * k / 60)) for v in color)
+    for k in range(61):
+        assert see(m, straight_road(darker(WHITE, k), darker(INK, k), darker(GREY, k)), 1, confidence) is None
+    view, road = board_edge(darker(WHITE, 60), darker(INK, 60), darker(GREY, 60))
+    assert m.lines(view, VALID)[0][road].mean() < 0.02
+
+
+def test_another_light_all_at_once_is_the_roads():
+    """A dim board becomes bright, and the floor beside it as bright as the board was: no floor before the car."""
+    dim, lit = straight_road(GREY, (25, 25, 25), (55, 58, 58)), straight_road(WHITE, INK, GREY)
+    m = learned(dim, CAR)
+    assert see(m, lit, 1, Confidence.ONE_EDGE) is None
+
+
+def test_a_brightness_is_learned_where_both_edges_are_seen():
+    m, road = MatColor(CAR), straight_road(WHITE, INK, GREY)
+    see(m, road, 2 * LEARN_FRAMES, Confidence.DASHES)
+    assert m.light is None
+    see(m, road, LEARN_FRAMES - 1)
+    see(m, straight_road(GREY, INK, WHITE), 1)                  # one of another brightness: all over again
+    see(m, road, LEARN_FRAMES - 1)
+    assert m.light is None
+    see(m, road, 1)
+    assert m.light is not None
+    m.forget()
+    assert m.light is None
+
+
+def test_a_mat_with_a_color_is_told_by_it_also_after_grey_frames():
+    m = learned(straight_road(WHITE, INK, GREY), CAR)
+    see(m, straight_road(), LEARN_FRAMES)
+    assert m.color == pytest.approx(color_of(PINK), abs=0.01) and m.light is None
 
 
 def test_the_cars_files_look_for_lines_on_the_mat_only():

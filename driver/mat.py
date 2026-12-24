@@ -10,8 +10,14 @@ floor, and in one frame in five the floor filled the patch in front of the car t
 taken from, so the floor passed for the road.
 
 So the color is learned where the road is surely seen (both edges), and kept until the car is driven by
-hand (Driver.forget_motion): it may have been carried to another track. A road that has none (white, black,
-grey) cannot be told from the floor this way: nothing changes there.
+hand (Driver.forget_motion): it may have been carried to another track.
+
+A road that has none (white, black, grey) is told from the floor by its brightness. Run 20261224_144307,
+21.9 s: the car pointed over a white board's left edge. The patch went from the board's brightness, 489, to
+the floor's, 324, the whole board passed for one line across the road, 7.7 cm ahead, and the car locked
+left, off the board. In all such stretches of five drives and of the course's video of a white board (up to
+5.5 s, deep in the turns) the strip right before the wheels was still the board: 470-590, the patch 230-340.
+So while the patch is not as bright as the road was, and the strip is, the strip is the road.
 """
 
 from __future__ import annotations
@@ -22,7 +28,7 @@ from typing import List, Optional, Tuple
 import numpy as np
 
 from driver.lane import Confidence
-from driver.lines import color_of, color_share, colors_of, find_lines, surface_color
+from driver.lines import brightness_scale, color_of, color_share, colors_of, find_lines, surface_color
 from driver.params import Params
 
 COLORED = 0.065       # a road has a color of its own from this far off grey (color_of). The patch in front of the
@@ -44,6 +50,9 @@ NEAR_STEP = 4         # ...every 4th pixel of every 4th row
 NEAR_MIN = 30         # ...at least this many
 NEAR_SHARE = 0.6      # ...with this share of its color, in its hue
 NEAR_DARK = 0.35      # ...and no darker than this part of the road before: not a line
+STRIP_CM = 2.5        # a road without a color: the strip right before the wheels is this deep (the patch 12.5 cm)
+SAME_LIGHT = 0.5      # ...and what differs from the road by less than this part of what makes a line is the road (on
+                      # the white boards by 90 of B + G + R; the floor differed by 135-330)
 
 
 def _same_hue(colors: np.ndarray, kept: np.ndarray) -> np.ndarray:
@@ -59,18 +68,23 @@ class MatColor:
         self._patch = np.zeros(3)
         self._seen: List[np.ndarray] = []           # the colors of the last frames with both edges, while they agree
         self._odd = 0                               # the frames so far of the mat's hue, but too weak or too strong
+                                                    # (without a color: of another brightness)
+        self.light: Optional[np.ndarray] = None     # a road without a color: its B, G and R. None: not known
+        self._lights: List[np.ndarray] = []         # as _seen, for a road without a color
 
     def forget(self) -> None:
         """Another road, perhaps."""
         self.color, self._odd = None, 0
         self._seen.clear()
+        self.light = None
+        self._lights.clear()
 
     def lines(self, bev: np.ndarray, valid: np.ndarray) -> Optional[Tuple[np.ndarray, np.ndarray]]:
-        """This view's lines on the mat (as lines.find_lines gives them); None while its color is not known:
-        each finder then looks for itself."""
+        """This view's lines on the mat (as lines.find_lines gives them); None while its color is not known, or
+        while a road without one lies in front of the car: each finder then looks for itself."""
         self._patch = surface_color(bev, valid, self.params)
         if self.color is None:
-            return None
+            return None if self.light is None else self._lines_beside_the_floor(bev, valid)
         color, share = color_of(self._patch), color_share(self._patch[None], self.color)[0]
         colored = np.hypot(*color) >= COLORED
         hue = colored and _same_hue(color[None], self.color)[0]
@@ -97,14 +111,46 @@ class MatColor:
         color = color_of(self._patch)
         if np.hypot(*color) < COLORED:
             self._seen.clear()
+            self._learn_light()
             return
+        self._lights.clear()
         if self._seen:
             mean = np.mean(self._seen, axis=0)
             if np.hypot(*(color - mean)) > (1 - SAME) * np.hypot(*mean):
                 self._seen.clear()
         self._seen.append(color)
         if len(self._seen) >= LEARN_FRAMES:
-            self.color, self.road = np.mean(self._seen, axis=0), self._patch
+            self.color, self.road, self.light = np.mean(self._seen, axis=0), self._patch, None
+
+    def _learn_light(self) -> None:
+        if self.light is not None:
+            return
+        if self._lights and not self._as_light(self._patch, np.mean(self._lights, axis=0)):
+            self._lights.clear()
+        self._lights.append(self._patch)
+        if len(self._lights) >= LEARN_FRAMES:
+            self.light = self._patch
+            self._lights.clear()
+
+    def _as_light(self, bgr: np.ndarray, road: np.ndarray) -> bool:
+        """Whether this is as bright as the road, and no line on it."""
+        line = 3.0 * self.params.line_diff_threshold * brightness_scale(road, self.params)
+        return float(np.abs(bgr - road).sum()) <= SAME_LIGHT * line
+
+    def _lines_beside_the_floor(self, bev: np.ndarray, valid: np.ndarray) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+        """The lines of a road without a color while the floor fills the patch: against the strip right before the
+        wheels, which is still the road. None otherwise."""
+        strip = surface_color(bev, valid, self.params, STRIP_CM)
+        road_near, road_ahead = self._as_light(strip, self.light), self._as_light(self._patch, self.light)
+        if not (road_near or road_ahead):           # another light on the road, or off it
+            self._odd += 1
+            if self._odd >= ODD_FRAMES:
+                self.forget()
+            return None
+        self._odd = 0
+        if road_near:
+            self.light = self.light + RATE * (strip - self.light)
+        return None if road_ahead else find_lines(bev, valid, self.params, strip)
 
     def _mat_nearby(self, bev: np.ndarray, valid: np.ndarray) -> Optional[np.ndarray]:
         """The mat's B, G and R from its own pixels near the car, when the patch shows the floor."""

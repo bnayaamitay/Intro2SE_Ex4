@@ -18,12 +18,12 @@ import numpy as np
 from driver.params import Params
 
 
-def surface_color(bev: np.ndarray, valid: np.ndarray, params: Params) -> np.ndarray:
+def surface_color(bev: np.ndarray, valid: np.ndarray, params: Params, near_cm: Optional[float] = None) -> np.ndarray:
     """Road color (B, G, R) from the bottom rows, central quarter of the columns
     (narrow, so even a narrow road fills most of it). The median ignores the
-    dashed line that usually runs through this patch."""
+    dashed line that usually runs through this patch. near_cm: from its nearest so many cm only."""
     h, w = valid.shape
-    rows = max(1, int(round(h * params.surface_patch_frac)))
+    rows = max(1, int(round(h * params.surface_patch_frac if near_cm is None else near_cm * params.bev_px_per_cm)))
     c0, c1 = w * 3 // 8, w - w * 3 // 8
     patch = bev[h - rows:, c0:c1]
     ok = valid[h - rows:, c0:c1]
