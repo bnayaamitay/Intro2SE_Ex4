@@ -23,7 +23,7 @@ from driver.driver import DriveResult
 from driver.params import Params
 from driver.recording import Recorder
 from sim.car import ManualCommand
-from sim.params import SimParams, sim_for
+from sim.params import SimParams, read_sim_params, sim_for
 from sim.race import Race, StepInfo
 from sim.track import load_track
 
@@ -121,10 +121,11 @@ class Session:
 
     has_track = True            # the window draws the map and the lap chips
 
-    def __init__(self, track: str = FIRST_TRACK, sim: Optional[Union[SimParams, str]] = None,
+    def __init__(self, track: str = FIRST_TRACK, sim: Optional[Union[SimParams, str, dict]] = None,
                  params: Optional[Params] = None, seed: int = 0, out_dir: str = "output",
                  record: bool = False):
-        self._sim_given = sim       # None: every track's own; a settings file goes on top of it (sim.params.sim_for)
+        # None: every track's own; a settings file goes on top of it (sim.params.sim_for), as it is now
+        self._sim_given = read_sim_params(sim) if isinstance(sim, (str, Path)) else sim
         self.params = params or Params()
         self.seed = seed
         self._rng = np.random.default_rng(seed)     # the bumps
@@ -156,6 +157,11 @@ class Session:
     @property
     def race_over(self) -> bool:
         return self.race.finished
+
+    @property
+    def driver_drives(self) -> bool:
+        """The car runs the driver's own commands now."""
+        return self.mode == "auto" and not (self.paused or self.menu_open)
 
     @property
     def clock(self) -> float:

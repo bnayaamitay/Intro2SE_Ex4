@@ -1,5 +1,6 @@
 import csv
 import os
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -7,6 +8,7 @@ import pytest
 os.environ["SDL_VIDEODRIVER"] = "dummy"          # no screen needed
 pygame = pytest.importorskip("pygame")
 
+from core.controls import Command                       # noqa: E402
 from driver.lane import Confidence                   # noqa: E402
 from driver.params import Params                       # noqa: E402
 from sim.broadcast import (HOLD_S, KEYS, Layout, StateHold, _surface, driving_state,    # noqa: E402
@@ -341,6 +343,40 @@ def test_driving_state(args, text, color):
     assert (state.text, state.color) == (text, color)
 
 
+def _car_in_a_right_turn():
+    """The real car's window with the driver's own right turn running, one edge in view."""
+    from sim.broadcast import _state
+    s, cam, link, now = setup()
+    feed(cam, now, 0)
+    s.tick(Held())
+    s.driver.controller.corner_since, s.driver.controller.corner_side = 0.0, 1
+    s.last = replace(s.last, result=replace(s.last.result, confidence=Confidence.ONE_EDGE, turned_deg=30.0,
+                                            command=Command(100, 6.0)))
+    return s, lambda: _state(s).text
+
+
+def test_the_state_is_the_cars_not_what_the_driver_would_do():
+    # the driver keeps looking and deciding also while its commands go nowhere
+    s, text = _car_in_a_right_turn()
+    s.mode, s.wanted = "manual", Command.stop()
+    assert text() == "One edge"
+    s.last = replace(s.last, result=replace(s.last.result, command=Command(50, -5.0)))
+    assert text() == "One edge"
+    s.wanted = Command(50, -20.0)                               # backing up by hand
+    assert text() == "Backing up"
+
+
+@pytest.mark.parametrize("stopped", ["", "paused", "menu_open", "video"])
+def test_a_stopped_car_is_not_turning(stopped):
+    s, text = _car_in_a_right_turn()
+    s.mode, s.wanted = "auto", Command(100, 6.0)
+    if stopped == "video":
+        s.camera.latest = lambda: None
+    elif stopped:
+        setattr(s, stopped, True)
+    assert text() == ("One edge" if stopped else "Turning right 30\u00b0")
+
+
 def test_the_angle_does_not_make_a_new_state():
     a = driving_state(Confidence.ONE_EDGE, 6, 40.0, 1, False)
     b = driving_state(Confidence.ONE_EDGE, 6, 60.0, 1, False)
@@ -375,6 +411,12 @@ def test_speed_line_is_the_measured_speed():
     assert speed_line(7.0) == "about 7 cm/s"
     assert speed_line(-10.0) == "about 21 cm/s"
     assert speed_line(7.0, "mat") == "about 5 cm/s"            # a third slower on the mat
+
+
+def test_speed_line_knows_the_car_is_slower_at_full_lock():
+    assert speed_line(10.0, "mat") == "about 16 cm/s"
+    assert speed_line(10.0, "mat", 100) == "about 10 cm/s"
+    assert speed_line(10.0, "mat", 0) == "about 11 cm/s"
 
 
 @pytest.mark.parametrize("track, surface", [("real_mat", "mat"), ("dark_mat", "tiles")])

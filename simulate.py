@@ -22,7 +22,7 @@ import sys
 
 from core.car_link import RTSP_URL, CarCamera, CarLink
 from driver.params import load_params
-from sim.params import load_sim_params
+from sim.params import read_sim_params
 from sim.run import _fail
 from sim.session import Session
 from sim.track import TRACK_NAMES, load_track
@@ -52,7 +52,8 @@ def main(argv=None) -> int:
         if not args.car:
             if args.track is not None:
                 load_track(args.track)
-            load_sim_params(args.sim_params)                   # a bad file ends here, not when a track opens
+            # once, here: a bad file ends the program now, not when a track opens
+            sim = read_sim_params(args.sim_params) if args.sim_params is not None else None
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         return _fail(str(exc))
 
@@ -61,7 +62,7 @@ def main(argv=None) -> int:
         from sim.picker import TrackPicker
 
         def make_session(name: str) -> Session:
-            return Session(name, args.sim_params, params, seed, args.out_dir, args.record)
+            return Session(name, sim, params, seed, args.out_dir, args.record)
 
         session = make_session(args.track) if args.track is not None else None
         broadcast.run_app(make_session, TrackPicker(), session=session)

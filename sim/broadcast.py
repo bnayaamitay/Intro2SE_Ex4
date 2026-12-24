@@ -163,9 +163,10 @@ def _driver(session):
 
 
 def _state(session) -> DriveState:
+    """What the car does: the driver goes on deciding while its commands go nowhere (Manual, pause)."""
     result, controller = session.last.result, _driver(session).controller
-    return driving_state(result.confidence, result.command.speed, result.turned_deg,
-                         controller.corner_side, controller.in_uturn)
+    side = controller.corner_side if session.driver_drives else 0
+    return driving_state(result.confidence, session.wanted.speed, result.turned_deg, side, controller.in_uturn)
 
 
 def gauge_end(speed: float, top: float, lock: Optional[float] = None) -> int:
@@ -175,9 +176,9 @@ def gauge_end(speed: float, top: float, lock: Optional[float] = None) -> int:
     return next((end for end in GAUGE_ENDS if most <= end + 1e-9), GAUGE_ENDS[-1])
 
 
-def speed_line(speed: float, surface: str = "tiles") -> str:
+def speed_line(speed: float, surface: str = "tiles", wheel: float = 50.0) -> str:
     """The speed as measured on the car (core/car_specs.py) for this command, on this surface."""
-    return f"about {round(abs(car_specs.speed_cm_s(speed, surface)))} cm/s"
+    return f"about {round(abs(car_specs.turn_speed_cm_s(speed, car_specs.steer_deg(wheel), surface=surface)))} cm/s"
 
 
 def _surface(session) -> str:
@@ -469,7 +470,7 @@ def _draw_gauges(screen: pygame.Surface, session: Session, layout: Layout) -> py
     value = f"R {round(-speed)}%" if speed < 0 else f"{round(speed)}%"
     label = layout.value.render(value, True, WHITE)
     screen.blit(label, label.get_rect(center=(g.centerx, g.centery - round(4 * u))))
-    cap = layout.unit.render(speed_line(speed, _surface(session)), True, MUTED)
+    cap = layout.unit.render(speed_line(speed, _surface(session), wheel), True, MUTED)
     screen.blit(cap, cap.get_rect(center=(g.centerx, g.centery + round(28 * u))))
     mark = layout.unit.render(str(end), True, MUTED)          # where the arc ends, in its gap
     screen.blit(mark, mark.get_rect(center=(g.centerx + round(26 * u), g.centery + round(53 * u))))

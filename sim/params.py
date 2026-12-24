@@ -125,13 +125,14 @@ def real_car_params(**changes) -> SimParams:
     return SimParams(**real)
 
 
-def sim_for(track, sim: Optional[Union[SimParams, str, Path]] = None) -> SimParams:
+def sim_for(track, sim: Optional[Union[SimParams, str, Path, dict]] = None) -> SimParams:
     """The settings of a race on track: the given ones, else the track's own, which are the real car's
     on a track the car was measured on (its surface says so), else the defaults. A settings file
-    (its path) goes on top of the track's own."""
+    (its path, or what read_sim_params read from it) goes on top of the track's own."""
     if isinstance(sim, SimParams):
         return sim
-    return load_sim_params(sim, real_car_params() if track.surface != "tiles" else SimParams())
+    own = real_car_params() if track.surface != "tiles" else SimParams()
+    return dataclasses.replace(own, **sim) if isinstance(sim, dict) else load_sim_params(sim, own)
 
 
 def old_car_driver(params: Optional[Params] = None) -> Params:
@@ -153,9 +154,12 @@ _MAY_BE_NEGATIVE = {"cam_yaw_deg", "lamp_heading_deg"}
 def load_sim_params(path: Optional[Union[str, Path]], base: Optional[SimParams] = None) -> SimParams:
     """Load from a JSON file. Missing keys keep the values of base (None: the defaults); path None =
     base itself. Unknown keys and bad values raise ValueError naming the key."""
-    params = base or SimParams()
-    if path is None:
-        return params
+    return dataclasses.replace(base or SimParams(), **(read_sim_params(path) if path is not None else {}))
+
+
+def read_sim_params(path: Union[str, Path]) -> dict:
+    """What a settings file sets, each value checked: the changes to make to the track's own settings."""
+    params, changes = SimParams(), {}
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError("the simulator parameters file must contain a JSON object")
@@ -179,5 +183,5 @@ def load_sim_params(path: Optional[Union[str, Path]], base: Optional[SimParams] 
             raise ValueError(f"jpeg_quality must be 1..100, got {value!r}")
         if key == "horizon_row" and value >= FRAME_HEIGHT - 2:
             raise ValueError(f"horizon_row must be inside the frame (0..{FRAME_HEIGHT - 2}), got {value!r}")
-        setattr(params, key, value)
-    return params
+        changes[key] = value
+    return changes

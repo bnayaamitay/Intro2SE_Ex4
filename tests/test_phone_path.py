@@ -127,6 +127,14 @@ def test_jumps_are_dropped():
     assert np.nanmax(np.abs(track.y - 20)) < 0.01
 
 
+def test_a_car_seen_only_now_and_then_is_said_so():
+    t = np.arange(0, 60, 0.4)
+    obs = np.c_[t, 10 + 0.5 * t, np.full(len(t), 20.0), np.full(len(t), 12.0), np.full(len(t), 50.0),
+                np.full(len(t), 35.0), np.full(len(t), 100.0)]
+    with pytest.raises(ValueError, match="not found in enough frames"):
+        pp.make_track(obs, car_height_cm=0.0)
+
+
 def _commands():
     """A recording: straight at 6 %, a right lock, straight at 7 %, a left lock."""
     T = np.arange(20.0, 80.0, 0.05)

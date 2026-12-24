@@ -126,6 +126,15 @@ class CarSession:
         age = self.video_age
         return age is None or age > self.params.memory_timeout_s
 
+    @property
+    def driver_drives(self) -> bool:
+        """The car runs the driver's own commands now."""
+        return self.mode == "auto" and not self._held_still
+
+    @property
+    def _held_still(self) -> bool:
+        return self.paused or self.menu_open or self.no_video or self._calibration is not None
+
     # --- one window frame -----------------------------------------------------------
 
     def wait_frame(self, seconds: float) -> bool:
@@ -151,7 +160,7 @@ class CarSession:
             held = replace(held, faster=False)
         if self._calibration is not None:
             self._calibrate_step(step)
-        if self.paused or self.menu_open or self.no_video or self._calibration is not None:
+        if self._held_still:
             self.wanted = Command.stop()
         elif self.mode == "manual":
             if self.speed_lock is not None and (held.faster or held.slower):

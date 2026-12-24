@@ -287,6 +287,8 @@ def make_track(obs: np.ndarray, car_height_cm: float = CAR_HEIGHT_CM) -> Track:
         my = np.array([np.median(y[m]) for m in near])
         keep = np.hypot(x - mx, y - my) < JUMP_CM
         t, x, y = t[keep], x[keep], y[keep]
+    if not any((np.abs(t - a) < SMOOTH_WINDOW_S).sum() >= SMOOTH_MIN for a in t):
+        raise ValueError("the car was not found in enough frames")
     grid = np.arange(t[0], t[-1] + 1e-6, 1 / RATE_HZ)
     out = np.full((len(grid), 4), np.nan)           # x, y, vx, vy
     for i, a in enumerate(grid):
