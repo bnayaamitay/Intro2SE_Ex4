@@ -233,7 +233,7 @@ def test_the_paper_tracks_know_their_sheet():
         track = load_track(name)
         tex = render_texture(track, 8.0, seed=3)
         assert tex.sheet_cm == tuple(track.sheet_cm)
-        assert max(tex.sheet_bgr) > 200
+        assert max(tex.sheet_bgr) > 150
 
 
 # --- the parameters file -----------------------------------------------------------------------

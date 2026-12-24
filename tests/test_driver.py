@@ -68,7 +68,7 @@ def test_no_target_image_when_the_steering_point_is_outside_the_frame(monkeypatc
     from dataclasses import replace
     d = Driver(P)
     real = d.lane_finder.find
-    monkeypatch.setattr(d.lane_finder, "find", lambda bev, valid: replace(real(bev, valid), target_cm=(60.0, 18.0)))
+    monkeypatch.setattr(d.lane_finder, "find", lambda *a: replace(real(*a), target_cm=(60.0, 18.0)))
     r = d.step(frame(), 0.0)
     assert r.confidence != Confidence.LOST and r.target_image is None
     draw(frame(), r)

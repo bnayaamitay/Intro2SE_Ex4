@@ -277,7 +277,7 @@ def test_the_driver_hands_the_cameras_yaw_to_the_paths_memory(on):
     d.set_calibration(car_calibration(Mount(horizon_row=193.0)))
     got = []
     find = d.path_finder.find
-    d.path_finder.find = lambda *a: got.append(a[-1]) or find(*a)
+    d.path_finder.find = lambda *a: got.append(a[6]) or find(*a)
     rays, room = room_rays(None, 193.0), room_panorama(seed=4)
     for i in range(4):
         d.step(room_frame(room, 1.5 * i, rays, noise=2.0, seed=i), 0.07 * i)

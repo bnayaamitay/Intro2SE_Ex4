@@ -462,13 +462,15 @@ def _drop_areas(mask: np.ndarray, px_per_cm: float) -> np.ndarray:
 
 
 def find_points(bev: np.ndarray, valid: np.ndarray, params: Params, sp: SimpleParams, birdseye,
-                guide: Optional[Path], surface: Optional[np.ndarray] = None, turning: bool = False) -> Points:
+                guide: Optional[Path], surface: Optional[np.ndarray] = None, turning: bool = False,
+                lines_seen=None) -> Points:
     """The typed line points of this view. turning (the car in a sharp turn): a dash may lie
     in any direction and anywhere an edge may, not only along the guide and within half a road
     of it. The guide is the path carried from the last frame, and in full right lock it is off:
     in the right U-turn of run 161323 most dash-shaped blobs were dropped for their direction
-    or place against it (3.6 dash points a frame, against 35 in the left turns)."""
-    mask, joints = find_lines(bev, valid, params, surface)
+    or place against it (3.6 dash points a frame, against 35 in the left turns).
+    lines_seen: this view's lines, when they are known already (driver/mat.py)."""
+    mask, joints = find_lines(bev, valid, params, surface) if lines_seen is None else lines_seen
     mask = _drop_areas(mask, birdseye.px_per_cm)
     width_px = sp.road_width_cm * birdseye.px_per_cm
     any_from = params.dash_any_angle_from_cm if params.dash_any_angle_from_cm > 0 else math.inf

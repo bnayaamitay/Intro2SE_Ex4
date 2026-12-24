@@ -38,13 +38,32 @@ def line_mask(bev: np.ndarray, valid: np.ndarray, params: Params,
     return find_lines(bev, valid, params, surface)[0]
 
 
-def find_lines(bev: np.ndarray, valid: np.ndarray, params: Params,
-               surface: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray]:
+def color_of(bgr: np.ndarray) -> np.ndarray:
+    """A color without its brightness: the red and green shares of B + G + R, from grey's (a third each)."""
+    b, g, r = (float(v) for v in bgr)
+    total = max(b + g + r, 1.0)
+    return np.array([r / total - 1 / 3, g / total - 1 / 3])
+
+
+def colors_of(bgr: np.ndarray) -> np.ndarray:
+    """color_of each of (N, 3) pixels, or sums of pixels: (N, 2)."""
+    total = np.maximum(bgr.sum(axis=1), 1.0)
+    return np.stack([bgr[:, 2] / total - 1 / 3, bgr[:, 1] / total - 1 / 3], axis=1)
+
+
+def color_share(bgr: np.ndarray, color: np.ndarray) -> np.ndarray:
+    """How much of that color (color_of) each of (N, 3) pixels, or sums of pixels, has: 1 = the same, 0 = grey."""
+    return colors_of(bgr) @ color / float(color @ color)
+
+
+def find_lines(bev: np.ndarray, valid: np.ndarray, params: Params, surface: Optional[np.ndarray] = None,
+               color: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray]:
     """(the line pixels, those of them that only the mending drew: a line they are part of is no dash).
 
     A line pixel differs strongly from the road color. The last pixels at the border of the camera's
     view are blended with the black outside it, so they are left out (they would look like lines).
-    surface: the road color to compare with (default: surface_color of this view)."""
+    surface: the road color to compare with (default: surface_color of this view).
+    color: the road's own color (driver/mat.py): only the lines on it are left (on_mat)."""
     if surface is None:
         surface = surface_color(bev, valid, params)
     # the sum over the channels of |pixel - surface| against 3 x the threshold (the mean's test),
@@ -53,7 +72,10 @@ def find_lines(bev: np.ndarray, valid: np.ndarray, params: Params,
     table = np.abs(_LEVELS - np.asarray(surface, np.float32).reshape(1, 1, 3))
     total = cv2.transform(cv2.LUT(bev, table), np.ones((1, 3), np.float32))
     inner = cv2.erode(valid.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=2).astype(bool)
-    mask = inner & (total > 3.0 * brightness_scale(surface, params) * row_thresholds(valid.shape[0], params)[:, None])
+    limits = 3.0 * brightness_scale(surface, params) * row_thresholds(valid.shape[0], params)[:, None]
+    mask = inner & (total > limits)
+    if color is not None:
+        mask = on_mat(mask, bev, valid, color, limits, params.bev_px_per_cm)
     if params.mend_gap_cm <= 0:
         return mask, np.zeros_like(mask)
     whole = mend_lines(mask, bev, params, float(np.sum(surface)))
@@ -123,6 +145,54 @@ def row_thresholds(h: int, params: Params) -> np.ndarray:
     a, b = params.line_far_from_cm, max(params.line_far_cm, params.line_far_from_cm + 1e-6)
     k = np.clip((fwd - a) / (b - a), 0.0, 1.0)
     return base + k * (params.line_far_threshold - base)
+
+
+# A line on the mat has the mat's color around it, on the floor the floor's (driver/mat.py). The share of
+# the mat's color around 17,000 thin lines of 16 real drives: on the floor -0.5 to 0.3, on the mat 0.5 to
+# 1.4, few between
+ON_MAT_SHARE = 0.4
+AROUND_CM = 0.5             # around a line: this far from it
+FLOOR_CM2 = 4.0             # a piece this large, with less than SOLID of its own area around it, is no line (a line
+SOLID = 0.3                 # 0.6 cm thick has 1.7 times its area around it): floor as far from the mat's color as a
+                            # line is, or what stands on it
+
+
+def on_mat(mask: np.ndarray, bev: np.ndarray, valid: np.ndarray, color: np.ndarray, limits: np.ndarray,
+           ppc: float) -> np.ndarray:
+    """The line pixels on the road's own surface (color: color_of it), piece by piece. Where the floor is
+    in the mask too, a road line that touches it is one piece with it: such a piece is taken apart, and
+    what differs from the floor as a line does (limits: of |B| + |G| + |R|, by row) is looked at again."""
+    labels, area, off = _off_mat(mask, bev, valid, color, ppc)
+    if not off.any():
+        return mask
+    kept = mask & ~off[labels]
+    if area[off].max() >= FLOOR_CM2 * ppc * ppc:
+        gone = mask & ~kept
+        floor = np.median(bev[gone][::7], axis=0)
+        table = np.abs(_LEVELS - np.asarray(floor, np.float32).reshape(1, 1, 3))
+        ink = gone & (cv2.transform(cv2.LUT(bev, table), np.ones((1, 3), np.float32)) > limits)
+        if ink.any():
+            labels, _, off = _off_mat(ink, bev, valid, color, ppc)
+            kept |= ink & ~off[labels]
+    return kept
+
+
+def _off_mat(mask: np.ndarray, bev: np.ndarray, valid: np.ndarray, color: np.ndarray,
+             ppc: float) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The pieces of the mask: (their labels, each one's pixels, which of them are not lines on the mat).
+    One with nothing in view around it counts as on the mat: there is no sign against it."""
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8, ltype=cv2.CV_16U)
+    k = 2 * max(1, int(round(AROUND_CM * ppc))) + 1
+    near = cv2.dilate(labels, np.ones((k, k), np.uint8))
+    at = np.flatnonzero((near > 0) & ~mask & valid)
+    owner, pixels = near.ravel()[at], bev.reshape(-1, 3)[at]
+    sums = np.stack([np.bincount(owner, pixels[:, c], n) for c in range(3)], axis=1)
+    around = np.bincount(owner, minlength=n)
+    area = stats[:, cv2.CC_STAT_AREA]
+    off = (around > 0) & (color_share(sums, color) < ON_MAT_SHARE)
+    off |= (area >= FLOOR_CM2 * ppc * ppc) & (around < SOLID * area)
+    off[0] = False                                       # the road itself
+    return labels, area, off
 
 
 # A line that a lamp's glare broke (mend_gap_cm). Run 20261223_230502, 65.1 s: rows of ceiling lamps

@@ -652,10 +652,11 @@ class LaneFinder:
 
     # --- main ----------------------------------------------------------------
 
-    def find(self, bev: np.ndarray, valid: np.ndarray) -> LaneEstimate:
-        """The lane in this bird's-eye view (and, with the corner switch, a sharp corner ahead)."""
+    def find(self, bev: np.ndarray, valid: np.ndarray, lines=None) -> LaneEstimate:
+        """The lane in this bird's-eye view (and, with the corner switch, a sharp corner ahead).
+        lines: this view's lines, when they are known already (driver/mat.py)."""
         self._edge_px = None
-        est = self._find(bev, valid)
+        est = self._find(bev, valid, lines)
         if not self.p.corner or self._edge_px is None:
             return est
         h, w = valid.shape
@@ -755,10 +756,10 @@ class LaneFinder:
                     side = s
         return cm, side
 
-    def _find(self, bev: np.ndarray, valid: np.ndarray) -> LaneEstimate:
+    def _find(self, bev: np.ndarray, valid: np.ndarray, lines=None) -> LaneEstimate:
         p = self.p
         h, w = valid.shape
-        mask, joints = find_lines(bev, valid, p)
+        mask, joints = find_lines(bev, valid, p) if lines is None else lines
 
         known_width = self.width_px is not None
         width = self.width_px if known_width else p.startup_width_frac_of_bev * w

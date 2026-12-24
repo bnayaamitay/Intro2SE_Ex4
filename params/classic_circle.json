@@ -56,6 +56,7 @@
   "corner_side_from_far": true,
   "line_ref_brightness": 450.0,
   "mend_gap_cm": 9.0,
+  "mat_color": true,
   "steer_fixed": true,
   "corner_done_one_edge_s": 5.0,
   "along_path": true,

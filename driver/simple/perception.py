@@ -62,14 +62,15 @@ class PathFinder:
         return dataclasses.replace(self.sp, road_width_cm=self.width.value)
 
     def find(self, bev: np.ndarray, valid: np.ndarray, birdseye, ran: Command, dt: float,
-             turning: bool = False, yaw_deg: Optional[float] = None) -> Optional[Path]:
+             turning: bool = False, yaw_deg: Optional[float] = None, lines=None) -> Optional[Path]:
         """This frame's path, after the memory moved by `ran` (the command that moved the car
-        since the last frame) for dt seconds; yaw_deg: how far the car turned, when measured."""
+        since the last frame) for dt seconds; yaw_deg: how far the car turned, when measured;
+        lines: this view's lines, when they are known already (driver/mat.py)."""
         sp = self.sp_now()                      # this frame works with the width kept so far
         self.memory.advance(ran, dt, yaw_deg)
         self.tips.advance(ran, dt, yaw_deg)
-        points = find_points(bev, valid, self.params, sp, birdseye, self.memory.guide(),
-                             self.road_color(bev, valid), turning)
+        surface = self.road_color(bev, valid) if lines is None else None
+        points = find_points(bev, valid, self.params, sp, birdseye, self.memory.guide(), surface, turning, lines)
         self.last_points = points
         self.tips.see(points.tips)
         self.width.update(measure_width(points, sp))                          # counts from the next frame

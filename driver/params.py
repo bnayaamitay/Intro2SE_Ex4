@@ -82,6 +82,8 @@ class Params:
     line_far_cm: float = 22.0          # ...to line_far_threshold at this distance and beyond
     mend_gap_cm: float = 0.0           # a line a lamp's glare broke is one line again: gaps up to this long, where the
                                        # line is still seen (lines.mend_lines; 0 = off; run 20261223_230502, #50)
+    mat_color: bool = False            # on/off: a road with a color of its own (the pink mat): only lines with that
+                                       # color around them count, not the floor's (driver/mat.py; run 20261224_112719)
     surface_patch_frac: float = 0.25   # bottom part of the view used to measure the road color (large enough that
                                        # stripes under the car, like the start line, are not taken for the road)
 

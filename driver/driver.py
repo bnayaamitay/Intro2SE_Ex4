@@ -18,6 +18,7 @@ from core.controls import FRAME_HEIGHT, FRAME_WIDTH, Command
 from driver.birdseye import BirdsEye
 from driver.controller import Controller, travel_cm_s
 from driver.lane import Confidence, LaneEstimate, LaneFinder, extend_to, far_point
+from driver.mat import MatColor
 from driver.params import Calibration, Params
 from driver.road_view import RoadView
 from driver.simple.params import SimpleParams
@@ -51,6 +52,7 @@ class Driver:
         self.yaw = self._camera_yaw(calibration)   # with turn_by_angle: the car's yaw from its camera
         self.lane_finder = LaneFinder(params, self.birdseye.px_per_cm, self.birdseye.near_cm)
         self.controller = Controller(params)
+        self.mat = MatColor(params) if params.mat_color else None   # which lines are on the mat
         self.path_finder = None                  # with along_path: the path along the road (#50)
         if params.along_path:
             self.path_finder = PathFinder(params, SimpleParams(max_turn_deg=params.path_max_turn_deg))
@@ -80,6 +82,8 @@ class Driver:
             self.path_finder.forget()
         if self.yaw is not None:
             self.yaw.reset()
+        if self.mat is not None:
+            self.mat.forget()
 
     def ran(self, cmd: Command) -> None:
         """The command that really moved the car since the last frame. A replay of a recorded
@@ -97,6 +101,7 @@ class Driver:
             self.controller.take_yaw(yaw)
         bev, valid = self.birdseye.warp(small)
         self.lane_finder.pursuit_cm = self.controller.pursuit_cm()
+        lines = self.mat.lines(bev, valid) if self.mat is not None else None   # for both finders
         path = None
         if self.path_finder is not None:
             dt = t - self._last_t if self._last_t is not None and t > self._last_t else 0.0
@@ -104,10 +109,12 @@ class Driver:
             turning = self.params.turn_dashes_any_angle and (
                 self.controller.in_corner or self.controller.in_turn_memory)
             path = self.path_finder.find(bev, valid, self.birdseye, ran, dt, turning,
-                                         yaw if self.params.memory_camera_yaw else None)
+                                         yaw if self.params.memory_camera_yaw else None, lines)
             self._ran = None
         self._last_t = t
-        lane = self.lane_finder.find(bev, valid)
+        lane = self.lane_finder.find(bev, valid, lines)
+        if self.mat is not None:
+            self.mat.learn(lane.confidence)
         if path is not None:
             lane = self._with_path(lane, path, t)
             if self.params.path_lock and not self.controller.in_corner:
