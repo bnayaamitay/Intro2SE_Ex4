@@ -8,6 +8,7 @@ import pytest
 from core import car_specs
 from driver.controller import Controller, travel_cm_s
 from driver.lane import Confidence
+from driver.params import Params
 from tests.test_far_point import lane
 from tests.test_uturn import LONG, ulane
 
@@ -252,7 +253,6 @@ def test_without_the_switch_the_timers_rule():
 def test_the_driver_hands_the_cameras_yaw_to_the_controller():
     from driver.camera import Mount, car_calibration
     from driver.driver import Driver
-    from driver.params import Params
     from tests.synth import room_frame, room_panorama, room_rays
     d = Driver(dataclasses.replace(Params(), turn_by_angle=True))
     d.set_calibration(car_calibration(Mount(horizon_row=193.0)))
@@ -270,7 +270,6 @@ def test_the_driver_hands_the_cameras_yaw_to_the_controller():
 def test_the_driver_hands_the_cameras_yaw_to_the_paths_memory(on):
     from driver.camera import Mount, car_calibration
     from driver.driver import Driver
-    from driver.params import Params
     from tests.synth import room_frame, room_panorama, room_rays
 
     p = dataclasses.replace(Params(), along_path=True, uturn_cue=True, turn_by_angle=True, memory_camera_yaw=on)
@@ -290,7 +289,6 @@ def test_the_driver_hands_the_cameras_yaw_to_the_paths_memory(on):
 
 def test_without_the_switch_the_driver_measures_no_yaw():
     from driver.driver import Driver
-    from driver.params import Params
     assert Driver(Params()).yaw is None
 
 
@@ -337,3 +335,51 @@ def test_a_u_turn_bends_back_only_past_its_one_edge_angle():
     assert c.corner_since is not None
     feed(c, bent(-28.0), 1.0, 10, t0=t)
     assert c.corner_since is None
+
+
+# turn_fast_speed: faster on the full-lock circle, slower again before the turn's end
+FAST = dataclasses.replace(ANGLE, corner_speed=6.05, speed_max=7.06, turn_fast_speed=8.07,
+                           turn_fast_to_deg=35.0, uturn_fast_to_deg=125.0)
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+@pytest.mark.parametrize("tip, to_deg", [(False, 35), (True, 125)])
+def test_a_turn_is_fast_until_it_slows_down_for_its_end(tip, to_deg, side):
+    c = turn(FAST, side=side, tip=tip, yaw=0.0)
+    assert c.last.speed == 8.07                  # at once: the wheel locks before the motor speeds up
+    t = feed(c, LOST, side * 1.0, to_deg - 1)
+    assert (c.last.wheel, c.last.speed) == (50 + 50 * side, 8.07)
+    feed(c, LOST, side * 1.0, 1, t0=t)
+    assert (c.last.wheel, c.last.speed) == (50 + 50 * side, 6.05)
+
+
+def test_a_turn_is_fast_only_while_the_camera_reads_its_angle():
+    # a guessed angle would come too late: the last turns' rate is mostly a slow one
+    c = turn(FAST, yaw=None)
+    assert c.last.speed == 6.05
+    t = feed(c, LOST, 1.0, 10)
+    assert c.last.speed == 8.07
+    feed(c, LOST, None, 1, t0=t)
+    assert c.last.speed == 6.05
+
+
+def test_a_fast_turn_slows_down_as_soon_as_the_road_lies_straight_ahead():
+    # a corner taken for a U-turn is over at 90 deg, long before uturn_fast_to_deg
+    p = dataclasses.replace(FAST, corner_done_frames=3)
+    c = turn(p, tip=True, yaw=0.0)
+    t = feed(c, LOST, 1.0, 90)
+    assert c.last.speed == 8.07
+    feed(c, bent(0.0, p=p), 1.0, 1, t0=t)
+    assert c.in_corner and c.last.speed == 6.05
+
+
+def test_a_turn_judged_by_the_seconds_is_never_fast():
+    c = turn(dataclasses.replace(FAST, turn_by_angle=False), yaw=0.0)
+    feed(c, LOST, 1.0, 5)
+    assert c.last.speed == 6.05
+
+
+def test_a_fast_speed_below_the_corners_own_changes_nothing():
+    c = turn(dataclasses.replace(FAST, turn_fast_speed=5.04), yaw=0.0)
+    assert c.last.speed == 6.05
+    assert Params().turn_fast_speed == 0.0       # off by default

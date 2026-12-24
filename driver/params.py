@@ -139,6 +139,12 @@ class Params:
                                       # roads (24 cm), so the car comes out over the outer line, and the hold kept
                                       # its wheels there for 2 s more (the real mat's second U-turn)
     corner_speed: float = 30.0        # speed % meanwhile
+    turn_fast_speed: float = 0.0      # ...with turn_by_angle, speed % in the turn's first part, also above speed_max
+                                      # (0 = off): the full-lock circle is as wide at 8 and 10 % as at 6 %
+                                      # (2026-12-15), and the car was at full lock for 58 s of a 98 s lap (2026-12-23)
+    turn_fast_to_deg: float = 35.0    # ...until the car has turned this much: the motor follows a lower speed 0.5 s
+                                      # later, and slows down for about 0.4 s more
+    uturn_fast_to_deg: float = 125.0  # ...in a U-turn
     corner_slow_cm: float = 30.0      # a line across this near (any side, or none yet; up to corner_side_keep_s ago): no faster than corner_speed
     corner_done_deg: float = 25.0     # the turn ends on a lane within this of straight ahead, no line across,
     corner_done_past_deg: float = 0.0 # ...or, on a lane sure enough and past corner_done_out_deg (a U-turn:
@@ -393,6 +399,7 @@ _NON_NEGATIVE = {"turn_commit_wheel", "turn_commit_ramp", "march_min_tilt", "bac
                  "corner_turn_left_cm", "corner_out_right_cm", "corner_pre_right_wheel", "corner_done_line_cm",
                  "corner_out_right_wheel", "far_bend_min_cm", "far_out_wheel", "corner_done_one_edge_s",
                  "corner_exit_hold_s", "path_after_corner_s", "jolt_after_corner_s", "corner_done_past_deg", "uturn_turn_cm",
+                 "turn_fast_speed", "turn_fast_to_deg", "uturn_fast_to_deg",
                  "corner_done_one_edge_deg", "uturn_done_one_edge_deg", "corner_done_out_deg", "corner_max_deg",
                  "uturn_max_deg", "yaw_min_response", "corner_done_one_edge_right_deg", "yaw_missing_max",
                  "mend_gap_cm", "corner_side_max_cm", "uturn_keep_s"}

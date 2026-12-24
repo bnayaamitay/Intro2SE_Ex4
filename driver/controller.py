@@ -653,7 +653,18 @@ class Controller:
                 self.lost_since, self.tight_frames, self.turn_blocked = None, 0, True
                 return None
         wheel = float(WHEEL_CENTER + self.corner_side * (WHEEL_MAX - WHEEL_CENTER))
-        return Command(wheel=wheel, speed=min(p.corner_speed, p.speed_max))
+        return Command(wheel=wheel, speed=self._turn_speed())
+
+    def _turn_speed(self) -> float:
+        """The speed on the full-lock circle: turn_fast_speed until the turn is far enough to slow
+        down for its end, or the road already lies straight ahead, while the camera reads the angle;
+        else corner_speed."""
+        p = self.p
+        slow = min(p.corner_speed, p.speed_max)
+        until = p.uturn_fast_to_deg if self._uturn_turn else p.turn_fast_to_deg
+        if self._yaw is None or not self._by_angle() or self._turned >= until or self._corner_done > 0:
+            return slow
+        return max(slow, p.turn_fast_speed)
 
     def _resting(self, side: int, t: float) -> bool:
         """Too soon after the last corner turn for one to side (corner_rest_s)."""
