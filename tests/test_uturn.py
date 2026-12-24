@@ -213,6 +213,32 @@ def test_a_passed_tip_counts_only_when_seen_in_many_frames(seen, passed, goes_on
     assert (c.corner_since is not None) == goes_on
 
 
+def _left_turn_with_a_tip_then_right_line(p, blind_s, tip_side=1):
+    """A left turn with a U-turn's tip in view while it runs, blind_s of road with no tip in view, then
+    the line across of a right turn."""
+    c = Controller(p)
+    run(c, [lane(0.0, corner_cm=p.corner_turn_left_cm - 1.0, corner_side=-1, p=p)], t0=0.0)
+    assert c.corner_side == -1
+    run(c, [dataclasses.replace(ulane(tip_side, p=p), heading_deg=-60.0)] * 40, t0=0.04)
+    run(c, [ulane(0, p=p)] * p.corner_done_frames, t0=1.64)          # the road straight ahead: the turn ends
+    assert c.corner_since is None
+    ends = 1.64 + 0.04 * p.corner_done_frames
+    run(c, [ulane(0, p=p)] * round(blind_s / 0.04), t0=ends)
+    run(c, [ulane(0, corner_cm=p.corner_turn_cm - 1.0, corner_side=1, p=p)], t0=ends + blind_s)
+    assert c.corner_side == 1
+    return c
+
+
+def test_a_tip_seen_during_the_turn_before_makes_the_next_lock_a_u_turn():
+    # simulated mat, 2026-12-24: the left turn ended 12 deg past straight ahead and the tip of the U-turn
+    # after it was out of the view. In 6 of 16 passes the full lock came 0.13 s later and was taken for a
+    # corner's: it ended 40 deg too early and the car left the road
+    p = dataclasses.replace(LONG, uturn_keep_s=0.5, corner_rest_same_side=True)
+    assert _left_turn_with_a_tip_then_right_line(p, 0.12).in_uturn
+    assert not _left_turn_with_a_tip_then_right_line(p, 0.6).in_uturn          # too long ago
+    assert not _left_turn_with_a_tip_then_right_line(p, 0.12, tip_side=-1).in_uturn
+
+
 def test_a_put_back_forgets_the_passed_tip():
     p = dataclasses.replace(LONG, uturn_keep_s=0.5)
     c = Controller(p)
