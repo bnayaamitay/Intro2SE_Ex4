@@ -266,6 +266,28 @@ def test_the_driver_hands_the_cameras_yaw_to_the_controller():
     assert seen[1:] == pytest.approx([1.5] * 3, abs=0.2)
 
 
+@pytest.mark.parametrize("on", [True, False])
+def test_the_driver_hands_the_cameras_yaw_to_the_paths_memory(on):
+    from driver.camera import Mount, car_calibration
+    from driver.driver import Driver
+    from driver.params import Params
+    from tests.synth import room_frame, room_panorama, room_rays
+
+    p = dataclasses.replace(Params(), along_path=True, uturn_cue=True, turn_by_angle=True, memory_camera_yaw=on)
+    d = Driver(p, "car")
+    d.set_calibration(car_calibration(Mount(horizon_row=193.0)))
+    got = []
+    find = d.path_finder.find
+    d.path_finder.find = lambda *a: got.append(a[-1]) or find(*a)
+    rays, room = room_rays(None, 193.0), room_panorama(seed=4)
+    for i in range(4):
+        d.step(room_frame(room, 1.5 * i, rays, noise=2.0, seed=i), 0.07 * i)
+    if on:
+        assert got[0] is None and got[1:] == pytest.approx([1.5] * 3, abs=0.2)
+    else:
+        assert got == [None] * 4
+
+
 def test_without_the_switch_the_driver_measures_no_yaw():
     from driver.driver import Driver
     from driver.params import Params

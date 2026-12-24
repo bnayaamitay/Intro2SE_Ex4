@@ -25,19 +25,25 @@ from driver.simple.path import Path, walk_path
 STRAIGHT_DEG = 0.1      # front wheels within this angle drive straight
 
 
-def move_points(xy: np.ndarray, wheel: float, distance_cm: float, params: Params) -> np.ndarray:
+def move_points(xy: np.ndarray, wheel: float, distance_cm: float, params: Params,
+                yaw_deg: Optional[float] = None) -> np.ndarray:
     """The same floor points in the car's frame after it drives distance_cm (negative =
     reverse) with the wheel at wheel: an arc around the rear axle of radius
-    wheelbase / tan(steer)."""
+    wheelbase / tan(steer); with yaw_deg (+ = right, measured), an arc that turns that much."""
     xy = np.asarray(xy, float).reshape(-1, 2)
     back = params.camera_to_rear_axle_cm
     px, py = xy[:, 0], xy[:, 1] + back                  # the rear axle's frame
-    steer = car_specs.steer_deg(wheel, params.max_steer_deg, params.max_steer_left_deg)
-    if abs(steer) < STRAIGHT_DEG:
-        return np.stack([px, py - distance_cm - back], axis=1)
-    r = params.wheelbase_cm / math.tan(math.radians(steer))   # signed: + = the center is to the right
-    theta = distance_cm / r                             # + = the car turned right
-    dx, dy = r * (1 - math.cos(theta)), r * math.sin(theta)
+    if yaw_deg is not None:
+        theta = math.radians(yaw_deg)
+        half = math.sin(theta / 2) / (theta / 2) if abs(theta) > 1e-9 else 1.0   # the chord's share of the arc
+        dx, dy = distance_cm * half * math.sin(theta / 2), distance_cm * half * math.cos(theta / 2)
+    else:
+        steer = car_specs.steer_deg(wheel, params.max_steer_deg, params.max_steer_left_deg)
+        if abs(steer) < STRAIGHT_DEG:
+            return np.stack([px, py - distance_cm - back], axis=1)
+        r = params.wheelbase_cm / math.tan(math.radians(steer))   # signed: + = the center is to the right
+        theta = distance_cm / r                         # + = the car turned right
+        dx, dy = r * (1 - math.cos(theta)), r * math.sin(theta)
     qx, qy = px - dx, py - dy
     c, s = math.cos(theta), math.sin(theta)             # the car turned right: the world turns left
     return np.stack([c * qx - s * qy, s * qx + c * qy - back], axis=1)
@@ -56,12 +62,13 @@ class PathMemory:
     def lost(self) -> bool:
         return len(self.xy) == 0
 
-    def advance(self, cmd: Command, dt: float) -> None:
-        """Move the samples by the car's motion under cmd for dt seconds."""
+    def advance(self, cmd: Command, dt: float, yaw_deg: Optional[float] = None) -> None:
+        """Move the samples by the car's motion under cmd for dt seconds (yaw_deg: how far it turned,
+        when that was measured)."""
         if self.lost or dt <= 0:
             return
         distance = travel_cm_s(cmd, self.params) * dt
-        self.xy = move_points(self.xy, cmd.wheel, distance, self.params)
+        self.xy = move_points(self.xy, cmd.wheel, distance, self.params, yaw_deg)
         self.age_cm = self.age_cm + abs(distance)
         keep = (self.age_cm < self.sp.memory_cm) & (self.xy[:, 1] >= -self.params.camera_to_rear_axle_cm)
         self.xy, self.age_cm = self.xy[keep], self.age_cm[keep]
@@ -117,16 +124,17 @@ class TipMemory:
         self._tip: Optional[list] = None        # [side, apex (2,), cm driven since last seen, sightings]
         self._new: Optional[list] = None        # [side, apex (2,), sightings, frames since last seen]
 
-    def advance(self, cmd: Command, dt: float) -> None:
-        """The car drove under cmd for dt seconds: the remembered apexes move."""
+    def advance(self, cmd: Command, dt: float, yaw_deg: Optional[float] = None) -> None:
+        """The car drove under cmd for dt seconds (and turned yaw_deg, when that was measured): the
+        remembered apexes move."""
         distance = travel_cm_s(cmd, self.params) * dt if dt > 0 else 0.0
         if self._new is not None:
-            self._new[1] = move_points(self._new[1], cmd.wheel, distance, self.params)[0]
+            self._new[1] = move_points(self._new[1], cmd.wheel, distance, self.params, yaw_deg)[0]
             self._new[3] += 1
             if self._new[3] > TIP_SIGHT_FRAMES:
                 self._new = None
         if self._tip is not None:
-            self._tip[1] = move_points(self._tip[1], cmd.wheel, distance, self.params)[0]
+            self._tip[1] = move_points(self._tip[1], cmd.wheel, distance, self.params, yaw_deg)[0]
             self._tip[2] += abs(distance)
             if self._tip[1][1] < TIP_PASSED_CM or self._tip[2] > TIP_KEEP_CM:
                 self._tip = None

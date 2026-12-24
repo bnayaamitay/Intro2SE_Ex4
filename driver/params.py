@@ -229,6 +229,11 @@ class Params:
     max_steer_left_deg: float = car_specs.MAX_STEER_LEFT_DEG  # ... to the left (the car turns wider)
     turn_slowdown: bool = True        # the car is slower in a turn, as measured (car_specs.turn_speed_cm_s):
                                       # for how far and how much it turned under its commands (the path's memory, a push)
+    on_mat: bool = False              # on/off: ...by the speeds measured on the printed mat, about 3/4 of the ones on
+                                      # floor tiles (car_specs.MAT_SPEED_SHARE); off: the tiles'
+    memory_camera_yaw: bool = False   # on/off: with turn_by_angle, the path's memory (and the tip's) turns by the
+                                      # camera's own yaw where it has one; off: by the commands' alone, which start
+                                      # 0.25 s before the car does and read a full lock 0.4-1.3x (driver/yaw.py)
     steer_gain: float = 1.0
 
     # --- speed (%) ---

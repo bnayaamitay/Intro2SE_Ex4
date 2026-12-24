@@ -89,9 +89,11 @@ class Driver:
         """Process one BGR frame of any size, taken at time t (seconds)."""
         h, w = frame.shape[:2]
         small = cv2.resize(frame, (FRAME_WIDTH, FRAME_HEIGHT), interpolation=cv2.INTER_AREA)
+        yaw = None
         if self.yaw is not None:
             yaw_dt = t - self._last_t if self._last_t is not None and t > self._last_t else None
-            self.controller.take_yaw(self.yaw.update(small, yaw_dt))
+            yaw = self.yaw.update(small, yaw_dt)
+            self.controller.take_yaw(yaw)
         bev, valid = self.birdseye.warp(small)
         self.lane_finder.pursuit_cm = self.controller.pursuit_cm()
         path = None
@@ -100,7 +102,8 @@ class Driver:
             ran = self._ran if self._ran is not None else self.controller.last
             turning = self.params.turn_dashes_any_angle and (
                 self.controller.in_corner or self.controller.in_turn_memory)
-            path = self.path_finder.find(bev, valid, self.birdseye, ran, dt, turning)
+            path = self.path_finder.find(bev, valid, self.birdseye, ran, dt, turning,
+                                         yaw if self.params.memory_camera_yaw else None)
             self._ran = None
         self._last_t = t
         lane = self.lane_finder.find(bev, valid)

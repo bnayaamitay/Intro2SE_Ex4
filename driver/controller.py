@@ -97,10 +97,11 @@ def steer_to_wheel(target_cm: Tuple[float, float], params: Params) -> float:
 def travel_cm_s(cmd: Command, params: Params) -> float:
     """How fast (cm/s) the car drives under cmd: the measured speed, slower in a turn
     (car_specs.turn_speed_cm_s) unless params.turn_slowdown is off."""
+    surface = "mat" if params.on_mat else "tiles"
     if not params.turn_slowdown:
-        return car_specs.speed_cm_s(cmd.speed)
+        return car_specs.speed_cm_s(cmd.speed, surface)
     steer = car_specs.steer_deg(cmd.wheel, params.max_steer_deg, params.max_steer_left_deg)
-    return car_specs.turn_speed_cm_s(cmd.speed, steer, params.max_steer_deg, params.max_steer_left_deg)
+    return car_specs.turn_speed_cm_s(cmd.speed, steer, params.max_steer_deg, params.max_steer_left_deg, surface)
 
 
 def speed_for_curvature(kappa: float, params: Params) -> float:

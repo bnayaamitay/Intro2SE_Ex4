@@ -1,10 +1,12 @@
 """Stage 3: the path is carried between frames, moved by the car's own commands."""
 
+import dataclasses
 import math
 
 import numpy as np
 import pytest
 
+from core import car_specs
 from core.controls import Command
 from driver.controller import travel_cm_s
 from driver.params import Params
@@ -38,6 +40,30 @@ def test_left_radius_is_wider():
     moved = move_points(np.array([[-r, -BACK], [0.0, 100.0]]), 0, math.pi / 2 * r, P)
     assert moved[0] == pytest.approx([-r, -BACK], abs=1e-6)
     assert moved[1, 0] > 70
+
+
+@pytest.mark.parametrize("wheel", [0.0, 30.0, 100.0])
+def test_a_measured_yaw_turns_the_points_as_the_same_turn_by_command(wheel):
+    xy = np.array([[0.0, 20.0], [-5.0, 12.0], [6.0, -2.0]])
+    steer = math.radians(car_specs.steer_deg(wheel, P.max_steer_deg, P.max_steer_left_deg))
+    yaw = math.degrees(3.0 / P.wheelbase_cm * math.tan(steer))
+    # the wheel is not read: the car turned as the camera saw (here as the command says)
+    assert move_points(xy, 50.0, 3.0, P, yaw_deg=yaw) == pytest.approx(move_points(xy, wheel, 3.0, P))
+
+
+def test_a_car_that_did_not_turn_yet_moves_its_points_straight_back():
+    # the wheels answer a command 0.25 s late: at full lock the camera still sees no turn
+    out = move_points(np.array([[2.0, 20.0]]), 100.0, 1.5, P, yaw_deg=0.0)
+    assert out == pytest.approx(np.array([[2.0, 18.5]]))
+
+
+def test_on_the_mat_the_memory_moves_by_the_mats_speeds():
+    p = dataclasses.replace(P, on_mat=True)
+    for wheel in (50.0, 100.0, 0.0):
+        cmd = Command(wheel, 6.0)
+        steer = car_specs.steer_deg(wheel, p.max_steer_deg, p.max_steer_left_deg)
+        assert travel_cm_s(cmd, p) == pytest.approx(car_specs.turn_speed_cm_s(6.0, steer, surface="mat"))
+    assert travel_cm_s(Command(50.0, 6.0), p) < 0.9 * travel_cm_s(Command(50.0, 6.0), P)
 
 
 def _straight(lateral=0.0, y0=8.0, y1=30.0, seen=(8.0, 30.0)):
