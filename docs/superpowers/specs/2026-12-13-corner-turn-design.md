@@ -206,3 +206,73 @@ with the dashes in view, and anywhere from 5 cm left to 7 cm right with one edge
   the car cannot have turned enough, and a lane read 9-10 cm out there was a misreading
   (202444, frame 556); the misread lane of the third drive was 15-17 cm out. On the replays
   only the turn at 876 changes: 218 -> 134 frames.
+
+## After the drive of 2026-12-23 (`output/car_20261223_191311`)
+
+At the first right corner the car turned left at full lock and left the mat. The corner turns
+more than 90 degrees as the car stands, so its line across came 16-26 degrees toward the car on
+the right, and "no side where the line comes toward the car" (10 degrees) took the side away in
+all 28 frames. The turn then went by the far point's last side (`corner_side_from_far`), and the
+far point was wrong: behind the corner the path followed a joint between floor tiles to the left.
+In the three clean laps before it (`output/car_20261223_144744`) the far point was wrong at the
+same corner too; there a few frames of the line still named the right side.
+
+- **The line's side holds in a sharp corner:** where the line comes toward the car on one side
+  only, and the road's own edge closes the other side (and not this one), the road can only go
+  on here. Before the 40 corners of seven real drives the correct side is named in 445 frames
+  instead of 253, the wrong one in 5, as before. All the new frames are at right-hand corners;
+  the mirrored case is checked by drawn scenes only.
+- **Tried and dropped:** only a bigger limit (25 or 40 degrees) named the wrong side in 4-7 more
+  frames; without "on one side only", a round outer edge seen from the middle of a turn named the
+  wrong side in 60 frames of run 144744 (in the turn, where the side is not used).
+- **The way into the corner:** where the line names the side, the car moves to the corner's outer
+  side, not to the inner side with the far point (144744, 119-122 s: the wheel at 54 down to 35
+  instead of 80-94). A replay follows the recorded car, so what this does to the turn itself is
+  for the next drive to show.
+- **Not changed:** where the line names no side, the far point's last side still decides
+  (`corner_side_from_far`), and the path can still follow a joint in the floor behind the mat.
+
+## After the drive of 2026-12-23 in the hallway (`output/car_20261223_230502`)
+
+The first right corner, where the drive before it left the mat, was driven right, and so were the
+first right U-turn and the left corner after it. The car then left the mat at the second left
+corner. The drive was without key C: the camera stood 4.7 rows and 1.6 degrees off the default
+mount. A replay with the measured mount loses the same corner, so the mount is not the cause.
+
+- **The cause:** the hallway's ceiling lamps mirror in the glossy marker, and 6-7 cm of the road's
+  right edge came as near the road's color as half the threshold. The piece left near the car
+  (4 cm) was as short as a dash, so the neighbouring road's line became the right edge, the lane
+  jumped there, and the line across the corner was not found.
+- **Broken lines are mended** (`mend_gap_cm`, off by default; real car 9 cm): two pieces of a line
+  that go on from one another are joined where the line is still seen between them, darker than
+  the road at both its sides along 85 % of the gap. Joining by distance alone does not work: the
+  mat's dashes are 2-5 cm long and 1-4.5 cm apart. Near the car the road between two dashes looks
+  like a line along 80 % of the gap at most (1025 gaps). Far ahead dashes blur into each other, and
+  two were joined in 16 frames of three drives, so one of the two pieces must be longer than any
+  dash (5 cm): all 35 mended frames of the failed drive have one. A mended line is never one of
+  the road's dashes, however short, and whether it is darker or lighter than the road is each
+  piece's own matter (strips of lamp light beside the lines decided it for the whole picture
+  before). It takes 1.4 ms a call, twice a frame.
+- **A far line names no side** (`corner_side_max_cm`, off by default; real car 26 cm): with the
+  measured mount, the mat's far border and what stood behind it, 33-36 cm ahead, named the right
+  side for the left corner, and outvoted its own line. In seven drives the side named was wrong in
+  12 of 409 frames up to 26 cm, and in 5 of 15 from 26 to 30 cm.
+- **A U-turn is one also when its tip has just left the view** (`uturn_keep_s`, off by default;
+  real car 0.5 s): in 3 of 12 U-turns the tip's memory let go of the island's tip 0.30-0.43 s
+  before the full lock (the camera had last seen it 2.1-3.7 s before), so the turn ended at a
+  corner's 150 degrees. The car came out on the outer line and crept
+  on for 8 s (2-4 s in the good laps). A tip the car has passed counts only when it was seen in 10
+  frames: these three in 25-53. Just out of the first left corner, the second one's inner edge met
+  the lens's dark corner and looked like a tip in 3 frames of two drives, and was remembered until
+  the lock; as a U-turn, that corner could have gone on to 195 degrees.
+- **The far point's side is voted** (`corner_side_votes`, as the line's side already was): with the
+  lines mended, run 20261222_193052 would have turned right at a left corner. Its line across was
+  found but named no side, and one odd frame of the far point (9 cm to the right) counted more than
+  the 15 before it (6-10 cm to the left). The vote goes over the last 0.5 s, not 2 s as the line's:
+  just after a turn the older frames still see its own side (over 22 recordings, 17 wrong of 215
+  frames instead of 34).
+- **What the replays show:** in this drive the second left corner is turned left, with the default
+  mount and with the measured one. In the three clean laps (`output/car_20261223_144744`) all the
+  turns stay, some of the left ones 0.4-1.1 s sooner (17 cm from the line instead of 16). A replay
+  follows the recorded car, so the turns themselves are for the next drive to show.
+- **The window says when C was not pressed:** Auto drives all the same, with a notice.

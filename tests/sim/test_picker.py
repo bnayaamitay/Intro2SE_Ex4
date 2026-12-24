@@ -101,3 +101,17 @@ def test_move_stays_inside_the_grid(tmp_path):
     assert p.selected == COLUMNS
     p.move(0, 5)
     assert p.selected == len(p.cards) - 1
+
+
+def test_the_real_mat_is_the_first_card(tmp_path):
+    """The track the real car drives on, so the first race in the window is the one it has to drive."""
+    from sim.track import load_track
+    p = TrackPicker(tmp_path)
+    assert (p.selected, p.cards[0].title, p.track_name(p.cards[0])) == (0, "Real mat", "real_mat")
+    assert load_track("real_mat").surface == "mat"           # with the car's speeds on it, its lens and its light
+
+
+def test_the_other_real_boards_come_next(tmp_path):
+    p = TrackPicker(tmp_path)
+    assert [(c.title, p.track_name(c)) for c in p.cards[1:4]] == [
+        ("Real mat 2", "real_mat2"), ("Real board", "real_board"), ("Real board 2", "real_board2")]

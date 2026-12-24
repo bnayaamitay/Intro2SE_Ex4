@@ -68,7 +68,7 @@ def test_no_target_image_when_the_steering_point_is_outside_the_frame(monkeypatc
     from dataclasses import replace
     d = Driver(P)
     real = d.lane_finder.find
-    monkeypatch.setattr(d.lane_finder, "find", lambda bev, valid: replace(real(bev, valid), target_cm=(60.0, 18.0)))
+    monkeypatch.setattr(d.lane_finder, "find", lambda *a: replace(real(*a), target_cm=(60.0, 18.0)))
     r = d.step(frame(), 0.0)
     assert r.confidence != Confidence.LOST and r.target_image is None
     draw(frame(), r)
@@ -79,7 +79,7 @@ def test_reverse_cannot_be_switched_off():
         Driver(P, can_reverse=False)
 
 
-# --- the road the classic driver believes in (drawn like the simple driver's) -----------------
+# --- the road the driver believes in ----------------------------------------------------------
 
 _R = 50.0
 _ROADS = {
@@ -88,7 +88,7 @@ _ROADS = {
     "left": dict(center_cm=lambda f: -(_R - math.sqrt(max(_R * _R - (f - 8) ** 2, 0)))),
     "offset": dict(center_cm=lambda f: 4.0),
 }
-# the classic driver's commands on these roads before it gave its road to the overlay (2026-12-16):
+# the driver's commands on these roads before it gave its road to the overlay (2026-12-16):
 # drawing the road must not change the driving
 _COMMANDS = {
     "straight": [50.0] * 8,
@@ -108,28 +108,70 @@ def test_the_road_drawing_does_not_change_the_commands(name):
     assert [c.speed for c in cmds] == [3.0 * (i + 1) for i in range(8)]
 
 
-def test_the_classic_driver_gives_the_road_it_believes_in():
+def test_the_driver_gives_the_road_it_believes_in():
     d = Driver(P)
     r = drive(d, frame(width_cm=30.0))
     road, bev = r.road, r.road_bev
     assert road is not None and bev is not None
-    assert road.state == r.confidence.name == "BOTH_EDGES"
-    assert len(road.left) == len(road.right) == len(road.seen) >= 2 and road.seen.all()
+    assert r.confidence.name == "BOTH_EDGES"
+    assert len(road.left) == len(road.right) >= 2
     assert (road.left[:, 0] < road.right[:, 0]).all()
     ppc, mid = d.birdseye.px_per_cm, d.birdseye.width_px / 2
     assert (bev.left[:, 0] - mid) / ppc == pytest.approx(np.full(len(bev.left), -15.0), abs=2.0)
     assert (bev.right[:, 0] - mid) / ppc == pytest.approx(np.full(len(bev.right), 15.0), abs=2.0)
 
 
-def test_the_classic_driver_with_no_road_gives_an_empty_road():
+def test_the_driver_with_no_road_gives_an_empty_road():
     r = drive(Driver(P), np.zeros((360, 640, 3), np.uint8))
-    assert r.road is not None and len(r.road.left) == 0 and r.road.state == "LOST"
+    assert r.road is not None and len(r.road.left) == 0
 
 
-def test_the_classic_drivers_road_is_drawn_as_a_band():
+def test_the_drivers_road_is_drawn_as_a_band():
     from dataclasses import replace
     from driver.overlay import draw_center
     img = frame()
     r = drive(Driver(P), img)
     with_road, without = draw_center(img, r), draw_center(img, replace(r, road=None))
     assert (with_road != without).any(axis=2).sum() > 2000
+
+@pytest.mark.parametrize("size", [(640, 360), (1920, 1080)])
+def test_far_image_lies_on_the_center_line_beyond_the_target(size):
+    img = cv2.resize(frame(), size)
+    r = drive(Driver(P), img)
+    assert r.far_image is not None and r.target_image is not None
+    x, y = r.far_image
+    assert y < r.target_image[1]                           # farther ahead: higher in the frame
+    gap = np.hypot(*(r.center_image - np.array([x, y])).T).min()
+    assert gap < 0.015 * size[0]
+
+def test_no_far_image_when_the_lane_is_lost():
+    r = drive(Driver(P), np.zeros((360, 640, 3), np.uint8))
+    assert r.far_image is None
+
+def test_road_band_stays_in_front_of_the_camera():
+    # a center line running sideways along the bottom of the view (in a full-lock turn): its band
+    # must not reach behind the camera, where the projection flips it up into the sky
+    from dataclasses import replace
+    d = Driver(P)
+    est = d.lane_finder.find(*d.birdseye.warp(cv2.resize(frame(), (640, 360))))
+    hpx, wpx = d.birdseye.height_px, d.birdseye.width_px
+    sideways = np.stack([np.linspace(wpx * 0.3, wpx * 0.9, 30), np.full(30, hpx - 2.0)], axis=1)
+    band = d._road_bev(replace(est, center_bev=sideways))
+    for side in (band.left, band.right):
+        assert side[:, 1].max() <= hpx and side[:, 1].min() >= 0
+
+
+def test_a_dark_road_lowers_the_line_thresholds():
+    # The hallway (run 190629): the frame came out dark, the pink road summed ~313 against ~474
+    # in the room before, and the black lines differed from it by ~165, under the 180 needed.
+    import dataclasses
+    from driver.lines import line_mask
+    p = dataclasses.replace(Params(), line_far_threshold=0.0)
+    bev = np.full((40, 40, 3), (95, 82, 136), np.uint8)
+    bev[:, 18:22] = (55, 40, 53)                         # a dark line, 165 from the road
+    valid = np.ones((40, 40), bool)
+    assert not line_mask(bev, valid, p)[:, 19].any()
+    assert line_mask(bev, valid, dataclasses.replace(p, line_ref_brightness=450.0))[5:35, 19].all()
+    bright = np.full((40, 40, 3), (147, 119, 208), np.uint8)
+    bright[:, 18:22] = (120, 100, 170)                   # 84 from a bright road: no line either way
+    assert not line_mask(bright, valid, dataclasses.replace(p, line_ref_brightness=450.0))[:, 19].any()

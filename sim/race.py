@@ -20,21 +20,22 @@ from __future__ import annotations
 
 import math
 from collections import Counter, deque
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from typing import Callable, Dict, List, Optional, Union
 
 import numpy as np
 
 from core.controls import Command
-from driver.choose import make_driver
-from driver.driver import DriveResult
+from core.lens import load_lens
+from driver.camera import Mount, car_calibration
+from driver.driver import Driver, DriveResult
 from driver.lane import Confidence
 from driver.params import Params
 from driver.recording import Recorder
 from sim.camera import Camera
 from sim.car import Car, CarState, ManualCommand
 from sim.draw import render_texture
-from sim.params import SimParams
+from sim.params import SimParams, sim_for
 from sim.track import Track
 
 DRIVER_CAMERA = "car"           # the simulated camera is our car's camera
@@ -76,20 +77,23 @@ class RaceResult:
 class Race:
     def __init__(self, track: Track, sim: Optional[SimParams] = None, params: Optional[Params] = None,
                  seed: int = 0, mode: str = "headless",
-                 control: Optional[Callable[[DriveResult], Union[Command, ManualCommand]]] = None,
-                 driver: str = "classic"):
+                 control: Optional[Callable[[DriveResult], Union[Command, ManualCommand]]] = None):
         if mode not in ("headless", "marshal"):
             raise ValueError(f"mode must be 'headless' or 'marshal', got {mode!r}")
         self.track = track
-        self.sim = sim or SimParams()
+        self.sim = sim_for(track, sim)
         self.params = params or Params()
         self.mode = mode
         self.control = control
         rng = np.random.default_rng(seed)
         self.camera = Camera(self.sim, render_texture(track, self.sim.texture_px_per_cm, seed), rng)
         x, y, h = track.pose_at(track.start_cm)
-        self.car = Car(self.sim, CarState(x, y, h), rng)
-        self.driver = make_driver(driver, self.params, DRIVER_CAMERA)
+        self.car = Car(self.sim, CarState(x, y, h), rng, track.surface)
+        self.driver = Driver(self.params, DRIVER_CAMERA)
+        if self.sim.lens or self.sim.cam_yaw_deg or self.sim.cam_roll_deg:      # as the car window does after key C
+            mount = Mount(self.sim.horizon_row, self.sim.cam_yaw_deg, self.sim.cam_roll_deg)
+            self.driver.set_calibration(car_calibration(mount, load_lens() if self.sim.lens else None,
+                                                        self.sim.cam_height_cm))
 
         self.index = 0
         self._frames: deque = deque()
@@ -129,7 +133,7 @@ class Race:
         further from the road (crossing the floor) leaves the hint where it was."""
         st = self.car.state
         i, _, lat = self._locate(np.array([st.x, st.y]), self._hint)
-        if abs(lat) <= self.track.half_width_at(i) + self.track.line_cm / 2 + self.sim.car_length_cm:
+        if abs(lat) <= self.track.edge_cm(i, lat) + self.track.line_cm / 2 + self.sim.car_length_cm:
             self._hint = i
 
     def place(self, x: float, y: float, heading: float, progress_cm: Optional[float] = None) -> None:
@@ -161,7 +165,7 @@ class Race:
     def _is_off_track(self) -> bool:
         for corner in self.car.footprint():
             i, _, lat = self._locate(corner, self._hint)
-            if abs(lat) > self.track.half_width_at(i) + self.track.line_cm / 2:
+            if abs(lat) > self.track.edge_cm(i, lat) + self.track.line_cm / 2:
                 return True
         return False
 
@@ -228,9 +232,8 @@ class Race:
         if result.center_offset is not None:
             self._offsets.append(abs(result.center_offset))
         wanted = self.control(result) if self.control is not None else result.command
-        ran = getattr(self.driver, "ran", None)
-        if self.control is not None and ran is not None:      # the simple driver's memory moves by it
-            ran(Command(wanted.wheel, wanted.speed))
+        if self.control is not None:                 # the driver's memory of the path moves by it
+            self.driver.ran(Command(wanted.wheel, wanted.speed))
         self._commands.append(wanted)
         applied = self._commands.popleft()
 

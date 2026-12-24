@@ -29,13 +29,25 @@ def test_replay_uses_the_recorded_camera(monkeypatch):
     from core.lens import Lens
     from driver.camera import Mount, car_calibration
     made = []
-    real = rs.make_driver
-    monkeypatch.setattr(rs, "make_driver", lambda *a, **k: made.append(real(*a, **k)) or made[-1])
+    real = rs.Driver
+    monkeypatch.setattr(rs, "Driver", lambda *a, **k: made.append(real(*a, **k)) or made[-1])
     K = np.array([[610.0, 0, 640.0], [0, 610.0, 360.0], [0, 0, 1]])
     lens = Lens((1280, 720), K, np.array([-0.3, 0.1, 0, 0, 0]), 0.4)
     frame = render_frame(make_bev(P, style="white"), BirdsEye(P, P.calibration()))
-    replay_stats([frame] * 3, P, 20.0, driver="simple", calibration=car_calibration(Mount(204.0), lens))
+    replay_stats([frame] * 3, P, 20.0, calibration=car_calibration(Mount(204.0), lens))
     assert made[0].birdseye.lens is not None
+
+
+def test_replay_moves_the_memory_by_the_recorded_commands(monkeypatch):
+    """The car moved under the recorded commands, not under what this driver would have done."""
+    import tools.replay_stats as rs
+    from core.controls import Command
+    told = []
+    monkeypatch.setattr(rs.Driver, "ran", lambda self, cmd: told.append(cmd))
+    frame = render_frame(make_bev(P, style="white"), BirdsEye(P, P.calibration()))
+    recorded = [Command(60, 40), Command(40, 30), Command(50, 20)]
+    replay_stats([frame] * 3, P, 20.0, commands=recorded)
+    assert told == recorded[:2]              # before each frame, the command that ran since the last one
 
 
 def test_the_camera_file_next_to_a_recording_is_found(tmp_path):

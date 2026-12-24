@@ -8,9 +8,9 @@ import pytest
 from core import car_specs
 from driver.birdseye import BirdsEye
 from driver.camera import Mount, car_calibration
-from driver.mount import MountCalibration, line_core, vanishing_point
+from driver.mount import MountCalibration, line_core, road_points, vanishing_point
 from driver.params import Params
-from driver.simple.driver import SimpleDriver
+from driver.simple.points import DASH
 from tests.synth import STYLES, make_bev, render_frame
 
 P = Params()
@@ -26,16 +26,14 @@ def road_frame(mount=Mount(), width_cm=12.0, **kw):
 
 
 def measure(frames, seconds=1.0, dt=0.05, all_dashes=False):
-    """Drive the simple driver (default calibration) on the frames, feeding each frame's points.
-    all_dashes: every point labelled a dash, as stage 1 does on the real mat at times."""
+    """Feed each frame's points, seen through the default calibration, as the car session does.
+    all_dashes: every point labelled a dash, as the points are on the real mat at times."""
     from dataclasses import replace
-    from driver.simple.points import DASH
-    d = SimpleDriver(P, "car")
-    cal = MountCalibration(d.birdseye, P)
+    be = BirdsEye(P, P.calibration("car"))
+    cal = MountCalibration(be, P)
     t = 0.0
     for img in frames:
-        d.step(img, t)
-        pts = d.last_points
+        pts = road_points(img, be, P)
         if all_dashes:
             pts = replace(pts, kind=np.full_like(pts.kind, DASH))
         cal.add(pts, t)
@@ -78,6 +76,22 @@ def test_a_yawed_camera_is_measured():
     assert r.mount.horizon_row == pytest.approx(car_specs.HORIZON_ROW, abs=1.0)
 
 
+def test_the_lean_the_camera_is_known_to_have_is_kept_and_does_not_shift_the_rest():
+    """C cannot see the lean in the road's lines; it finds the horizon and the yaw of the camera that leans so."""
+    true = Mount(horizon_row=206.0, yaw_deg=4.0, roll_deg=3.0)
+    known = Mount(roll_deg=3.0)
+    be = BirdsEye(P, car_calibration(known))
+    cal = MountCalibration(be, P, mount=known)
+    img = road_frame(true)
+    for k in range(20):
+        cal.add(road_points(img, be, P), k * 0.05)
+    r = cal.result()
+    assert r.ok, r.reason
+    assert r.mount.roll_deg == 3.0
+    assert r.mount.horizon_row == pytest.approx(206.0, abs=0.6)       # 1.1 rows off with the lean left out
+    assert r.mount.yaw_deg == pytest.approx(4.0, abs=0.3)
+
+
 def test_a_mount_beyond_3_degrees_is_refused():
     r = measure([road_frame(Mount(horizon_row=car_specs.HORIZON_ROW + F * math.tan(math.radians(4.0))))] * 20)
     assert not r.ok and "3" in r.reason
@@ -101,10 +115,9 @@ def test_a_road_too_wide_after_calibration_is_refused():
 
 
 def test_not_done_before_its_second():
-    d = SimpleDriver(P, "car")
-    cal = MountCalibration(d.birdseye, P)
-    d.step(road_frame(), 0.0)
-    cal.add(d.last_points, 0.0)
+    be = BirdsEye(P, P.calibration("car"))
+    cal = MountCalibration(be, P)
+    cal.add(road_points(road_frame(), be, P), 0.0)
     assert not cal.done(0.5) and cal.done(1.0)
 
 

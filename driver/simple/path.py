@@ -72,13 +72,6 @@ class Path:
         """How far the path's end is from the camera, along the road."""
         return float(np.hypot(*self.xy[0]) + self.length)
 
-    def samples(self) -> np.ndarray:
-        return self.xy
-
-    def point_at(self, s: float) -> np.ndarray:
-        s = min(max(s, 0.0), self.length)
-        return np.array([np.interp(s, self.s, self.xy[:, 0]), np.interp(s, self.s, self.xy[:, 1])])
-
     def heading_at(self, s) -> np.ndarray:
         """The road's direction (radians: 0 = forward, + = to the right) at s along it."""
         return np.interp(s, self.s, self._heading)
@@ -91,12 +84,6 @@ class Path:
             return np.zeros_like(s)
         a = np.clip(s - half, 0.0, self.length - 2 * half)
         return (self.heading_at(a + 2 * half) - self.heading_at(a)) / (2 * half)
-
-    def max_abs_curvature(self, s0: float, s1: float) -> float:
-        a, b = max(s0, 0.0), min(s1, self.length)
-        if b < a:
-            return 0.0
-        return float(np.max(np.abs(self.curvature_at(np.arange(a, b + 1e-9, SAMPLE_CM)))))
 
     def nearest_s(self, xy: np.ndarray) -> np.ndarray:
         """Each point's distance along the path to the path point nearest it."""
@@ -176,6 +163,8 @@ def walk_path(points, carried_xy: np.ndarray, carried_w: np.ndarray, sp: SimpleP
             heading = _unit(axis if way >= 0 else -axis)
 
     max_turn = sp.step_cm / sp.min_radius_cm
+    turned = 0.0                                               # total turning so far (rad, both ways)
+    turn_limit = math.radians(sp.max_turn_deg) if sp.max_turn_deg > 0 else math.inf
     step, reach2 = sp.step_cm, sp.reach_cm ** 2
     # every estimate and carried point in one array (a carried point has no tangent: it never
     # turns around); the per-step work is then a few array operations (2026-12-20: the walk ran
@@ -206,10 +195,14 @@ def walk_path(points, carried_xy: np.ndarray, carried_w: np.ndarray, sp: SimpleP
         idx = np.flatnonzero(near)
         if len(idx):
             w = w_all[idx]
-            wx = float(np.dot(w, rx[idx])) / float(w.sum())
-            wy = float(np.dot(w, ry[idx])) / float(w.sum())
+            total = float(w.sum())
+            wx = float(np.dot(w, rx[idx])) / total
+            wy = float(np.dot(w, ry[idx])) / total
             turn = math.atan2(hx * wy - hy * wx, hx * wx + hy * wy)
             turn = max(-max_turn, min(max_turn, turn))
+            turned += abs(turn)
+            if turned > turn_limit:                            # curling back past any road in view
+                break
             c, s_ = math.cos(turn), math.sin(turn)
             hx, hy = c * hx - s_ * hy, s_ * hx + c * hy
             norm = math.hypot(hx, hy)

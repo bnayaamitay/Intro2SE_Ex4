@@ -354,6 +354,7 @@ points with the simulator's ground truth, then the candidate rules are scored on
   edge lines; the far-side strip is short (4 cm) for that reason, and the real-car
   trial (left to the user, as before) is where it is checked.
 
+(The edge check was removed on 2026-12-23: it did not help, and no parameter file turned it on.)
 New `Params` (defaults from the closed-loop choice): `edge_check` (`"none"`,
 `"learned"` or `"learned_far"`), `edge_max_ratio` (k) and `edge_far_side_cm`.
 

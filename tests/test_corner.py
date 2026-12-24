@@ -1,10 +1,13 @@
 """A sharp 90 degree corner: the line across the road ahead, the side the road goes on,
 and the full-lock turn at the right distance."""
+import dataclasses
+
 import cv2
 import numpy as np
 import pytest
 
 from driver.lane import Confidence, LaneFinder
+from driver.params import Params
 from tests.synth import STYLES, make_bev
 from tests.traced_world import traced_params
 
@@ -12,9 +15,12 @@ ON = traced_params(corner=True, corner_max_cm=80.0)
 OFF = traced_params(corner_max_cm=80.0)
 SURFACE, LINE, OUTSIDE = STYLES["white"]
 W_CM, LINE_CM = 30.0, 1.5
+REAL = dataclasses.replace(Params(), corner=True)     # the real car's view, for a road of the real size:
+REAL_W_CM, REAL_LINE_CM = 12.0, 0.6
 
 
-def corner_view(p, side=-1, across_cm=50.0, both_ways=False, floor=OUTSIDE, round_cm=0.0):
+def corner_view(p, side=-1, across_cm=50.0, both_ways=False, floor=OUTSIDE, round_cm=0.0,
+                w_cm=W_CM, line_cm=LINE_CM):
     """A road going straight ahead into a sharp corner to `side` (-1 left, +1 right): the
     line across the road `across_cm` ahead is the far edge of the road after the turn.
     floor: the color beyond the road (SURFACE: a mat, the road color past the lines).
@@ -27,15 +33,15 @@ def corner_view(p, side=-1, across_cm=50.0, both_ways=False, floor=OUTSIDE, roun
     def px(lat, fwd):
         return int(round(w / 2 + lat * ppc)), int(round(h - (fwd - near) * ppc))
 
-    half, far = W_CM / 2, p.bev_width_cm
+    half, far = w_cm / 2, p.bev_width_cm
     s = side
-    near_edge = across_cm - W_CM                      # the near edge of the road after the turn
+    near_edge = across_cm - w_cm                      # the near edge of the road after the turn
     cv2.rectangle(img, px(-half, near - 2), px(half, across_cm), SURFACE, -1)        # straight part
     lo, hi = (-far, half) if s < 0 else (-half, far)
     if both_ways:
         lo, hi = -far, far
     cv2.rectangle(img, px(lo, near_edge), px(hi, across_cm), SURFACE, -1)            # after the turn
-    t = max(1, round(LINE_CM * ppc))
+    t = max(1, round(line_cm * ppc))
     outer, inner = -s * half, s * half                # outer edge goes on to the line across
     r = round_cm
     a, b = (lo, hi - r) if s < 0 else (lo + r, hi)
@@ -51,8 +57,8 @@ def corner_view(p, side=-1, across_cm=50.0, both_ways=False, floor=OUTSIDE, roun
         cv2.line(img, px(e, near - 2), px(e, near_edge), LINE, t)                     # stops at the inner corner
         cv2.line(img, px(e, near_edge), px(np.sign(e) * far, near_edge), LINE, t)
     f = near
-    while f < across_cm - W_CM / 2:                   # dashes up the middle
-        cv2.line(img, px(0, f), px(0, min(f + 6, across_cm - W_CM / 2)), LINE, t)
+    while f < across_cm - w_cm / 2:                   # dashes up the middle
+        cv2.line(img, px(0, f), px(0, min(f + 6, across_cm - w_cm / 2)), LINE, t)
         f += 12
     return img
 
@@ -85,11 +91,11 @@ def test_line_across_with_road_both_ways_has_no_side():
     assert est.corner_side == 0
 
 
-def mat_corner(p, side, deg):
+def mat_corner(p, side, deg, across_cm=40.0, **size):
     """A corner on a mat (road color past the lines), seen from a car turned `deg` degrees
     at the lens: + turns the view counterclockwise, so the line across comes nearer on the left.
     The line is near (as when the turn starts): the road after the turn begins below the view."""
-    img = corner_view(p, side=side, across_cm=40.0, floor=SURFACE)
+    img = corner_view(p, side=side, across_cm=across_cm, floor=SURFACE, **size)
     h, w = img.shape[:2]
     lens = (w / 2, h + p.bev_near_cm * p.bev_px_per_cm)
     m = cv2.getRotationMatrix2D(lens, deg, 1.0)
@@ -103,13 +109,54 @@ def test_side_holds_when_the_line_goes_away_on_that_side():
         assert find(ON, mat_corner(ON, +1, -deg)).corner_side == 1, deg
 
 
-def test_no_side_where_the_line_comes_toward_the_car():
-    # the outer edge of a bend the other way comes in from that side: not a road going there
-    for deg in (15.0, 25.0):
-        est = find(ON, mat_corner(ON, -1, deg))
-        assert est.corner_cm is not None and est.corner_side == 0, deg
-        est = find(ON, mat_corner(ON, +1, -deg))
-        assert est.corner_cm is not None and est.corner_side == 0, deg
+@pytest.mark.parametrize("side", [-1, 1])
+def test_side_holds_when_the_line_comes_toward_the_car(side):
+    # a corner of more than 90 degrees as the car stands: the line comes toward it on the open
+    # side, and the road's own outer edge closes the other. Run 20261223_191311, 17.0 s: a right
+    # corner's line came 16-26 degrees toward the car and gave no side in all 28 frames; the far
+    # point (led off the mat by a joint between floor tiles) said left, and the car turned left
+    for deg in (15.0, 20.0, 25.0):
+        est = find(REAL, mat_corner(REAL, side, -side * deg, across_cm=18.0, w_cm=REAL_W_CM, line_cm=REAL_LINE_CM))
+        assert est.corner_cm is not None and est.corner_side == side, deg
+
+
+def side_of_edge(side, deg, radius_cm, ahead_cm=18.0, fades=True):
+    """The corner side read from only the outer edge of a bend to `side`, ahead of a car that
+    heads `deg` degrees out of the bend: the edge comes toward the car on the other side, and
+    fades past the lane on the bend's own side (fades=False: it goes on there too)."""
+    p = REAL
+    ppc, near = p.bev_px_per_cm, p.bev_near_cm
+    w, h = round(p.bev_width_cm * ppc), round(p.bev_length_cm * ppc)
+    img, a = np.zeros((h, w), np.uint8), np.radians(deg)
+    x, y = side * radius_cm * np.sin(a), ahead_cm - radius_cm * np.cos(a)     # the bend's middle
+    cv2.circle(img, (round(w / 2 + x * ppc), round(h - (y - near) * ppc)), round(radius_cm * ppc), 1,
+               round(REAL_LINE_CM * ppc))
+    past = round(w / 2 + side * (REAL_W_CM / 2 + 0.5) * ppc)
+    if fades and side > 0:
+        img[:, past:] = 0
+    elif fades:
+        img[:, :past] = 0
+    cm, got = LaneFinder(p, ppc, near)._corner(img > 0, np.ones((h, w), bool), w / 2, REAL_W_CM * ppc)
+    assert cm is not None
+    return got
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_no_road_where_the_outer_edge_of_a_bend_comes_in(side):
+    # the line comes toward the car and nothing closes the other side: it is the edge of the
+    # road the car is on, not a road going there (run 20261214_171943: in a right bend a
+    # full-lock left turn would have started)
+    for deg, radius in ((10.0, 60.0), (15.0, 100.0), (20.0, 200.0)):
+        assert side_of_edge(side, deg, radius) != -side, (deg, radius)
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_no_side_where_both_ends_of_the_line_come_toward_the_car(side):
+    # a round outer edge seen from the middle of the turn: one end steep enough to look closed,
+    # the other not. No side (run 20261223_144744, 82.5 s and the same place in the next two
+    # laps: in a right turn, 60 frames would have said left)
+    for deg in (8.0, 12.0, 16.0):
+        assert side_of_edge(side, deg, radius_cm=14.0, ahead_cm=14.5, fades=False) == 0, deg
 
 
 def test_side_of_a_rounded_corner():

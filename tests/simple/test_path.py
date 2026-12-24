@@ -1,5 +1,6 @@
 """Stage 2: one path along the road, a chain of center points built by walking from the car."""
 
+import dataclasses
 import math
 
 import numpy as np
@@ -28,9 +29,9 @@ def _circle(r, a1=math.pi, n=200):
 def test_a_chain_is_resampled_along_its_length():
     path = Path.from_points(np.array([[0.0, 6.0], [0.0, 10.0], [3.0, 14.0]]), np.ones(3, bool))
     assert path.length == pytest.approx(9.0, abs=0.01)
-    assert np.allclose(np.hypot(*np.diff(path.samples(), axis=0).T), path.length / (len(path.samples()) - 1))
-    assert path.point_at(4.0) == pytest.approx([0.0, 10.0], abs=0.01)
-    assert path.point_at(100.0) == pytest.approx([3.0, 14.0])
+    assert np.allclose(np.hypot(*np.diff(path.xy, axis=0).T), path.length / (len(path.xy) - 1))
+    assert path.xy[np.argmin(np.abs(path.s - 4.0))] == pytest.approx([0.0, 10.0], abs=0.01)
+    assert path.xy[-1] == pytest.approx([3.0, 14.0])
 
 
 def test_heading_and_curvature_of_a_circle():
@@ -38,7 +39,7 @@ def test_heading_and_curvature_of_a_circle():
     assert path.heading_at(0.0) == pytest.approx(0.0, abs=0.05)              # forward
     assert path.heading_at(10 * math.pi / 2) == pytest.approx(math.pi / 2, abs=0.05)   # right
     assert path.curvature_at(10.0) == pytest.approx(0.1, rel=0.15)           # + = bends right
-    assert path.max_abs_curvature(0.0, 30.0) == pytest.approx(0.1, rel=0.15)
+    assert np.abs(path.curvature_at(path.s)).max() == pytest.approx(0.1, rel=0.15)
     left = Path.from_points(_circle(10.0) * [-1, 1], np.ones(200, bool))
     assert left.curvature_at(10.0) == pytest.approx(-0.1, rel=0.15)
 
@@ -76,7 +77,7 @@ def _walk(chain, carried=NONE, carried_w=None, **kw):
 
 def _error(path, chain, along_cm):
     """The largest distance of the path's points from the true center, over its first along_cm."""
-    s = path.samples()
+    s = path.xy
     s = s[: int(along_cm / 0.5) + 1]
     d = np.hypot(s[:, None, 0] - chain[None, :, 0], s[:, None, 1] - chain[None, :, 1]).min(axis=1)
     return float(d.max())
@@ -105,7 +106,7 @@ def test_walk_a_u_turn_without_joining_the_other_leg():
     assert path.length >= 30                       # around the U, past its top
     assert _error(path, chain, 30) <= 1.5
     # it never jumps across to the leg that comes back (18 cm to the right)
-    first_leg = path.samples()[path.s < 6.0]
+    first_leg = path.xy[path.s < 6.0]
     assert np.all(np.abs(first_leg[:, 0]) < 1.5)
 
 
@@ -131,19 +132,50 @@ def test_nothing_gives_no_path():
     assert walk_path(Points.empty(), NONE, np.zeros(0), SP) is None
 
 
+def test_two_remembered_points_give_the_walk_no_direction():
+    """They lie across the view here: with their direction the walk set out sideways."""
+    chain = straight_chain(0.0, 3.0, 40.0)
+    path, _ = _walk(chain, carried=np.array([[-1.0, 8.0], [1.0, 8.0]]))
+    assert _error(path, chain, 20) <= 0.5
+
+
 def test_a_walked_straight_path_stays_straight_to_its_end():
     """Past the last estimates their mean falls behind the walk: it must not curl there (a
-    hook of curvature 0.04 at the end halved the speed of a short straight path)."""
-    from driver.simple.control import speed_pct
+    hook of curvature 0.04 at the end read as a turn ahead)."""
     carried = straight_chain(0.0, 3.0, 23.0)
     path = walk_path(Points.empty(), carried, np.ones(len(carried)), SP)
-    assert path.max_abs_curvature(0.0, path.length) < 0.01
+    assert np.abs(path.curvature_at(path.s)).max() < 0.01
     assert abs(path.xy[-1, 0]) < 0.3
-    true = Path.from_points(carried, np.ones(len(carried), bool))
-    assert speed_pct(path, SP) == pytest.approx(speed_pct(true, SP), abs=1.0)
 
 
 def test_the_gap_trim_keeps_the_last_supported_point():
     carried = straight_chain(0.0, 6.0, 20.0)
     path = walk_path(Points.empty(), carried, np.ones(len(carried)), SP)
     assert path.xy[-1, 1] >= 19.0
+
+
+# --- the walk does not curl back (#50) ---------------------------------------------------
+
+def _total_turn_deg(path):
+    seg = np.diff(path.xy, axis=0)
+    h = np.unwrap(np.arctan2(seg[:, 0], seg[:, 1]))
+    return float(np.degrees(np.abs(np.diff(h)).sum()))
+
+
+def test_walk_stops_after_turning_max_turn_deg():
+    # a loop of radius 8 cm turning 300 degrees: on the real mat (run 142131) the walk curled
+    # back like this, past what any road there does (a hairpin is 180 degrees)
+    loop = corner_chain(8.0, 300.0, 1, 2.0, after_cm=0.5, f0=0.0)
+    free = walk_path(Points.empty(), loop, np.ones(len(loop)), SP)
+    assert _total_turn_deg(free) > 220
+    sp = dataclasses.replace(SP, max_turn_deg=180.0)
+    cut = walk_path(Points.empty(), loop, np.ones(len(loop)), sp)
+    assert cut is not None and _total_turn_deg(cut) <= 185
+
+
+def test_a_hairpin_is_kept_whole():
+    hairpin = corner_chain(9.0, 180.0, -1, 4.0, after_cm=10.0, f0=0.0)
+    sp = dataclasses.replace(SP, max_turn_deg=180.0)
+    a = walk_path(Points.empty(), hairpin, np.ones(len(hairpin)), sp)
+    b = walk_path(Points.empty(), hairpin, np.ones(len(hairpin)), SP)
+    assert a.length == pytest.approx(b.length, abs=2.0)

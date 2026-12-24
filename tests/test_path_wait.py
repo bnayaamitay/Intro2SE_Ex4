@@ -1,0 +1,322 @@
+"""A corner's full lock waits until the car's own circle ends where it should (path_wait; driver/turn_plan.py), and a
+turning car is not cut off by the clock (corner_stuck_deg_s): two of the things that put the car over the lines of a
+hand-drawn white board on 2026-12-24 (the third one: the floor taken for the road, tests/test_mat.py)."""
+import dataclasses
+import math
+
+import numpy as np
+import pytest
+
+from core.controls import Command
+from driver.controller import Controller, travel_cm_s
+from driver.driver import Driver
+from driver.lane import Confidence
+from driver.params import CAR_PARAMS, Params, load_params
+from driver.simple.path import Path
+from driver.simple.points import DASH, LEFT, RIGHT, Points
+from driver.turn_plan import (ENDS_KEEP_CM, ENDS_LEAST, RIGHT_TURN_DEG, STEER_LAG_S, LockEnds, lock_end, onto_middle,
+                              road_middle)
+from tests.synth import corner_chain
+from tests.test_far_point import lane, run
+from tests.test_turn_by_angle import ANGLE, DT, LOST, feed, turn
+from tests.test_turn_plan import ON, corner
+from tests.test_uturn import frame
+
+P = Params()
+WAIT = dataclasses.replace(ON, path_wait=True, corner_turn_cm=17.0, corner_turn_left_cm=18.0, uturn_turn_cm=14.0,
+                           path_lock_left_cm=-2.5)
+
+
+# --- the road's middle as one frame shows it --------------------------------------------------
+
+def beside(path, off_cm, at):
+    """Points off_cm to the right of the path, at so many cm along it."""
+    at = np.asarray(at, float)
+    x, y, h = np.interp(at, path.s, path.xy[:, 0]), np.interp(at, path.s, path.xy[:, 1]), path.heading_at(at)
+    return np.stack([x + off_cm * np.cos(h), y - off_cm * np.sin(h)], axis=1)
+
+
+def points(*kinds):
+    """Points of ((kind, xy), ...)."""
+    xy = np.vstack([xy for _, xy in kinds])
+    kind = np.concatenate([np.full(len(xy), k, np.int8) for k, xy in kinds])
+    return Points(xy, kind, np.tile([0.0, 1.0], (len(xy), 1)), np.zeros(len(xy), bool))
+
+
+def dashes(road, first=4.0, last=40.0):
+    """A dashed line on the road's middle: 2 cm dashes, 5 cm apart, a point every 0.5 cm."""
+    return [(DASH, beside(road, 0.0, np.arange(s, s + 2.01, 0.5))) for s in np.arange(first, last, 5.0)]
+
+
+def lines(road, width_cm=12.5, at=np.arange(1.0, 45.0, 0.5)):
+    return [(LEFT, beside(road, -width_cm / 2, at)), (RIGHT, beside(road, width_cm / 2, at))]
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+@pytest.mark.parametrize("shown", [dashes, lines, lambda road: dashes(road, last=12.0) + lines(road)])
+def test_a_path_off_the_middle_is_moved_onto_it(side, shown):
+    """The path is one line moved in by half the road's width. With the width it kept, 16 cm where the road had 12-13,
+    it lay 2-3 cm to the inner side of the dashes (the white board, simulated and in two drives)."""
+    road = corner(side, 14.0)
+    path = Path(beside(road, 2.0 * side, road.s), road.seen)
+    assert abs(lock_end(path, side, 0.0, P) - lock_end(road, side, 0.0, P)) > 1.5
+    middle = onto_middle(path, points(*shown(road)), 11.0)
+    assert lock_end(middle, side, 0.0, P) == pytest.approx(lock_end(road, side, 0.0, P), abs=0.4)
+
+
+@pytest.mark.parametrize("shown", [
+    lambda road: dashes(road, last=12.0),                                   # nothing past the corner
+    lambda road: dashes(road, first=30.0, last=31.0),                       # one dash only
+    lambda road: lines(road)[:1],                                           # one line only
+    lambda road: [(DASH, beside(road, 0.0, [6.0, 6.5, 16.0, 16.5, 30.0, 30.5]))]])    # specks, no dashes
+def test_a_middle_not_seen_past_the_corner_says_nothing(shown):
+    road = corner(1, 14.0)
+    assert onto_middle(road, points(*shown(road)), 11.0) is None
+
+
+def test_beside_a_dash_the_lines_are_not_asked():
+    road = corner(1, 14.0)
+    at = np.arange(4.0, 38.0, 0.5)
+    wrong = [(LEFT, beside(road, -6.0, at)), (RIGHT, beside(road, 2.0, at))]
+    for at, off in road_middle(road, points(*dashes(road), *wrong), 11.0):
+        assert off == pytest.approx(0.0, abs=0.2), at
+
+
+# --- the readings of the last second together ---------------------------------------------------
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_a_dash_inside_a_bend_is_one_dash(side):
+    """Beside the inner side of a bend a dash is spread out along the path: its points, 0.5 cm apart, came 1 cm apart, and
+    it was dropped as specks. On the simulated second pink mat the first right lock then waited for the line at 12 cm in 5
+    of 8 races, and ended up to 4.9 cm too far out."""
+    turn = lambda r, a: (side * (5.0 - r * math.cos(a)), 12.0 + r * math.sin(a))    # a bend of radius 5, 12 cm ahead
+    bend = [turn(5.0, a) for a in np.arange(0.0, math.pi / 2, 0.05)]
+    road = Path.from_points(np.array([(0.0, 0.0), *bend, (side * 20.0, 17.0)]), np.ones(len(bend) + 2, bool))
+    dash = np.array([turn(2.5, a) for a in np.arange(0.5, 1.3, 0.2)])               # 2 cm long, 2.5 cm inside it
+    (_, off), = road_middle(road, points((DASH, dash)), 11.0)
+    assert off == pytest.approx(side * 2.5, abs=0.2)
+
+
+def test_jumping_readings_do_not_reach_the_wanted_place():
+    """Before the white board's first corner they jumped between -6.5 and -10.5 cm (run 20261224_145116)."""
+    ends = LockEnds()
+    for seen in (-10.5, -6.4, -10.3, -8.7, -1.0, -6.4, -10.1):
+        ends.update(seen, 0.0)
+    assert ends.end_cm == pytest.approx(-8.7)
+
+
+def test_the_ends_move_with_the_car_and_go_with_the_way_driven():
+    ends = LockEnds()
+    for _ in range(ENDS_LEAST - 1):
+        ends.update(-6.0, 0.0)
+        assert ends.end_cm is None                                      # too few readings
+    ends.update(-6.0, 0.0)
+    for _ in range(4):
+        ends.update(None, ENDS_KEEP_CM / 4)
+    assert ends.end_cm == pytest.approx(-6.0 + ENDS_KEEP_CM)
+    ends.update(None, 0.1)
+    assert ends.end_cm is None
+
+
+# --- in the controller --------------------------------------------------------------------------
+
+def drive_up(p, side, line_cm, end_cm, see=lambda k, line, end: (line, end), frames=300, **kw):
+    """The car drives up to a corner: a line across line_cm ahead, a lock begun now ending at end_cm. see: the line and
+    the end that the k-th frame shows. (line, end) as they are when the lock begins, or None."""
+    c, driven = Controller(p), 0.0
+    for k in range(frames):
+        line, end = line_cm - driven, end_cm + driven
+        seen_line, seen_end = see(k, line, end)
+        ahead = {"corner_cm": seen_line, "corner_side": side if seen_line is not None else 0,
+                 "left_lock_end_cm" if side < 0 else "right_lock_end_cm": seen_end, **kw}
+        c.step(dataclasses.replace(lane(p=p), **ahead), k * 0.04)
+        if c.corner_since is not None:
+            assert c.corner_side == side
+            return line, end
+        driven += max(0.0, travel_cm_s(c.last, p)) * 0.04
+    return None
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+@pytest.mark.parametrize("end_at_17, line_cm", [
+    (0.5, 17.0),            # on the road's middle already: at once, as before
+    (-4.5, 15.0),           # the mats' right corners (-3.0 to -4.6): 2 cm later
+    (-8.9, 12.0)])          # the white board's first one: until the line is 12 cm ahead, whatever the path says
+def test_a_lock_waits_until_it_ends_at_the_middle(side, end_at_17, line_cm):
+    p = dataclasses.replace(WAIT, corner_turn_left_cm=17.0, path_lock=False)
+    line, end = drive_up(p, side, 22.0, end_at_17 - 5.0)
+    assert line == pytest.approx(line_cm, abs=0.35)
+    before, _ = drive_up(dataclasses.replace(p, path_wait=False), side, 22.0, end_at_17 - 5.0)
+    assert before == pytest.approx(17.0, abs=0.35)
+
+
+def test_a_corner_the_path_does_not_show_locks_at_the_lines_distance():
+    assert drive_up(WAIT, 1, 22.0, -12.0, lambda k, line, end: (line, None))[0] == pytest.approx(17.0, abs=0.35)
+
+
+def test_a_frame_that_reads_it_wrong_neither_begins_the_lock_nor_holds_it_back():
+    for wrong in (4.0, -4.0):
+        see = lambda k, line, end: (line, end + (wrong if k % 4 == 0 else 0.0))
+        assert drive_up(WAIT, 1, 22.0, -9.5, see)[1] == pytest.approx(-2.5, abs=0.5)
+
+
+@pytest.mark.parametrize("line_too", [True, False])
+def test_the_lock_comes_also_when_the_corner_is_lost_on_the_way(line_too):
+    see = lambda k, line, end: (None if line_too and line < 16.0 else line, end if line > 16.0 else None)
+    line, end = drive_up(WAIT, 1, 22.0, -10.5, see)
+    assert end == pytest.approx(-2.5, abs=0.4)
+    line, end = drive_up(WAIT, 1, 22.0, -16.0, see)                      # it would wait too long: the line ends it
+    assert line == pytest.approx(12.0, abs=0.5)
+
+
+def test_the_wait_is_over_at_its_own_line_whatever_the_path_shows_then():
+    """The line is lost at 15 cm, and the path's next reading is of the corner after this one."""
+    see = lambda k, line, end: (line, end) if line > 15.0 else (None, end - 13.0)
+    assert drive_up(WAIT, 1, 22.0, -12.0, see)[0] == pytest.approx(12.0, abs=0.5)
+
+
+@pytest.mark.parametrize("wrong_cm", [7.7, 11.5])
+def test_another_line_nearer_does_not_end_the_wait(wrong_cm):
+    see = lambda k, line, end: (wrong_cm if 15.0 < line < 15.5 else line, end)
+    line, end = drive_up(WAIT, 1, 22.0, -10.5, see)
+    assert end == pytest.approx(-2.5, abs=0.3) and line == pytest.approx(14.0, abs=0.3)
+
+
+@pytest.mark.parametrize("end_at_14, line_cm", [(-1.0, 14.0), (-3.5, 13.0)])
+def test_a_u_turn_waits_for_its_line_and_for_its_end(end_at_14, line_cm):
+    line, _ = drive_up(WAIT, 1, 22.0, end_at_14 - 8.0, uturn_side=1, uturn_cm=20.0, uturn_seen_cm=5.0)
+    assert line == pytest.approx(line_cm, abs=0.35)
+
+
+def test_a_wrong_near_line_does_not_cut_a_u_turns_way_short():
+    see = lambda k, line, end: (line if line > 16.0 else 9.0, end)
+    line, _ = drive_up(WAIT, 1, 22.0, -9.0, see, uturn_side=1, uturn_cm=20.0, uturn_seen_cm=5.0)
+    assert line == pytest.approx(14.0, abs=0.35)
+
+
+def test_a_tip_seen_during_the_wait_makes_it_a_u_turn():
+    c = Controller(WAIT)
+    near = dataclasses.replace(lane(p=WAIT), corner_cm=13.5, corner_side=1, right_lock_end_cm=-6.0)
+    run(c, [dataclasses.replace(near, corner_cm=20.0)] * 4 + [near] * 4)
+    assert c.corner_since is None and c._wait_cm is not None
+    tip = dataclasses.replace(near, uturn_side=1, uturn_cm=12.0, uturn_seen_cm=5.0, corner_cm=11.5)
+    run(c, [tip] * 2, t0=0.32)
+    assert c.corner_side == 1 and c.in_uturn
+
+
+def test_a_put_back_forgets_the_wait_and_the_ends():
+    c = Controller(WAIT)
+    near = dataclasses.replace(lane(p=WAIT), corner_cm=16.5, corner_side=1, right_lock_end_cm=-4.0)
+    run(c, [dataclasses.replace(near, corner_cm=20.0)] * 4 + [near] * 2)
+    assert c._wait_cm is not None and c._ends[1].end_cm is not None
+    c.forget_motion(Command.stop())
+    assert c._wait_cm is None and c._ends[1].end_cm is None
+    run(c, [lane(p=WAIT)] * 60, t0=0.24)
+    assert c.corner_since is None
+
+
+def test_the_path_names_the_side_of_a_right_corner_whose_line_reads_left():
+    """Simulated on real_board2: before the first corner the line had no side in most frames, one of the last second
+    read left, and the car locked left with 9 frames of the path showing the road to the right."""
+    far = dataclasses.replace(lane(p=WAIT), corner_cm=20.0, corner_side=0)
+    near = dataclasses.replace(far, corner_cm=11.5, corner_side=-1)
+    for ends, side in ((dict(right_lock_end_cm=-1.0), 1), (dict(right_lock_end_cm=-1.0, left_lock_end_cm=-1.0), -1), ({}, -1)):
+        c = Controller(dataclasses.replace(WAIT, path_lock=False))
+        run(c, [dataclasses.replace(far, **ends)] * 6 + [dataclasses.replace(near, **ends)])
+        assert c.corner_side == side, ends
+
+
+@pytest.mark.parametrize("frames, locks", [(1, True), (2, False)])
+def test_one_frames_line_across_begins_no_lock(frames, locks):
+    """Run 20261224_145116, 109.4 s: on a straight, both edges in view, one frame showed a line 6.8 cm ahead."""
+    c = Controller(dataclasses.replace(WAIT, corner_line_frames=frames))
+    line = dataclasses.replace(lane(p=WAIT), corner_cm=6.8, corner_side=-1)
+    run(c, [lane(p=WAIT)] * 10)
+    c.step(line, 0.40)
+    assert (c.corner_since is not None) == locks
+    if not locks:
+        run(c, [lane(p=WAIT)] * 4, t0=0.44)                              # gone again
+        c.step(line, 0.60)
+        assert c.corner_since is None
+        run(c, [lane(p=WAIT), line], t0=0.64)                            # two of the last four frames
+        assert c.corner_side == -1
+
+
+def test_the_lines_from_before_a_turn_do_not_count_after_it():
+    c = Controller(dataclasses.replace(WAIT, corner_line_frames=2, path_wait=False))
+    line = dataclasses.replace(lane(p=WAIT), corner_cm=10.0, corner_side=1)
+    run(c, [line] * 4)
+    assert c.corner_side == 1 and not any(c._line_seen)
+
+
+# --- a slow turn is not a stuck car -------------------------------------------------------------
+
+def test_a_slow_turn_goes_on_past_corner_max_s():
+    """On the white board the car turned 8-10 deg/s, and 15 s ended two locks after 120 and 131 deg (145116)."""
+    p = dataclasses.replace(ANGLE, corner_max_s=15.0, corner_stuck_deg_s=5.0, corner_max_deg=140.0)
+    c = turn(p, tip=False)
+    t = feed(c, LOST, 8.0 * DT, int(16.5 / DT))                          # 132 deg
+    assert c.corner_since is not None
+    feed(c, LOST, 8.0 * DT, int(1.5 / DT), t0=t)
+    assert c.corner_since is None                                        # past its 140 deg
+    old = turn(dataclasses.replace(p, corner_stuck_deg_s=0.0), tip=False)
+    feed(old, LOST, 8.0 * DT, int(15.2 / DT))
+    assert old.corner_since is None
+
+
+@pytest.mark.parametrize("first_s", [4.0, 7.0])
+def test_a_car_that_gets_stuck_in_the_turn_still_stops(first_s):
+    """80 or 140 deg, then it stands. By the average of the whole turn the second one went on until 28 s."""
+    c = turn(dataclasses.replace(ANGLE, corner_max_s=15.0, corner_stuck_deg_s=5.0), tip=False)
+    t = feed(c, LOST, 20.0 * DT, int(first_s / DT))
+    t = feed(c, LOST, 0.0, int((14.5 - first_s) / DT), t0=t)
+    assert c.corner_since is not None
+    feed(c, LOST, 0.0, int(1.0 / DT), t0=t)
+    assert c.corner_since is None
+
+
+def test_a_car_that_gets_stuck_after_corner_max_s_stops_soon():
+    c = turn(dataclasses.replace(ANGLE, corner_max_s=15.0, corner_stuck_deg_s=5.0), tip=False)
+    t = feed(c, LOST, 8.0 * DT, int(16.0 / DT))
+    feed(c, LOST, 0.0, int(3.2 / DT), t0=t)
+    assert c.corner_since is None
+
+
+# --- in the driver ------------------------------------------------------------------------------
+
+DRIVES = dataclasses.replace(Params(), along_path=True, corner=True, far_point=True, path_lock=True, path_wait=True,
+                             speed_max=7.0)
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+@pytest.mark.parametrize("on", [True, False])
+def test_the_driver_reads_where_a_lock_to_either_side_ends(side, on):
+    p = dataclasses.replace(DRIVES, path_wait=on)
+    d = Driver(p, "car")
+    for i in range(4):
+        d.ran(Command.stop())
+        lag_cm = STEER_LAG_S * travel_cm_s(d.controller.last, p)
+        r = d.step(frame(corner_chain(6.0, 90.0, side, 14.0)), 0.04 * i)
+    ends = {-1: r.lane.left_lock_end_cm, 1: r.lane.right_lock_end_cm}
+    assert ends[-side] is None
+    if side > 0 and not on:
+        assert ends[1] is None
+    else:
+        assert ends[side] == pytest.approx(lock_end(corner(side, 14.0), side, lag_cm, p), abs=1.0)
+
+
+def test_a_path_beside_the_road_says_nothing(monkeypatch):
+    """Simulated on real_board2: the path followed the floor's joints beside the board for 4 frames, with the lane well
+    in view, and the car locked left on a straight."""
+    d = Driver(DRIVES, "car")
+    straight = corner_chain(6.0, 0.0, -1, 40.0)
+    for off_cm, seen in ((0.0, True), (-9.0, False)):
+        monkeypatch.setattr(d.path_finder, "find", lambda *a, **k: corner(-1, 12.0, lateral_cm=off_cm))
+        lane_seen = d.step(frame(straight), 0.0).lane
+        assert lane_seen.confidence >= Confidence.DASHES and (lane_seen.left_lock_end_cm is not None) == seen
+
+
+def test_the_real_cars_files_drive_by_these_rules():
+    for name in ("classic_circle", "classic_circle_step1", "classic_circle_step2"):
+        p = load_params(CAR_PARAMS.with_name(name + ".json"))
+        assert p.path_wait and p.corner_line_frames == 2 and p.corner_stuck_deg_s == 5.0

@@ -18,12 +18,14 @@ import time
 from dataclasses import replace
 
 from core.controls import FRAME_HEIGHT, FRAME_WIDTH
-from driver.params import load_params
+from driver.params import CAR_PARAMS, load_params
 from driver.recording import Recorder
-from sim.params import load_sim_params
-from driver.choose import DRIVER_NAMES
+from sim.params import read_sim_params, sim_for
 from sim.race import Race, RaceResult
 from sim.track import TRACK_NAMES, load_track
+
+
+RACE_S = 120.0      # without --seconds or --sim-params: a lap of the white board takes the real car's settings 105 s
 
 
 def _fail(message: str) -> int:
@@ -45,18 +47,19 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Run one simulated race (no window).")
     ap.add_argument("--track", default="dark_mat", help=TRACK_NAMES)
     ap.add_argument("--seed", type=int, default=0, help="seed for the randomness (default 0)")
-    ap.add_argument("--params", default=None, help="driver parameters JSON (default: built-in)")
-    ap.add_argument("--sim-params", default=None, help="simulator parameters JSON (default: built-in)")
-    ap.add_argument("--seconds", type=float, default=None, help="race length (default 60)")
+    ap.add_argument("--params", default=str(CAR_PARAMS),
+                    help=f"driver parameters JSON (default: params/{CAR_PARAMS.name}, the real car's)")
+    ap.add_argument("--sim-params", default=None, help="simulator parameters JSON, on top of the track's own")
+    ap.add_argument("--seconds", type=float, default=None, help=f"race length (default {RACE_S:g})")
     ap.add_argument("--record", action="store_true", help="save original video, overlay video and CSV")
     ap.add_argument("--out-dir", default="output", help="where recordings go (default: output)")
-    ap.add_argument("--driver", choices=DRIVER_NAMES, default="classic", help="classic (default) or simple (driver/simple/)")
     args = ap.parse_args(argv)
 
     try:
         track = load_track(args.track)
         params = load_params(args.params)
-        sim = load_sim_params(args.sim_params)
+        sim = sim_for(track, {"race_seconds": RACE_S,
+                              **(read_sim_params(args.sim_params) if args.sim_params is not None else {})})
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         return _fail(str(exc))
     if args.seed < 0:
@@ -66,7 +69,7 @@ def main(argv=None) -> int:
             return _fail(f"--seconds must be a number greater than 0, got {args.seconds}")
         sim = replace(sim, race_seconds=args.seconds)
 
-    race = Race(track, sim, params, seed=args.seed, driver=args.driver)
+    race = Race(track, sim, params, seed=args.seed)
     started = time.perf_counter()
     if args.record:
         stem = f"{track.name.replace(':', '_')}_{args.seed}"

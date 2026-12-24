@@ -2,7 +2,6 @@ import math
 
 import pytest
 
-from driver.params import Params
 from sim.params import SimParams, old_car_driver, old_speed_params
 from sim.pushes import PushResult, PushScenario, markdown, push_scenarios, run_push
 from sim.race import Race

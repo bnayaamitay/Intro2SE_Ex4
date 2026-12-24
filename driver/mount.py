@@ -1,8 +1,9 @@
 """
-C: the camera's mount (horizon row and yaw) from a straight road, at the start of a run.
+C: the camera's mount (horizon row and yaw) from a straight road, at the start of a run. How far the
+camera leans sideways the road's lines do not say (Mount.roll_deg): that is given, and kept.
 
 The car stands centred and straight on a straight section. For a second, each frame's line
-points (the simple driver's stage 1, whichever driver drives) are grouped into lines by where they lie across the road
+points (driver/simple/points.py) are grouped into lines by where they lie across the road
 (not by their labels, which on the real mat are not always right: the edges come out as
 dashes at times), mapped back to undistorted frame pixels, where the road's lines are
 straight and meet at one point, the vanishing point straight ahead. Its row is the horizon row; its column gives the yaw
@@ -18,10 +19,9 @@ from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from core import car_specs
 from core.lens import Lens
 from driver.birdseye import BirdsEye
-from driver.camera import Mount, car_calibration, pinhole, pitch_deg
+from driver.camera import Mount, car_calibration, pinhole, pitch_deg, turned
 from driver.params import Params
 from driver.simple.path import bev_to_cm, cm_to_bev
 import cv2
@@ -79,8 +79,7 @@ def group_lines(xy: np.ndarray, slope: float = 0.0) -> List[np.ndarray]:
 
 
 def road_points(frame: np.ndarray, birdseye: BirdsEye, params: Params) -> Points:
-    """A frame's line points as the simple driver's stage 1 finds them (no guide: the car stands
-    straight), whichever driver drives: C needs only the lines."""
+    """A frame's line points (driver/simple/points.py; no guide: the car stands straight)."""
     small = cv2.resize(frame, (FRAME_WIDTH, FRAME_HEIGHT), interpolation=cv2.INTER_AREA)
     bev, valid = birdseye.warp(small)
     return find_points(bev, valid, params, SimpleParams(), birdseye, None)
@@ -170,8 +169,9 @@ class MountCalibration:
         med = np.median(vps, axis=0)
         if np.mean(np.hypot(*(vps - med).T) <= STILL_PX) < STILL_SHARE:
             return self._refuse("the picture moved: keep the car and the camera still")
-        fx, fy, cx, _ = pinhole(self.lens)
-        new = Mount(horizon_row=float(med[1]), yaw_deg=math.degrees(math.atan((cx - med[0]) / fx)))
+        fx, fy, cx, cy = pinhole(self.lens)
+        u, v = turned(med[0], med[1], -self.mount.roll_deg, cx, cy)        # in the level picture
+        new = Mount(float(v), math.degrees(math.atan((cx - u) / fx)), self.mount.roll_deg)
         pitch = pitch_deg(new, self.lens) - pitch_deg(Mount(), self.lens)
         if abs(pitch) > MAX_PITCH_DEG:
             return self._refuse(f"pitch {pitch:+.1f} deg: more than {MAX_PITCH_DEG:.0f} degrees from the "

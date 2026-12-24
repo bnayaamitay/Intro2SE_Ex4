@@ -1,4 +1,5 @@
 import csv
+import time
 
 import numpy as np
 
@@ -6,6 +7,7 @@ from core.car_link import Frame
 from core.controls import Command
 from driver.driver import Driver
 from driver.params import Params
+from driver.recording import BackgroundRecorder
 from sim.car_session import CarSession
 from sim.session import Action, Held
 
@@ -16,6 +18,9 @@ class FakeCamera:
 
     def latest(self):
         return self.frame
+
+    def wait_newer(self, index, timeout_s):
+        return self.frame is not None and self.frame.index != index
 
     def close(self):
         pass
@@ -248,16 +253,18 @@ def _lens():
 
 
 def test_the_car_session_builds_the_car_calibration_with_the_lens():
-    for name in ("classic", "simple"):
-        s = CarSession(FakeCamera(), FakeLink(), driver=name, lens=_lens())
-        assert s.driver.birdseye.lens is not None and s.driver.birdseye.lens.size == (640, 360)
-        s.handle(Action.RESTART)
-        assert s.driver.birdseye.lens is not None
+    s = CarSession(FakeCamera(), FakeLink(), lens=_lens())
+    assert s.driver.birdseye.lens is not None and s.driver.birdseye.lens.size == (640, 360)
+    s.handle(Action.RESTART)
+    assert s.driver.birdseye.lens is not None
 
 
 def test_without_a_lens_the_session_drives_as_today():
+    from core import car_specs
+    from driver.camera import Mount, car_calibration
     s, cam, link, now = setup()
     ref = Driver(Params(), "car")
+    ref.set_calibration(car_calibration(Mount(roll_deg=car_specs.CAMERA_ROLL_DEG)))
     np.testing.assert_allclose(s.driver.birdseye._map_x, ref.birdseye._map_x)
 
 
@@ -309,7 +316,7 @@ def test_c_calibrates_and_rebuilds_the_drivers_view():
     from tests.test_mount import road_frame
     now = [0.0]
     cam, link = FakeCamera(), FakeLink()
-    s = CarSession(cam, link, clock=lambda: now[0], driver="simple")
+    s = CarSession(cam, link, clock=lambda: now[0])
     before = s.driver.birdseye
     _calibrate(s, cam, now, road_frame(Mount(horizon_row=206.0)))
     assert s.notice.startswith("Calibrated: pitch +")
@@ -320,25 +327,24 @@ def test_c_calibrates_and_rebuilds_the_drivers_view():
     assert abs(s.mount.horizon_row - 206.0) < 1.0          # a restart keeps the mount
 
 
-def test_c_calibrates_with_the_classic_driver_too():
+def test_the_window_knows_the_cameras_lean():
+    """The camera leans sideways in its housing, the same in 59 drives; C keeps it (it cannot measure it)."""
+    from core import car_specs
     from driver.camera import Mount
     from tests.test_mount import road_frame
     now = [0.0]
     cam, link = FakeCamera(), FakeLink()
-    s = CarSession(cam, link, clock=lambda: now[0], driver="classic")
-    before = s.driver.birdseye
-    _calibrate(s, cam, now, road_frame(Mount(horizon_row=206.0)))
-    assert s.notice.startswith("Calibrated: pitch +")
-    assert abs(s.mount.horizon_row - 206.0) < 1.0
-    assert s.driver.birdseye is not before
-    assert all(c == Command.stop() for c in link.sent)
+    s = CarSession(cam, link, clock=lambda: now[0])
+    assert s.mount == Mount(roll_deg=car_specs.CAMERA_ROLL_DEG)
+    _calibrate(s, cam, now, road_frame(Mount(horizon_row=206.0, roll_deg=car_specs.CAMERA_ROLL_DEG)))
+    assert s.notice.startswith("Calibrated") and s.mount.roll_deg == car_specs.CAMERA_ROLL_DEG
 
 
 def test_c_while_driving_is_refused_and_does_not_move_the_car():
     from tests.test_mount import road_frame
     now = [0.0]
     cam, link = FakeCamera(), FakeLink()
-    s = CarSession(cam, link, clock=lambda: now[0], driver="simple")
+    s = CarSession(cam, link, clock=lambda: now[0])
     feed(cam, now, 0, road_frame())
     s.handle(Action.TOGGLE_MODE)                       # auto
     s.tick(Held())
@@ -348,11 +354,26 @@ def test_c_while_driving_is_refused_and_does_not_move_the_car():
     assert len(link.sent) == sent                      # nothing sent by the key itself
 
 
+def test_auto_says_when_the_cameras_angle_was_not_measured():
+    # run 20261223_230502 was driven without C: the camera looked 4.7 rows and 1.6 degrees off
+    # what the driver took it to be, and nothing on the window said so
+    from driver.camera import Mount
+    from tests.test_mount import road_frame
+    s, cam, link, now = setup()
+    s.handle(Action.TOGGLE_MODE)
+    assert s.mode == "auto" and s.notice.endswith("press C")
+    s.handle(Action.EMERGENCY_STOP)
+    _calibrate(s, cam, now, road_frame(Mount(horizon_row=206.0)))
+    now[0] += 10.0
+    s.handle(Action.TOGGLE_MODE)
+    assert s.mode == "auto" and s.notice is None
+
+
 def test_the_car_stays_stopped_while_calibrating():
     from tests.test_mount import road_frame
     now = [0.0]
     cam, link = FakeCamera(), FakeLink()
-    s = CarSession(cam, link, clock=lambda: now[0], driver="simple")
+    s = CarSession(cam, link, clock=lambda: now[0])
     feed(cam, now, 0, road_frame())
     s.handle(Action.CALIBRATE)
     now[0] += 0.05
@@ -366,14 +387,14 @@ def test_a_recording_keeps_its_camera_next_to_it(tmp_path):
     from tests.test_mount import road_frame
     now = [0.0]
     cam, link = FakeCamera(), FakeLink()
-    s = CarSession(cam, link, out_dir=str(tmp_path), record=True, clock=lambda: now[0], driver="simple",
+    s = CarSession(cam, link, out_dir=str(tmp_path), record=True, clock=lambda: now[0],
                    lens=_lens())
     feed(cam, now, 0, road_frame())
     s.tick(Held())
     path = next(tmp_path.glob("car_*_camera.json"))
     mount, lens = load_camera(path)
     assert mount.horizon_row == 199.0 and lens is not None
-    s2 = CarSession(cam, link, out_dir=str(tmp_path / "b"), record=True, clock=lambda: now[0], driver="simple")
+    s2 = CarSession(cam, link, out_dir=str(tmp_path / "b"), record=True, clock=lambda: now[0])
     (tmp_path / "b").mkdir()
     feed(cam, now, 1, road_frame())
     s2.tick(Held())
@@ -400,7 +421,7 @@ def test_c_measures_a_full_second_of_frames_taken_after_the_key():
     from core.car_specs import CAMERA_DELAY_S
     now = [0.0]
     cam, link = FakeCamera(), FakeLink()
-    s = CarSession(cam, link, clock=lambda: now[0], driver="simple")
+    s = CarSession(cam, link, clock=lambda: now[0])
     _still_road(s, cam, now, 0.2, start_index=0)
     s.handle(Action.CALIBRATE)
     pressed = now[0]
@@ -414,7 +435,7 @@ def test_c_measures_a_full_second_of_frames_taken_after_the_key():
 def test_c_without_video_is_refused():
     now = [0.0]
     cam, link = FakeCamera(), FakeLink()
-    s = CarSession(cam, link, clock=lambda: now[0], driver="simple")
+    s = CarSession(cam, link, clock=lambda: now[0])
     s.handle(Action.CALIBRATE)
     assert "video" in s.notice
     _still_road(s, cam, now, 2.0)
@@ -424,7 +445,7 @@ def test_c_without_video_is_refused():
 def test_c_ends_when_the_video_stops():
     now = [0.0]
     cam, link = FakeCamera(), FakeLink()
-    s = CarSession(cam, link, clock=lambda: now[0], driver="simple")
+    s = CarSession(cam, link, clock=lambda: now[0])
     _still_road(s, cam, now, 0.2, start_index=0)
     s.handle(Action.CALIBRATE)
     _still_road(s, cam, now, 0.5)
@@ -590,3 +611,122 @@ def test_the_period_key_locks_5_percent():
     from sim.broadcast import SPEED_KEYS
     assert SPEED_KEYS[pygame.K_PERIOD] == 5 and SPEED_KEYS[pygame.K_KP_PERIOD] == 5
     assert len(SPEED_KEYS) == 12
+
+
+# --- the window's loop wakes on a new frame -----------------------------------------------
+
+def test_the_session_waits_for_a_frame_newer_than_the_one_it_drove_on():
+    s, cam, link, now = setup()
+    asked = []
+    cam.wait_newer = lambda index, seconds: asked.append((index, seconds)) or True
+    assert s.wait_frame(0.03)
+    feed(cam, now, 7)
+    s.tick(Held())
+    s.wait_frame(0.02)
+    assert asked == [(None, 0.03), (7, 0.02)]
+
+
+def test_the_recording_is_written_in_the_background(tmp_path):
+    s, cam, link, now = setup(record=True, tmp=tmp_path)
+    feed(cam, now, 0)
+    s.tick(Held())
+    assert isinstance(s._recorder, BackgroundRecorder)
+    s.close()
+
+
+def _failing_recording(tmp_path, monkeypatch):
+    """A session in Auto whose recording fails on its second frame (a full disk)."""
+    import sim.car_session as cs
+
+    class Full(cs.Recorder):
+        def write(self, frame, result, t, index):
+            if index == 1:
+                raise OSError("disk full")
+            return super().write(frame, result, t, index)
+
+    monkeypatch.setattr(cs, "Recorder", Full)
+    s, cam, link, now = setup(record=True, tmp=tmp_path)
+    s.handle(Action.TOGGLE_MODE)
+    for i in range(2):
+        now[0] = i * 0.05
+        feed(cam, now, i, np.zeros((360, 640, 3), np.uint8))
+        s.tick(Held())
+    until = time.monotonic() + 5.0
+    while s._recorder.error is None and time.monotonic() < until:
+        time.sleep(0.01)
+    assert s._recorder.error is not None
+    return s, cam, link, now
+
+
+def test_a_failed_recording_turns_rec_off_and_says_so_while_the_car_drives_on(tmp_path, monkeypatch):
+    s, cam, link, now = _failing_recording(tmp_path, monkeypatch)
+    now[0] = 0.1
+    feed(cam, now, 2, np.zeros((360, 640, 3), np.uint8))
+    assert s.tick(Held()) is not None
+    assert not s.recording and "disk full" in s.notice
+    assert s.mode == "auto" and not s.quit
+    s.close()
+
+
+def test_the_record_and_restart_keys_do_not_end_the_drive_on_a_failed_recording(tmp_path, monkeypatch):
+    for action in (Action.TOGGLE_RECORD, Action.RESTART):
+        s, cam, link, now = _failing_recording(tmp_path, monkeypatch)
+        s.handle(action)                         # before the next frame saw the failure
+        assert not s.recording and "disk full" in s.notice
+        s.close()
+
+
+def _drive_auto(s, cam, now, seconds, every, camera_fps):
+    """Auto on a frame every `every` seconds of a camera that sends camera_fps; the notices shown."""
+    said, end = [], now[0] + seconds
+    image = np.zeros((360, 640, 3), np.uint8)
+    while now[0] < end:
+        now[0] += every
+        cam.frame = Frame(int(now[0] * camera_fps + 1e-6), now[0], image)
+        s.tick(Held())
+        if s.notice and s.notice not in said[-1:]:
+            said.append(s.notice)
+    return said
+
+
+def _measured_session():
+    from driver.camera import Mount
+    s, cam, link, now = setup()
+    s.mount = Mount(horizon_row=100.0)              # as after C: no notice about the angle
+    return s, cam, now
+
+
+def test_auto_says_once_when_the_computer_is_too_slow():
+    # on battery the driver's step took 35-48 ms instead of 21-25: the drives of 2026-12-23 got a
+    # frame every 0.042-0.073 s, and nothing on the window said so
+    s, cam, now = _measured_session()
+    s.handle(Action.TOGGLE_MODE)
+    said = _drive_auto(s, cam, now, 12.0, 0.1, camera_fps=25)
+    assert len(said) == 1 and "10 of the camera's 25 frames" in said[0] and "Plug" in said[0]
+    s.handle(Action.TOGGLE_MODE)
+    s.handle(Action.TOGGLE_MODE)                    # a new drive: said again
+    assert len(_drive_auto(s, cam, now, 4.0, 0.1, camera_fps=25)) == 1
+
+
+def test_auto_says_when_the_video_itself_is_slow():
+    s, cam, now = _measured_session()
+    s.handle(Action.TOGGLE_MODE)
+    said = _drive_auto(s, cam, now, 6.0, 0.1, camera_fps=10)
+    assert len(said) == 1 and "video" in said[0] and "10 frames" in said[0]
+
+
+def test_a_video_that_was_gone_for_a_second_is_not_a_slow_computer():
+    # the frames held back come all at once: the camera's count jumps, the driver gets the newest
+    s, cam, now = _measured_session()
+    s.handle(Action.TOGGLE_MODE)
+    assert _drive_auto(s, cam, now, 4.0, 0.04, camera_fps=25) == []
+    now[0] += 1.0
+    assert _drive_auto(s, cam, now, 4.0, 0.04, camera_fps=25) == [] and s.mode == "auto"
+    assert len(_drive_auto(s, cam, now, 4.0, 0.1, camera_fps=25)) == 1    # and a slow one is still told
+
+
+def test_nothing_is_said_at_the_usual_frame_rate_nor_in_manual():
+    s, cam, now = _measured_session()
+    assert _drive_auto(s, cam, now, 4.0, 0.1, camera_fps=25) == []      # Manual
+    s.handle(Action.TOGGLE_MODE)
+    assert _drive_auto(s, cam, now, 6.0, 0.06, camera_fps=25) == []

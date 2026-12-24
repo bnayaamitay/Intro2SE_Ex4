@@ -1,11 +1,11 @@
 import math, numpy as np, pytest
-from sim.track import Track, load_track, smooth_closed, oval_track
+from sim.track import Track, load_track, oval_track
 
 def square(n=40):
     return np.array([[0, 0], [100, 0], [100, 100], [0, 100]], float)
 
-def test_smooth_closed_passes_through_control_points_and_is_evenly_spaced():
-    pts = smooth_closed(square(), step_cm=1.0)
+def test_the_center_line_passes_through_control_points_and_is_evenly_spaced():
+    pts = Track.from_control_points("sq", square(), 20.0, "white_paper", (100, 120), "tiles").points
     d = np.linalg.norm(np.diff(np.vstack([pts, pts[:1]]), axis=0), axis=1)
     assert np.allclose(d, 1.0, atol=0.05)
     for c in square():

@@ -13,11 +13,12 @@ a point (arc length s), and how far is it to the side of the center line.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional, Tuple, Union
+from typing import List, Optional, Tuple, Union
 
 import numpy as np
 
@@ -57,13 +58,6 @@ def _resample(dense: np.ndarray, values: np.ndarray, step_cm: float):
     return out, vals
 
 
-def smooth_closed(control_pts: np.ndarray, step_cm: float = 1.0) -> np.ndarray:
-    """A smooth closed curve through the control points, one point every step_cm."""
-    dense, _ = _catmull_rom(np.asarray(control_pts, float))
-    pts, _ = _resample(dense, np.zeros(len(dense)), step_cm)
-    return pts
-
-
 @dataclass
 class Track:
     name: str
@@ -80,12 +74,39 @@ class Track:
                                 # must see the road ahead from its first frame)
     paper_floor: Optional[str] = None   # set when put on another floor ("<name>@<floor>"): the
                                         # floor it was made with, so its paper is drawn the same
+    # A real track's lines as they are drawn (closed, in cm, in the driving direction), traced from a
+    # picture; None: a line runs at half the road's width from the center line. A hand-drawn road's
+    # corners are not that regular: the real mat's outer line turns nearly square corners.
+    left_line: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
+    right_line: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
+    dashes: Optional[List[np.ndarray]] = field(default=None, repr=False, compare=False)   # its center line's
+    marks: list = field(default_factory=list, repr=False, compare=False)   # [(BGR, polygon)]: a drawn sign
+    surface: str = "tiles"      # what the car drives on (core.car_specs.SURFACES): its speeds differ
 
     def __post_init__(self):
         self.points = np.asarray(self.points, float)
         self.widths = np.asarray(self.widths, float)
         self.sheet_cm = tuple(float(v) for v in self.sheet_cm)
         self.s, self.length = _arc_lengths(self.points)
+        self.left_line, self.right_line = (None if line is None else np.asarray(line, float).reshape(-1, 2)
+                                           for line in (self.left_line, self.right_line))
+        self._edges = [self.widths / 2 if line is None else self._line_distance(line, side)
+                       for line, side in ((self.left_line, -1), (self.right_line, 1))]
+
+    def _line_distance(self, line: np.ndarray, side: int) -> np.ndarray:
+        """(M,) cm from every center-line point to a drawn line, straight to that side of the road."""
+        d = np.roll(self.points, -1, axis=0) - np.roll(self.points, 1, axis=0)
+        d /= np.linalg.norm(d, axis=1, keepdims=True)
+        out = side * np.stack([-d[:, 1], d[:, 0]], axis=1)          # to the right of the road, or to its left
+        a, ab = line, np.roll(line, -1, axis=0) - line
+        cross = lambda p, q: p[..., 0] * q[..., 1] - p[..., 1] * q[..., 0]
+        pa = a[None] - self.points[:, None]                         # where point + u * out meets a + v * ab
+        den = cross(out[:, None], ab[None])
+        with np.errstate(divide="ignore", invalid="ignore"):
+            u, v = cross(pa, ab[None]) / den, cross(pa, out[:, None]) / den
+        u = np.where((v >= 0) & (v <= 1) & (u > 0), u, np.inf).min(axis=1)
+        nearest = np.linalg.norm(pa, axis=2).min(axis=1)
+        return np.where(np.isfinite(u), u, nearest)
 
     # --- building and saving --------------------------------------------------
 
@@ -110,6 +131,16 @@ class Track:
                 "center_line": self.center_line,
                 **({"start_cm": self.start_cm} if self.start_cm else {}),
                 "control_points": [[float(x), float(y)] for x, y in ctrl]}
+        points = lambda a: [[float(x), float(y)] for x, y in np.asarray(a, float)]
+        if self.surface != "tiles":
+            data["surface"] = self.surface
+        for key in ("left_line", "right_line"):
+            if getattr(self, key) is not None:
+                data[key] = points(getattr(self, key))
+        if self.dashes is not None:
+            data["dashes"] = [points(d) for d in self.dashes]
+        if self.marks:
+            data["marks"] = [{"bgr": [int(c) for c in bgr], "points": points(p)} for bgr, p in self.marks]
         Path(path).write_text(json.dumps(data, indent=1), encoding="utf-8")
 
     @classmethod
@@ -117,6 +148,13 @@ class Track:
         d = json.loads(Path(path).read_text(encoding="utf-8"))
         track = cls.from_control_points(d["name"], d["control_points"], d["width_cm"], d["style"],
                                         d["sheet_cm"], d["floor"], d.get("line_cm", 1.0))
+        drawn = {key: np.array(d[key], float) for key in ("left_line", "right_line") if key in d}
+        if "dashes" in d:
+            drawn["dashes"] = [np.array(dash, float) for dash in d["dashes"]]
+        if "marks" in d:
+            drawn["marks"] = [(tuple(m["bgr"]), np.array(m["points"], float)) for m in d["marks"]]
+        if drawn or "surface" in d:
+            track = dataclasses.replace(track, surface=d.get("surface", "tiles"), **drawn)
         track.center_line = bool(d.get("center_line", True))
         track.start_cm = float(d.get("start_cm", 0.0))
         return track
@@ -129,17 +167,17 @@ class Track:
         cw = None if self.control_widths is None else self.control_widths * k
         return Track(self.name, self.points * k, self.widths * k, self.style,
                      (self.sheet_cm[0] * k, self.sheet_cm[1] * k), self.floor, self.line_cm * k, ctrl, cw,
-                     self.center_line, self.start_cm * k)
+                     self.center_line, self.start_cm * k,
+                     left_line=None if self.left_line is None else self.left_line * k,
+                     right_line=None if self.right_line is None else self.right_line * k,
+                     dashes=None if self.dashes is None else [d * k for d in self.dashes],
+                     marks=[(bgr, p * k) for bgr, p in self.marks], surface=self.surface)
 
     # --- questions about the track --------------------------------------------
 
     def _segment(self, i: int):
         a, b = self.points[i], self.points[(i + 1) % len(self.points)]
         return a, b
-
-    def heading_at_index(self, i: int) -> float:
-        a, b = self._segment(i)
-        return math.atan2(b[1] - a[1], b[0] - a[0])
 
     def pose_at(self, s: float) -> Tuple[float, float, float]:
         """(x, y, heading) of the center line at arc length s (wraps around the lap)."""
@@ -153,6 +191,12 @@ class Track:
 
     def half_width_at(self, index: int) -> float:
         return float(self.widths[index % len(self.widths)] / 2)
+
+    def edge_cm(self, index: int, lateral: float) -> float:
+        """How far the road reaches from center-line point index, to the side of lateral (+ = right):
+        to the line drawn there, or half the road's width."""
+        edge = self._edges[1 if lateral > 0 else 0]
+        return float(edge[index % len(edge)])
 
     def locate(self, p, hint: Optional[int] = None, window_cm: float = 40.0) -> Tuple[int, float, float]:
         """Nearest center-line spot to point p: (index, arc length s, lateral cm, + = right).
@@ -198,7 +242,9 @@ def oval_track(sheet_cm=(84.1, 118.9), width_cm: float = 20.0, margin_cm: float 
 
 
 TRACKS_DIR = Path(__file__).parent / "tracks"
-TRACK_NAMES = ("dark_mat, white_board, real_mat, oval, wide_oval, random:<number>, long:<number>, board:<number>, narrow:<number>; "
+REAL_BOARDS = ("real_mat", "real_mat2", "real_board", "real_board2")      # the boards the real car drives on, at their real size
+TRACK_NAMES = ("dark_mat, white_board, real_mat, real_mat2, real_board, real_board2, oval, wide_oval, "
+               "random:<number>, long:<number>, board:<number>, narrow:<number>; "
                "<name>@<floor> puts any of them on another floor")
 
 
@@ -215,7 +261,8 @@ def fit_to_car(track: Track) -> Track:
 
 def load_track(name: str) -> Track:
     """A track by name: "dark_mat", "white_board", "real_mat" (the real pink mat, at its real
-    size), "oval", "wide_oval", "random:<seed>"
+    size), "real_mat2", "real_board" and "real_board2" (the second pink mat and the two white boards,
+    the same way), "oval", "wide_oval", "random:<seed>"
     (a random A0 track), "long:<seed>" (a long random track on a 3 x 4 m mat) or
     "board:<seed>" (a hand-drawn 70 x 100 cm board, light pink or white), "narrow:<seed>"
     (the same with 12-15 cm roads and very tight turns, at real size), the title of a
@@ -245,8 +292,8 @@ def load_track(name: str) -> Track:
 def _load_plain(name: str) -> Track:
     if name in ("dark_mat", "white_board"):
         return fit_to_car(Track.from_json(TRACKS_DIR / f"{name}.json"))
-    if name == "real_mat":                  # at its real size: its turns are tighter than the car's
-        return Track.from_json(TRACKS_DIR / "real_mat.json")
+    if name in REAL_BOARDS:                 # not scaled: some of their turns are tighter than the car's
+        return Track.from_json(TRACKS_DIR / f"{name}.json")
     if name == "oval":
         return oval_track()
     if name == "wide_oval":

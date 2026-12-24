@@ -19,7 +19,6 @@ import os
 import sys
 from pathlib import Path
 
-from driver.choose import DRIVER_NAMES
 from driver.params import Params, load_params
 from sim.benchmark import REAL_GROUPS, benchmark_scenarios, markdown, run_benchmark, video_shares
 
@@ -43,16 +42,14 @@ def main(argv=None) -> int:
     ap.add_argument("--mode", choices=("marshal", "headless"), default="marshal",
                     help="marshal: the car is put back on the road (default); headless: 5 s off the road ends a race")
     ap.add_argument("--per-group", type=int, default=None, help="only the first N scenarios of each group")
-    ap.add_argument("--driver", choices=DRIVER_NAMES, default="classic", help="classic (default) or simple (driver/simple/)")
     args = ap.parse_args(argv)
     if args.workers < 1:
         return _fail("--workers must be at least 1")
 
-    label = "" if args.driver == "classic" else f" ({args.driver})"
-    sets = {"defaults" + label: Params()}
+    sets = {"defaults": Params()}
     try:
         for path in args.params:
-            sets[Path(path).name + label] = load_params(path)
+            sets[Path(path).name] = load_params(path)
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         return _fail(str(exc))
     try:
@@ -63,13 +60,13 @@ def main(argv=None) -> int:
     videos = None
     try:
         if folder is not None:
-            videos = {name: video_shares(p, folder, args.driver) for name, p in sets.items()}
+            videos = {name: video_shares(p, folder) for name, p in sets.items()}
     except FileNotFoundError as exc:
         return _fail(str(exc))
 
     if args.per_group is not None:
         groups = {g: s[:args.per_group] for g, s in groups.items()}
-    results = run_benchmark(sets, groups, args.workers, args.seconds, args.mode, driver=args.driver)
+    results = run_benchmark(sets, groups, args.workers, args.seconds, args.mode)
     text = markdown(results, videos, args.mode)
     print(text)
     out = Path(args.out) if args.out else (Path(args.params[0]).with_name(Path(args.params[0]).stem + "_benchmark.md")

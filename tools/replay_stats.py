@@ -3,7 +3,7 @@ What the driver sees and how fast it wants to go on a recorded video (open loop:
 video does not follow the commands).
 
     python -m tools.replay_stats --video output/car_20261213_143821_original.mp4 [--params p.json]
-    python -m tools.replay_stats --driver simple --video output/car_X_original.mp4 --commands output/car_X.csv
+    python -m tools.replay_stats --video output/car_X_original.mp4 --params p.json --commands output/car_X.csv
 
 Prints the share of frames per confidence, the median curvature on frames that saw only the
 dashes, and the mean commanded speed (on those frames and on all frames).
@@ -21,9 +21,9 @@ import cv2
 import numpy as np
 
 from core.controls import Command
-from driver.choose import DRIVER_NAMES, make_driver
-from driver.lane import Confidence
 from driver.camera import car_calibration, load_camera
+from driver.driver import Driver
+from driver.lane import Confidence
 from driver.params import Calibration, Params, load_params
 from driver.recording import read_commands
 
@@ -33,15 +33,13 @@ def _mean(values) -> float:
 
 
 def replay_stats(frames: Iterable[np.ndarray], params: Params, fps: float,
-                 camera: Optional[str] = None, driver: str = "classic",
-                 commands: Optional[List[Command]] = None,
+                 camera: Optional[str] = None, commands: Optional[List[Command]] = None,
                  calibration: Optional[Calibration] = None) -> Dict[str, float]:
     """Run a fresh driver over the frames (t = index / fps) and summarize what it saw.
-    commands (the simple driver only): the recorded run's commands, which moved the car.
+    commands: the recorded run's commands: they moved the car, so the driver's memory of the
+    path (along_path) moves by them and not by what this driver would have done.
     calibration: the camera the run drove with (from its camera file), else the named one."""
-    if commands is not None and driver != "simple":
-        raise ValueError("commands need the simple driver")
-    driver = make_driver(driver, params, camera)
+    driver = Driver(params, camera)
     if calibration is not None:
         driver.set_calibration(calibration)
     counts = {c: 0 for c in Confidence}
@@ -95,8 +93,7 @@ def main(argv=None) -> int:
     ap.add_argument("--params", help="driver parameters (JSON); default: the built-in ones")
     ap.add_argument("--camera", help="camera calibration (default: the default camera)")
     ap.add_argument("--fps", type=float, default=20.0, help="frame rate of the recording (default: 20)")
-    ap.add_argument("--driver", choices=DRIVER_NAMES, default="classic", help="classic (default) or simple")
-    ap.add_argument("--commands", help="the recorded run's CSV (with --driver simple): moves its memory")
+    ap.add_argument("--commands", help="the recorded run's CSV: the memory of the path (along_path) moves by it")
     ap.add_argument("--camera-file", help="the run's camera (mount and lens); default: the car_X_camera.json "
                                           "next to the video, when there is one")
     args = ap.parse_args(argv)
@@ -106,9 +103,6 @@ def main(argv=None) -> int:
         return 2
     cap.release()
     params = load_params(args.params) if args.params else Params()
-    if args.commands and args.driver != "simple":
-        print("error: --commands needs --driver simple", file=sys.stderr)
-        return 2
     commands = read_commands(args.commands) if args.commands else None
     camera_file = args.camera_file or camera_file_for(args.video)
     calibration = None
@@ -117,8 +111,7 @@ def main(argv=None) -> int:
         calibration = car_calibration(mount, lens)
         print(f"camera from {camera_file}: horizon row {mount.horizon_row:.1f}, yaw {mount.yaw_deg:+.2f} deg, "
               f"{'with' if lens else 'no'} lens")
-    stats = replay_stats(_video_frames(args.video), params, args.fps, args.camera, args.driver, commands,
-                         calibration)
+    stats = replay_stats(_video_frames(args.video), params, args.fps, args.camera, commands, calibration)
     for key, value in stats.items():
         print(f"{key}: {value:.4f}" if isinstance(value, float) else f"{key}: {value}")
     return 0
