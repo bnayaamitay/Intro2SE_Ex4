@@ -524,7 +524,9 @@ Drive with the laptop **plugged in**: on battery the driver takes almost twice a
 Plugged in, a frame's command goes out about 22 ms after the frame came in (90 % within 30 ms), and
 the driver uses all of the camera's 25 frames a second (a recorded drive played through the window at
 2560x1440, recording on, 2026-12-24). The camera's own delay, about 0.1 s, comes before that. In Auto
-the driving comes first: while a newer frame waits the window is not drawn, for up to 0.15 s.
+the driving comes first: while a newer frame waits the window is not drawn, for up to 0.15 s. When
+fewer than 15 frames a second reach the driver the window says so once, and whether the computer or
+the video is the slow one.
 
 The window opens in **Manual at speed 0**: the car only moves after `W` (drive by hand, for
 example to the start line) or `M` (the driver takes over). The keys are those of the

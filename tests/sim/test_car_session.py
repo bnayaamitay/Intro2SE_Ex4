@@ -658,3 +658,49 @@ def test_the_record_and_restart_keys_do_not_end_the_drive_on_a_failed_recording(
         s.handle(action)                         # before the next frame saw the failure
         assert not s.recording and "disk full" in s.notice
         s.close()
+
+
+def _drive_auto(s, cam, now, seconds, every, camera_fps):
+    """Auto on a frame every `every` seconds of a camera that sends camera_fps; the notices shown."""
+    said, end = [], now[0] + seconds
+    image = np.zeros((360, 640, 3), np.uint8)
+    while now[0] < end:
+        now[0] += every
+        cam.frame = Frame(int(now[0] * camera_fps + 1e-6), now[0], image)
+        s.tick(Held())
+        if s.notice and s.notice not in said[-1:]:
+            said.append(s.notice)
+    return said
+
+
+def _measured_session():
+    from driver.camera import Mount
+    s, cam, link, now = setup()
+    s.mount = Mount(horizon_row=100.0)              # as after C: no notice about the angle
+    return s, cam, now
+
+
+def test_auto_says_once_when_the_computer_is_too_slow():
+    # on battery the driver's step took 35-48 ms instead of 21-25: the drives of 2026-12-23 got a
+    # frame every 0.042-0.073 s, and nothing on the window said so
+    s, cam, now = _measured_session()
+    s.handle(Action.TOGGLE_MODE)
+    said = _drive_auto(s, cam, now, 12.0, 0.1, camera_fps=25)
+    assert len(said) == 1 and "10 of the camera's 25 frames" in said[0] and "Plug" in said[0]
+    s.handle(Action.TOGGLE_MODE)
+    s.handle(Action.TOGGLE_MODE)                    # a new drive: said again
+    assert len(_drive_auto(s, cam, now, 4.0, 0.1, camera_fps=25)) == 1
+
+
+def test_auto_says_when_the_video_itself_is_slow():
+    s, cam, now = _measured_session()
+    s.handle(Action.TOGGLE_MODE)
+    said = _drive_auto(s, cam, now, 6.0, 0.1, camera_fps=10)
+    assert len(said) == 1 and "video" in said[0] and "10 frames" in said[0]
+
+
+def test_nothing_is_said_at_the_usual_frame_rate_nor_in_manual():
+    s, cam, now = _measured_session()
+    assert _drive_auto(s, cam, now, 4.0, 0.1, camera_fps=25) == []      # Manual
+    s.handle(Action.TOGGLE_MODE)
+    assert _drive_auto(s, cam, now, 6.0, 0.06, camera_fps=25) == []

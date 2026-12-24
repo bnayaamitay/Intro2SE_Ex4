@@ -13,6 +13,7 @@ car only moves after a key press, and stops whenever the program is not looking
 from __future__ import annotations
 
 import time
+from collections import deque
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Optional, Tuple, Union
@@ -37,6 +38,8 @@ WINDOW_FPS = 30.0       # with no new frame the window's loop waits 1/30 s betwe
 LONG_OUTAGE_S = 2.0     # no video for this long ends Auto: someone may be walking to the car
 _MENU_ACTIONS = {Action.TOGGLE_MENU, Action.MENU_UP, Action.MENU_DOWN, Action.MENU_SELECT, Action.QUIT}
 NOTICE_S = 4.0          # how long a notice stays on the window
+RATE_S = 2.0            # the frames the driver gets are counted over this long
+SLOW_FPS = 15.0         # fewer a second and the window says so: the simulator drives at 15, slower was never tried
 
 
 def lens_for_car(path: Union[str, Path] = LENS_PATH) -> Tuple[Optional[Lens], Optional[str]]:
@@ -88,6 +91,8 @@ class CarSession:
         self.driver.set_calibration(car_calibration(self.mount, self.lens))
         self.manual = ManualControl(SimParams())
         self.last: Optional[CarStep] = None
+        self._driven: deque = deque()   # (time, camera's index) of the frames of the last RATE_S in Auto
+        self._slow_said = False
         self.wanted = Command.stop()
         self._w_blocked = False         # after SPACE, W counts only once it was released
         self._start = self._clock()
@@ -182,9 +187,32 @@ class CarSession:
                 self.wanted = Command(self.wanted.wheel, self.speed_lock)
         self.link.send(self.wanted)
         self.driver.ran(self.wanted)                 # its memory of the path moves by what really ran
-        if step is not None and self.recording:
-            self._record(step)
+        if step is not None:
+            self._watch_rate(frame.t, frame.index)
+            if self.recording:
+                self._record(step)
         return step
+
+    def _watch_rate(self, t: float, index: int) -> None:
+        """Say once in a drive that the driver gets too few frames, and whether the computer or the
+        video is the slow one. On battery its step takes twice as long, and nothing showed it."""
+        if not self.driver_drives:
+            self._driven.clear()
+            return
+        seen = self._driven
+        seen.append((t, index))
+        while len(seen) > 1 and t - seen[1][0] >= RATE_S:
+            seen.popleft()
+        span = t - seen[0][0]
+        if self._slow_said or self.notice is not None or span < RATE_S or (len(seen) - 1) / span >= SLOW_FPS:
+            return
+        self._slow_said = True
+        driven, sent = (len(seen) - 1) / span, (index - seen[0][1]) / span
+        if sent >= SLOW_FPS:
+            self.show(f"Slow computer: {driven:.0f} of the camera's {sent:.0f} frames a second. Plug it in, close programs")
+        else:
+            self.show(f"Slow video: {sent:.0f} frames a second. Bring the computer closer to the car")
+        print(f"[{time.strftime('%H:%M:%S')}] {self.notice}")
 
     # --- a locked speed (to measure the car's speeds) --------------------------------------
 
@@ -327,6 +355,8 @@ class CarSession:
             else:
                 self.driver.forget_motion(self.wanted)
                 self.mode = "auto"
+                self._driven.clear()
+                self._slow_said = False
                 if self.mount == Mount():       # C never measured it (it drives all the same)
                     self.show("Camera angle not measured: stop and press C")
         elif action == Action.EMERGENCY_STOP:
