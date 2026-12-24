@@ -71,6 +71,8 @@ GAP_TURN_MAX_S = 0.6
 # A U-turn's tip the car has already passed (uturn_keep_s) counts when it was seen in at least this many
 # frames. In the drives of 2026-12-23 those were seen in 25-53 frames; the second left corner's inner edge,
 # which met the lens's dark corner and looked like a tip, in 3 (runs 144744, 261.4 s; 230502, 62.6 s).
+# So does a tip still ahead at a left lock, where that false one can be (144744, 282.7 s; 230502, 87.6 s);
+# at a right lock any does (a real U-turn's was seen in 4, run 20261222_190012).
 TIP_KEPT_SEEN = 10
 # corner_side_votes: the far point's side is voted over this many seconds only, not corner_side_keep_s. Right
 # after a turn the older frames still see its own side: over 22 recordings, in the 215 frames with a line across
@@ -603,16 +605,18 @@ class Controller:
             side = self._seen_side if t - self._seen_side_t <= p.corner_side_keep_s else 0
             passed = ((self._tip_side == side and t - self._tip_t <= p.uturn_keep_s)
                       or (self._ahead_side == side and self._ahead_cm > 0))
-            uturn = p.uturn_cue and side != 0 and (lane.uturn_side == side or passed)
+            left_tip = lane.uturn_side < 0 and lane.uturn_seen >= TIP_KEPT_SEEN
+            uturn = p.uturn_cue and side != 0 and (passed or (left_tip if side < 0 else lane.uturn_side > 0))
             turn_cm = p.corner_turn_left_cm if side < 0 and p.corner_turn_left_cm > 0 else p.corner_turn_cm
             by_line = lane.corner_cm is not None and side != 0 and lane.corner_cm <= turn_cm
             by_path = p.path_lock and self._left_by_path(lane, t)
             if self._wait_cm is not None:
-                if not self._waited(lane):
+                lost = self.lost_since is not None and t - self.lost_since > p.memory_timeout_s
+                if not self._waited(lane) and not lost:      # lost this near: lock, before the car backs up
                     return None
                 side, uturn = self._wait_side, True
             elif by_path and not by_line:
-                side, uturn = -1, p.uturn_cue and lane.uturn_side < 0
+                side, uturn = -1, p.uturn_cue and left_tip
             elif not by_line or self._resting(side, t):
                 return None
             elif uturn and 0 < p.uturn_turn_cm < lane.corner_cm:

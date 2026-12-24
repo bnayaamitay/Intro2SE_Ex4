@@ -154,6 +154,16 @@ def test_a_road_that_goes_right_starts_no_left_lock(right):
     assert approach(Controller(ON), **right) is None
 
 
+@pytest.mark.parametrize("seen, uturn", [(3, False), (12, True)])
+def test_a_lock_by_the_path_is_a_u_turns_only_with_a_tip_seen_in_many_frames(seen, uturn):
+    # runs 20261223_230502, 87.6 s, and 20261223_144744, 282.7 s: the inner edge of the second left corner
+    # looked like a tip in 3 frames just before its lock. With a U-turn's rules that lock may turn 195 deg:
+    # two simulated cars turned 153 and 198 deg there and left the road
+    c = Controller(ON)
+    assert approach(c, uturn_side=-1, uturn_cm=15.0, uturn_seen=seen) is not None
+    assert c.corner_side == -1 and c.in_uturn == uturn
+
+
 def test_no_second_left_lock_right_after_a_left_corner():
     c = Controller(ON)
     c._corner_end_t, c._corner_end_side = 0.0, -1

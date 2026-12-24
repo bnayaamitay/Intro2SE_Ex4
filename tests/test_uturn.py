@@ -213,6 +213,14 @@ def test_a_passed_tip_counts_only_when_seen_in_many_frames(seen, passed, goes_on
     assert (c.corner_since is not None) == goes_on
 
 
+@pytest.mark.parametrize("seen, uturn", [(3, False), (12, True)])
+def test_a_left_tip_ahead_counts_only_when_seen_in_many_frames(seen, uturn):
+    c = Controller(LONG)
+    near = ulane(-1, corner_cm=LONG.corner_turn_left_cm - 1.0, corner_side=-1, p=LONG)
+    run(c, [dataclasses.replace(near, uturn_seen=seen)])
+    assert c.corner_side == -1 and c.in_uturn == uturn
+
+
 def _left_turn_with_a_tip_then_right_line(p, blind_s, tip_side=1):
     """A left turn with a U-turn's tip in view while it runs, blind_s of road with no tip in view, then
     the line across of a right turn."""
@@ -331,6 +339,24 @@ def test_a_u_turn_locks_there_also_when_its_line_is_lost():
     c = Controller(OWN)
     line = [ulane(1, corner_cm=16.9, corner_side=1, p=OWN)]
     assert _until_the_lock(c, line + [ulane(0, p=OWN)] * 400) == pytest.approx(2.9, abs=0.2)
+
+
+@pytest.mark.parametrize("lost_from_s", [0.0, 0.3])
+def test_a_lane_lost_on_the_way_to_a_u_turns_lock_begins_it(lost_from_s):
+    # the car is nearly there: backing up to look for the road would lose the turn
+    p = dataclasses.replace(OWN, speed_max=3.0, uturn_turn_cm=11.0)
+    c = Controller(p)
+    run(c, [ulane(1, p=p)] * 50)                                     # it drove here: it could back up
+    near = ulane(1, corner_cm=16.9, corner_side=1, p=p)
+    run(c, [near] * (1 + round(lost_from_s / 0.04)), t0=2.0)
+    assert c.corner_since is None
+    lost = dataclasses.replace(near, confidence=Confidence.LOST, target_cm=None, heading_deg=None, corner_cm=None)
+    for i in range(20):
+        c.step(lost, 2.04 + lost_from_s + 0.04 * i)
+        assert not c.ladder.active
+        if c.corner_since is not None:
+            break
+    assert c.corner_side == 1 and c.in_uturn
 
 
 def test_another_line_does_not_move_a_u_turns_lock():
