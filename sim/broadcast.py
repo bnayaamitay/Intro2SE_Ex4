@@ -44,9 +44,9 @@ STATE_DOTS = {"good": (80, 200, 110), "warn": (255, 160, 30), "bad": CURB, "turn
 # looks like standing still
 GAUGE_ENDS = (10, 15, 20, 30, 50, 70, 100)
 # The battery icon's bars: how many of them for what the battery is worth (% of throttle more than the average one's,
-# driver.speed.SpeedHold). A guess from how fast the car drives: over the six drives of the night of 2026-12-25 it
-# went from +0.8 to -0.6; 3 bars and more: as good as in the first four of them; under -0.9 it was never driven
-BATTERY_BARS = (-0.9, -0.3, 0.2, 0.6)
+# driver.speed.SpeedHold). Worked out from how fast the car drives, not from a voltage. In 12 drives of 2026-12-24 and
+# 25 it went down from 3 bars to 0 before the car was charged, and after that from 4 (+0.6 to +0.9) to 1 (-0.9)
+BATTERY_BARS = (-1.0, -0.4, 0.1, 0.45)
 BATTERY_COLORS = (CURB, CURB, (255, 160, 30), (80, 200, 110), (80, 200, 110))        # with 0 ... 4 bars
 MENU_HEAD, MENU_ROW, MENU_GAP, MENU_KEY_ROW = 70, 44, 10, 24     # the menu's heights (u)
 

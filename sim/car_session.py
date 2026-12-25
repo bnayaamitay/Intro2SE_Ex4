@@ -40,6 +40,9 @@ LONG_OUTAGE_S = 2.0     # no video for this long ends Auto: someone may be walki
 _MENU_ACTIONS = {Action.TOGGLE_MENU, Action.MENU_UP, Action.MENU_DOWN, Action.MENU_SELECT, Action.QUIT}
 NOTICE_S = 4.0          # how long a notice stays on the window
 RATE_S = 2.0            # the frames the driver gets are counted over this long
+BATTERY_MEAN_S = 10.0   # the battery shown is about the mean of this long: what the driver learns of it goes up and down
+                        # with the turns, and in 12 recorded drives (2026-12-24/25) the icon changed up to 9 times in one
+                        # of a minute; steadied so, at most three times, and in all but one drive only downward
 SLOW_FPS = 15.0         # fewer a second and the window says so: the simulator drives at 15, slower was never tried
 
 
@@ -89,7 +92,8 @@ class CarSession:
         self._want_record = record
         self._recorder: Optional[BackgroundRecorder] = None
         self._rec_size = None
-        self.battery: Optional[float] = None    # what the battery is worth (SpeedHold.battery), as last learned
+        self.battery: Optional[float] = None    # what the battery is worth (SpeedHold.battery), a mean of the last seconds
+        self._battery_t = 0.0
         self.lap_watch = None
         if count_laps is not None:
             try:
@@ -212,8 +216,13 @@ class CarSession:
                 self._record(step)
             self._count_laps(step)
             if self.driver.speed_hold is not None and self.driver.speed_hold.battery is not None:
-                self.battery = self.driver.speed_hold.battery
+                self._feel_battery(frame.t, self.driver.speed_hold.battery)
         return step
+
+    def _feel_battery(self, t: float, worth: float) -> None:
+        part = 1.0 if self.battery is None else min(1.0, max(0.0, t - self._battery_t) / BATTERY_MEAN_S)
+        self.battery = worth if self.battery is None else self.battery + part * (worth - self.battery)
+        self._battery_t = t
 
     def _count_laps(self, step: CarStep) -> None:
         """Give the lap counter this frame, and print each lap it counted."""

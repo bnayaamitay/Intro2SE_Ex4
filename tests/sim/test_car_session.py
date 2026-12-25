@@ -788,6 +788,17 @@ def test_the_lap_counter_gets_every_frame_and_whether_the_car_drives():
     assert s.lap_watch.offers[-1][2] is True
 
 
+def test_the_lap_counter_gets_the_cameras_new_calibration():
+    from driver.camera import Mount, car_calibration
+    from tests.test_mount import road_frame
+
+    s, cam, link, now = with_laps()
+    _calibrate(s, cam, now, road_frame(Mount(horizon_row=196.0)))
+    assert s.mount.horizon_row == pytest.approx(196.0, abs=1.5)
+    assert len(s.lap_watch.calibrations) == 2
+    assert s.lap_watch.calibrations[-1] == car_calibration(s.mount, s.lens)
+
+
 def test_each_lap_is_printed_once(capsys):
     s, cam, link, now = with_laps()
     assert s.laps == LapState()
@@ -830,6 +841,16 @@ def test_without_a_lap_counter_the_car_drives_all_the_same(capsys):
     ended, cam, link, now = with_laps()
     ended.lap_watch.error = "the lap counter ended"
     assert ended.laps is None
+
+
+def test_the_battery_shown_is_a_mean_over_some_seconds():
+    """What the driver learns of it goes up and down from turn to turn; a battery does not."""
+    s, seen = setup()[0], []
+    for i in range(1000):                       # up and down every 2 s, and after 20 s a weaker battery
+        s._feel_battery(0.04 * i, (0.5 if i < 500 else -0.5) + (0.2 if i // 50 % 2 else -0.2))
+        seen.append(s.battery)
+    assert max(seen[300:500]) - min(seen[300:500]) < 0.1
+    assert seen[-1] < -0.25
 
 
 def test_the_battery_is_what_the_driver_last_learned_of_it():
