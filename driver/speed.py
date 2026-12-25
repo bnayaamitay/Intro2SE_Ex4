@@ -194,7 +194,10 @@ class SpeedHold:
         self._learned_s += dt
         part = min(1.0, dt / min(LONG_S, FIRST_S + self._learned_s)) * error
         self.shared = max(-TRIM[1], min(-TRIM[0], self.shared + (1 - OWN_SHARE) * part))
-        self.own[side] += OWN_SHARE * part
+        # no more than the throttle is moved for: what a car held by hand taught it beyond that had to be learned back
+        # first, and a car held for 40 s was too fast for 20 s after it was let go (simulated, 2026-12-25)
+        worth = self.shared + self.own[side] + OWN_SHARE * part
+        self.own[side] = max(-TRIM[1], min(-TRIM[0], worth)) - self.shared
 
     def command(self, t: float, cmd: Command) -> Command:
         """The command that goes to the car for the controller's cmd."""

@@ -7,9 +7,11 @@ import pytest
 
 from core.controls import Command, byte_to_speed, speed_to_byte
 from driver.controller import travel_cm_s
-from driver.params import Params
+from driver.driver import Driver
+from driver.params import CAR_PARAMS, Params, load_params
 from driver.speed import ANSWER_S, GAP_MAX_S, LOCK_SETTLED_S, MOTOR_S, SMOOTH_S, TRIM, CarSpeed, SpeedHold
 from driver.turn_plan import STEER_LAG_S, lock_radius_cm
+from tests.synth import make_bev, render_frame
 
 MAT = dataclasses.replace(Params(), on_mat=True)
 DT = 0.04
@@ -134,6 +136,17 @@ def test_a_car_held_by_hand_does_not_wind_it_up():
     assert hold.trim(0) == TRIM[1]
 
 
+@pytest.mark.parametrize("cmd", [AHEAD, RIGHT, LEFT])
+def test_a_car_that_was_held_is_not_too_fast_for_longer_the_longer_it_was_held(cmd):
+    too_fast_s = []
+    for held_s in (10.0, 40.0):
+        hold = SpeedHold(MAT)
+        drive(hold, cmd, 0.0, held_s)
+        v, _ = drive(hold, cmd, 1.0, 30.0, start=held_s)
+        too_fast_s.append((v > 1.1 * travel_cm_s(cmd, MAT)).sum() * DT)
+    assert too_fast_s[1] <= too_fast_s[0] + 0.2
+
+
 def test_a_slow_down_is_not_an_error():
     hold, steady = SpeedHold(MAT), SpeedHold(MAT)
     drive(steady, Command(50.0, 9.0), 1.0, 20.0)                    # a slower and a faster command in turn, every second
@@ -245,3 +258,30 @@ def test_after_someone_else_drove_the_measured_speed_counts():
     hold.forget()
     speed.cm_s = 12.0
     assert hold.soon_cm_s(20 * DT, DT, speed) == 12.0
+
+
+# --- in the driver -----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["classic_circle_step9.json", "classic_circle_step12.json"])
+def test_the_driver_measures_its_speed_and_corrects_the_throttle(name, monkeypatch):
+    p = load_params(CAR_PARAMS.with_name(name))
+    d = Driver(p, "car")
+    frame = render_frame(make_bev(p), d.birdseye)
+    monkeypatch.setattr(d.floor, "update", lambda *a: 0.6)          # 15 cm/s
+    advance, ways = d.path_finder.memory.advance, []
+    monkeypatch.setattr(d.path_finder.memory, "advance", lambda *a: (ways.append(a[-1]), advance(*a)))
+    d.speed_hold.shared = 1.5                                       # a full battery
+    for i in range(60):
+        r = d.step(frame, DT * i)
+        if i:
+            assert r.way_cm == ways[-1] == 0.6
+    assert d.controller.speed_cm_s() == d.car_speed.cm_s == pytest.approx(15.0, abs=1.0)
+    assert r.command.speed < d.controller.last.speed - 0.5
+    d.ran(r.command)
+    d.step(frame, DT * 60)
+    assert len(d.speed_hold._sent) > 1
+    d.ran(Command.stop())                                           # the window stopped the car: these did not run
+    d.step(frame, DT * 61)
+    assert len(d.speed_hold._sent) == len(d.speed_hold._asked) == 1
+    d.forget_motion(Command.stop())
+    assert not d.speed_hold._sent and d.car_speed.cm_s == 0.0

@@ -18,8 +18,9 @@ DT = 0.05
 AXLE = OFF.camera_to_rear_axle_cm
 
 
-def lane(x, y=9.0, heading=0.0):
-    return LaneEstimate(np.zeros((5, 2)), Confidence.BOTH_EDGES, x / 40, (x, y), 0.0, 12.0, heading_deg=heading)
+def lane(x, y=9.0, heading=0.0, far=False):
+    seen = dict(far_point_cm=(x, y + 10.0), far_side_cm=0.0) if far else {}
+    return LaneEstimate(np.zeros((5, 2)), Confidence.BOTH_EDGES, x / 40, (x, y), 0.0, 12.0, heading_deg=heading, **seen)
 
 
 # --- the point as the camera will see it ------------------------------------------------------
@@ -53,12 +54,13 @@ def test_without_it_nothing_changes_and_a_standing_car_steers_as_ever():
         assert a.step(lane(1.5), i * DT).wheel == pytest.approx(b.step(lane(1.5), i * DT).wheel)
 
 
-def test_the_turn_the_car_already_has_is_allowed_for():
-    a, b = Controller(OFF), Controller(ON)
+@pytest.mark.parametrize("far", [False, True])       # with the far point the wheel is chosen on another line of the code
+def test_the_turn_the_car_already_has_is_allowed_for(far):
+    a, b = (Controller(dataclasses.replace(p, far_point=far)) for p in (OFF, ON))
     for c in (a, b):
         for i in range(20):
             c.take_speed(18.0, 18.0 * DT)
-            c.step(lane(3.0 if i < 19 else 0.0, 13.5), i * DT)
+            c.step(lane(3.0 if i < 19 else 0.0, 13.5, far=far), i * DT)
     assert a.last.wheel == pytest.approx(50.0)
     assert b.last.wheel < 45.0                                      # it still turns right: back to the left
 

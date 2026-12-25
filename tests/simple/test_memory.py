@@ -92,6 +92,14 @@ def test_elsewhere_the_command_says_how_far_the_car_drove(wheel, yaw):
     assert driven_cm(cmd, 0.1, MAT, yaw) == pytest.approx(travel_cm_s(cmd, MAT) * 0.1)
 
 
+def test_a_measured_way_counts_and_not_the_command():
+    memory = PathMemory(SP, P)
+    memory.store(_straight())
+    before = memory.xy.copy()
+    memory.advance(Command(50.0, 6.05), 0.1, 0.0, 0.25)
+    assert memory.xy == pytest.approx(before - (0.0, 0.25))
+
+
 def test_the_memory_moves_along_the_circle_the_camera_measured():
     m = PathMemory(SP, MAT)
     m.store(_straight())

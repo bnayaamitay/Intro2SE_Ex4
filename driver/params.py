@@ -237,9 +237,10 @@ class Params:
     corner_pre_right_wheel: float = 50.0  # ...and steer at most this far (wheel units) toward it: the full lock turns
     corner_out_right_wheel: float = 50.0  # ...and at most this far away from it (a gentle move out, not a swerve)
     corner_done_confidence: int = 1   # a corner turn ends only on a lane at least this sure (1 one edge, 2 dashes, 3 both)
-    corner_done_first_sure: bool = False  # on/off: ...in the first of the corner_done_frames; the others may show one edge
-                                      # of that road. In a fast car the inner line leaves the view as the road comes
-                                      # straight ahead: simulated on real_board, both lines were seen in one frame, the
+    corner_done_first_sure: bool = False  # on/off: ...in the first of the corner_done_frames or just before them; the
+                                      # others may show one edge of that road. In a fast car the inner line leaves the
+                                      # view as the road comes straight ahead: simulated on real_board, both lines were
+                                      # seen in one frame, or last when the road was 0.4 deg too far to the side; the
                                       # lock waited for 150 deg and the car left the board by 8 cm (2026-12-25)
     corner_done_one_edge_s: float = 0.0  # ...but on one edge after this long in the turn (0 = never): a long
                                       # turn has turned enough, and one edge straight ahead is the road after it
@@ -475,7 +476,7 @@ _NON_NEGATIVE = {"corner_turn_at_cm_s", "turn_commit_wheel", "turn_commit_ramp",
                  "line_far_threshold", "line_far_from_cm", "line_far_cm", "poly_line_span_cm", "dash_first_rows", "corner_done_out_cm", "corner_done_out_s",
                  "corner_turn_left_cm", "corner_out_right_cm", "corner_pre_right_wheel", "corner_done_line_cm",
                  "corner_out_right_wheel", "far_bend_min_cm", "far_out_wheel", "corner_done_one_edge_s",
-                 "corner_exit_hold_s", "path_after_corner_s", "jolt_after_corner_s", "corner_done_past_deg", "corner_end_deg", "corner_min_deg", "uturn_turn_cm", "uturn_turn_at_cm_s", "path_rest_s", "uturn_center_cm",
+                 "corner_exit_hold_s", "path_after_corner_s", "jolt_after_corner_s", "corner_done_past_deg", "corner_end_deg", "corner_min_deg", "uturn_turn_cm", "uturn_turn_at_cm_s", "path_rest_s", "uturn_center_cm", "uturn_past_deg",
                  "turn_fast_speed", "turn_fast_to_deg", "uturn_fast_to_deg",
                  "corner_done_one_edge_deg", "uturn_done_one_edge_deg", "corner_done_out_deg", "corner_max_deg",
                  "uturn_max_deg", "yaw_min_response", "corner_done_one_edge_right_deg", "corner_done_clear_s", "yaw_missing_max",

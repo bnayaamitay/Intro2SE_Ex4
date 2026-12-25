@@ -161,6 +161,12 @@ def test_a_gap_in_the_video_is_not_a_way_with_the_tip_in_view():
     assert m.active().seen_cm == pytest.approx(TIP_FRAME_MAX_S * travel_cm_s(STRAIGHT, P))
 
 
+def test_a_tip_moves_by_the_measured_way_and_not_by_the_command():
+    m = _seen()
+    m.advance(STRAIGHT, 0.1, 0.0, 0.25)
+    assert m.active().apex == pytest.approx((AHEAD.apex[0], AHEAD.apex[1] - 0.25))
+
+
 def test_the_tip_moves_with_the_car_and_is_kept_out_of_view():
     m = _seen()
     dt = 5.0 / travel_cm_s(STRAIGHT, P)                  # 5 cm straight on, no new sighting

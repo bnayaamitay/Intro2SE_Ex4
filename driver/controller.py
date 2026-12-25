@@ -88,6 +88,9 @@ STUCK_DEG = 15.0
 # A lock begun by the path (path_lock) begins before the line across is near, the old road still straight
 # ahead: the lane's view may end it only once it has turned this much (deg; the corners it is for: 75 and more)
 PATH_TURN_MIN_DEG = 45.0
+# corner_done_first_sure: a road seen well at most so many degrees of turning ago is the one that a single edge shows
+# now, when it lies as the car's turn since then says, give or take so much (deg)
+SURE_DEG, SURE_OFF_DEG = 15.0, 8.0
 # corner_on_to_uturn: a turn with a U-turn the other way ahead goes on until the road is this near to straight
 # ahead (deg), as long as the island's place is not known well enough to say more (turn_plan.UturnApproach)
 ON_TO_UTURN_DEG = 3.0
@@ -168,6 +171,7 @@ class Controller:
         self._ahead_side, self._ahead_cm = 0, 0.0    # the U-turn the last turn came out before (UturnApproach), and
                                     # how far its tip still is by the car's motion
         self._ahead_past = 0.0      # ...and how far (deg) the nose points past the road before it, away from its island
+        self._ahead_moved = False   # the car backed up since: neither is known any more
         self._wait_cm: Optional[float] = None   # how far to drive on before a lock (_must_wait), None = no wait
         self._wait_side = 0         # ...the lock's side
         self._wait_uturn = False    # ...it will be a U-turn's
@@ -178,6 +182,8 @@ class Controller:
         self._plan = LockPlan()     # where a left full lock begun now would end, by the path (path_lock)
         self._left_tip_cm: Optional[float] = None   # how far ahead a left U-turn's tip is by now (None: none seen)
         self._turned = 0.0          # degrees this corner turn has turned toward its side (turn_by_angle)
+        self._sure: Optional[Tuple[float, float]] = None    # where this corner turn last saw the road well: _turned, and
+                                    # how far (deg) the road still turned to the turn's side
         self._moved_deg = self._moved_s = 0.0        # ...and how many it had, and when, STUCK_DEG ago or less
         self._turn_frames = self._turn_missing = 0   # its frames since the start, and those the commands filled
         self._turn_by_time = False                   # this turn fell back to the seconds rule (for good)
@@ -395,6 +401,7 @@ class Controller:
 
     def _start_ladder(self, t: float) -> Command:
         self._wait_cm = None
+        self._ahead_moved = True
         self._forget_plans()
         # after a push the history was driven before the car was turned: replaying it does
         # not lead back to the road, so back up turned at once
@@ -694,7 +701,7 @@ class Controller:
             turn_cm += self._sooner_cm(p.corner_turn_at_cm_s)
             if uturn and p.uturn_turn_by_nose:
                 turn_cm = max(turn_cm, self._uturn_turn_cm(side))
-            known = uturn and p.uturn_turn_by_nose and self._ahead_side == side and self._ahead_cm > 0
+            known = uturn and self._came_out_before(side)
             by_line = (lane.corner_cm is not None and side != 0 and lane.corner_cm <= turn_cm
                        and sum(self._line_seen) >= (1 if known else p.corner_line_frames))
             by_path = p.path_lock and self._left_by_path(lane, t)
@@ -748,8 +755,14 @@ class Controller:
             if p.uturn_done_inner and self._uturn_turn and lane.confidence < p.corner_done_confidence:
                 out = 0.0                              # a U-turn's one-edge end: the road on its inner side
             fits = self._approach_fits(lane)
+            sure = self._done_confidence(held, t)
+            if lane.heading_deg is not None:
+                if lane.confidence >= p.corner_done_confidence:
+                    self._sure = self._turned, self.corner_side * lane.heading_deg
+                elif p.corner_done_first_sure and self._still_that_road(lane.heading_deg):
+                    sure = min(sure, int(Confidence.ONE_EDGE))
             straight = fits if fits is not None else (
-                        lane.confidence != Confidence.LOST and lane.confidence >= self._done_confidence(held, t) and line_far
+                        lane.confidence != Confidence.LOST and lane.confidence >= sure and line_far
                         and lane.heading_deg is not None
                         and -self._done_past(held, lane.confidence) <= self.corner_side * lane.heading_deg <= self._done_deg(lane)
                         and not (self._path_turn and self._by_angle() and self._turned < PATH_TURN_MIN_DEG)
@@ -762,7 +775,7 @@ class Controller:
                 self._corner_end_side = self.corner_side
                 if self._approach is not None and self._approach.ready:
                     self._ahead_side, self._ahead_cm = self._approach.side, self._approach.tip_cm
-                    self._ahead_past = self._approach.past_deg
+                    self._ahead_past, self._ahead_moved = self._approach.past_deg, False
                 if self._cam_s >= RATE_MIN_S and not self._too_long(held):   # not a stuck lock's ~0 deg/s
                     self._side_rate[self.corner_side] = self._cam_deg / self._cam_s
                 self._exit_shift = self._exit_keep(lane, t)
@@ -860,13 +873,19 @@ class Controller:
         car asks for it): it drives on until its wheels have answered."""
         return STEER_LAG_S * max(0.0, self.soon_cm_s() - at_cm_s) if at_cm_s > 0 else 0.0
 
+    def _came_out_before(self, side: int) -> bool:
+        """With uturn_turn_by_nose: the last turn came out before a U-turn to side, the car has not passed its tip, and
+        has not backed up since (that turns it by up to 60 deg, which nobody counts)."""
+        return (self.p.uturn_turn_by_nose and self._ahead_side == side and self._ahead_cm > 0
+                and not self._ahead_moved)
+
     def _uturn_turn_cm(self, side: int) -> float:
         """How near a U-turn's line is when its lock to side begins: uturn_turn_cm, earlier for a car faster than
         uturn_turn_at_cm_s, and with uturn_turn_by_nose after a turn the other way: for a nose that points past the
         road, away from the island, and while the wheels still come back from that turn's lock."""
         p = self.p
         near = p.uturn_turn_cm + self._sooner_cm(p.uturn_turn_at_cm_s)
-        if not p.uturn_turn_by_nose or self._ahead_side != side or self._ahead_cm <= 0:
+        if not self._came_out_before(side):
             return near
         if self._corner_end_t is not None:
             near += self.soon_cm_s() * max(0.0, SWING_S - (self._last_t - self._corner_end_t))
@@ -952,6 +971,7 @@ class Controller:
     def _start_angle(self) -> None:
         """A corner turn's angle and its camera counts start again."""
         self._turned, self._turn_frames, self._turn_missing = 0.0, 0, 0
+        self._sure = None
         self._moved_deg = self._moved_s = 0.0
         self._cam_deg = self._cam_s = 0.0
         self._turn_by_time = False
@@ -1031,6 +1051,14 @@ class Controller:
         if 0 < gate <= done or (p.corner_done_first_sure and self._corner_done > 0):
             return min(p.corner_done_confidence, int(Confidence.ONE_EDGE))
         return p.corner_done_confidence
+
+    def _still_that_road(self, heading_deg: float) -> bool:
+        """What this frame shows is the road this turn saw well just before: as much nearer to straight ahead as the
+        car turned since."""
+        if self._sure is None or not self._by_angle():
+            return False
+        since = self._turned - self._sure[0]
+        return since <= SURE_DEG and abs(self._sure[1] - since - self.corner_side * heading_deg) <= SURE_OFF_DEG
 
     def _turned_enough(self, held: float) -> bool:
         """Far enough into the turn for the road to lie to its outer side: past corner_done_out_deg

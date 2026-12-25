@@ -143,6 +143,61 @@ def test_a_car_that_stood_begins_at_no_laps_and_keeps_the_best_one():
     assert drive.go(50.0).laps == 1
 
 
+@pytest.mark.parametrize("board, share, put", [(MAT, 0.6, 20.0), (MAT, 0.8, 20.0), (WHITE, 0.8, 70.0)])
+def test_a_car_that_is_carried_back_did_not_drive_a_lap(board, share, put):
+    """Stopped late in a lap, the shorter way back to the start leads on over the lap's end: it counted as a lap, and
+    its time as the best one."""
+    laps = counter()
+    drive = Drive(board, laps)
+    drive.stand(1.0)
+    before = drive.go((1.0 + share) * board.length)
+    assert before.laps == 1 and before.last_s == before.best_s
+    drive.stand(1.5, hidden=True)                       # in the hand
+    drive.s, drive.heading = put, on_road(board, put)[2]
+    assert drive.stand(8.0) == before
+    after = drive.go(board.length + 10.0, cm_s=15.0)
+    assert after.laps == 1 and after.last_s == pytest.approx(board.length / 15.0, abs=1.0)
+    assert after.best_s == before.best_s
+
+
+def test_the_best_lap_is_kept_while_the_car_is_not_found():
+    laps = counter()
+    drive = Drive(MAT, laps)
+    drive.stand(1.0)
+    best = drive.go(MAT.length + 10.0).best_s
+    drive.stand(STOPPED_S + 1.0, hidden=True)
+    unseen = drive.go(130.0, hidden=True)               # 6.5 s: counted by the turning, as on an unknown board
+    assert unseen.board is None and unseen.best_s is None
+    found = drive.go(100.0)
+    assert found.board == "real_mat" and found.best_s == best
+
+
+def test_on_another_board_the_best_lap_is_another_one():
+    laps = counter()
+    drive = Drive(MAT, laps)
+    drive.stand(1.0)
+    best = drive.go(MAT.length + 10.0).best_s
+    drive.stand(STOPPED_S + 1.0, hidden=True)
+    drive.board, drive.s, drive.heading = WHITE, 0.0, on_road(WHITE, 0.0)[2]
+    state = drive.go(300.0)
+    assert best is not None and state == LapState(board="real_board")
+    white = drive.go(300.0, cm_s=30.0)
+    assert white.laps == 1 and white.best_s == white.last_s < best
+    drive.stand(STOPPED_S + 1.0, hidden=True)
+    drive.board, drive.s, drive.heading = MAT, 0.0, on_road(MAT, 0.0)[2]
+    assert drive.go(200.0, cm_s=30.0) == LapState(best_s=best, board="real_mat")        # each keeps its own
+
+
+def test_with_a_new_view_of_the_camera_the_car_is_looked_for_again():
+    laps = counter()
+    drive = Drive(MAT, laps)
+    drive.go(60.0)
+    assert laps.placer.sure
+    laps.set_view(EYE)
+    assert not laps.placer.guesses
+    assert drive.go(40.0).board == "real_mat" and laps.placer.sure
+
+
 def test_a_short_stop_belongs_to_the_lap():
     laps = counter()
     drive = Drive(MAT, laps)
@@ -199,7 +254,14 @@ def test_the_watch_counts_in_its_own_process():
             watch.offer(0.08 * i, view, 0.0, 1.5, True)
             until(lambda: (watch._listen(), watch._waiting == 0)[1])        # every frame is counted, for the test
         assert watch.error is None and watch.state == LapState(board="real_mat")
-        watch.reset()
+        watch.offer(2.5, view, 0.0, 0.0, True)
+        until(watch._pipe.poll)
+        watch.reset()                                       # with an answer from before it still on its way
+        watch._listen()
+        assert watch.state == LapState() and watch._waiting == 0
+        watch.offer(2.6, view, 0.0, 0.0, False)             # ...and the next one counts again
+        watch.state = LapState(7)
+        until(lambda: (watch._listen(), watch._waiting == 0)[1])
         assert watch.state == LapState()
     finally:
         watch.close()

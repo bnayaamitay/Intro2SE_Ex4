@@ -21,10 +21,10 @@ ONE_EDGE = ulane(0, conf=Confidence.ONE_EDGE, p=ANGLE)      # the road straight 
 LOST = lane(conf=Confidence.LOST, p=ANGLE)
 
 
-def turn(p=ANGLE, side=1, tip=True, yaw=None):
+def turn(p=ANGLE, side=1, tip=True, yaw=None, c=None):
     """A controller that has just begun a corner turn to side, an island's tip of its side ahead
-    (a U-turn) or none; yaw: the camera's yaw handed in before that frame."""
-    c = Controller(p)
+    (a U-turn) or none; yaw: the camera's yaw handed in before that frame; c: a controller that drove before."""
+    c = c or Controller(p)
     turn_cm = p.corner_turn_left_cm if side < 0 and p.corner_turn_left_cm > 0 else p.corner_turn_cm
     c.take_yaw(yaw)
     c.step(ulane(side if tip else 0, corner_cm=turn_cm - 1.0, corner_side=side, p=p), 0.0)
@@ -497,10 +497,15 @@ def test_a_lock_that_has_turned_far_enough_may_end_before_its_least_time():
 
 
 def test_a_lock_whose_angle_is_guessed_keeps_its_least_time():
-    p = dataclasses.replace(AHEAD, corner_min_s=1.0, corner_min_deg=45.0, turn_by_angle=False)
-    c = turn(p, tip=False, yaw=0.0)
-    feed(c, bent(0.0, p=p), 2.4, 24)
-    assert c.in_corner
+    # without the camera's yaw the angle is the commands' guess, which may be far off
+    p = dataclasses.replace(AHEAD, corner_min_s=1.0, corner_min_deg=45.0)
+    c = turn(p, tip=False, yaw=None)
+    for i in range(1, 25):
+        c.take_speed(18.0, 18.0 * 0.04)
+        c.take_yaw(None)
+        c.step(bent(0.0, p=p), 0.04 * i)
+        assert c.in_corner
+    assert c._turned >= 45.0
 
 
 def test_the_road_ahead_is_judged_from_where_the_car_will_be():
@@ -537,3 +542,22 @@ def test_the_frames_after_a_well_seen_road_may_show_one_edge_of_it():
     assert not ends(p, (20.0, both), (60.0, one), (14.0, one))          # that edge says something else
     assert not ends(dataclasses.replace(p, corner_done_first_sure=False), (20.0, both), (18.0, one), (14.0, one))
     assert not Params().corner_done_first_sure
+
+    # seen well a moment too early: the edge then shows the same road, as much nearer to straight ahead as the car turned
+    early = 29.0                                                    # the turn may end from 28 deg on
+    assert ends(p, (early, both), (early - 1.6, one), (early - 3.2, one), (early - 4.8, one))
+    assert not ends(p, (early, both), (early - 20.0, one), (early - 21.6, one), (early - 23.2, one))    # another road
+    lost = (None, Confidence.LOST)
+    assert not ends(p, (early + 20.0, both), *[lost] * 12, *[(early - 1.6 * k, one) for k in range(4)])     # long ago
+    off = dataclasses.replace(p, corner_done_first_sure=False)
+    assert not ends(off, (early, both), (early - 1.6, one), (early - 3.2, one), (early - 4.8, one))
+
+
+def test_a_road_seen_well_in_the_last_turn_does_not_count_in_the_next():
+    p = dataclasses.replace(AHEAD, corner_done_first_sure=True, corner_done_one_edge_right_deg=115.0)
+    c = turn(p, tip=False, yaw=0.0)
+    t = feed(c, bent(30.0, p=p), 1.6, 3)
+    assert c._sure is not None
+    c.corner_since = None
+    turn(p, tip=False, yaw=0.0, c=c)
+    assert c._sure is None

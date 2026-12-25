@@ -16,7 +16,7 @@ import math
 import multiprocessing
 import sys
 from multiprocessing import shared_memory
-from typing import List, NamedTuple, Optional, Sequence, Tuple
+from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -52,6 +52,7 @@ class LapCounter:
         self._stopped: Optional[float] = -math.inf      # since when it stands
         self._turns: Optional[LapTimes] = None          # the laps by its turning (degrees)
         self._turned = 0.0
+        self._bests: Dict[Optional[str], float] = {}    # each board's best lap (None: counted by the turning)
 
     def set_view(self, eye: BirdsEye) -> None:
         """The camera's calibration changed: the picture is another one from the same place."""
@@ -87,10 +88,9 @@ class LapCounter:
         self.state = self.state._replace(laps=0, last_s=None)
 
     def _show(self, took: List[float], board: Optional[str]) -> None:
-        best = self.state.best_s if board == self.state.board or self.state.board is None else None
         if took:
-            best = min(took) if best is None else min(best, *took)
-        self.state = LapState(len(took), took[-1] if took else None, best, board)
+            self._bests[board] = min(took + [self._bests.get(board, math.inf)])
+        self.state = LapState(len(took), took[-1] if took else None, self._bests.get(board), board)
 
 
 # --- in a process of its own ------------------------------------------------------------------
@@ -143,6 +143,7 @@ class LapWatch:
         self.state = LapState()
         self.error: Optional[str] = None
         self._waiting = self._n = 0
+        self._old = 0                               # so many of the answers still to come are from before the last reset
         self._turned: Optional[float] = 0.0         # rad, and cm driven, since the last picture that was sent
         self._gone: Optional[float] = 0.0
         self._shape = BirdsEye(params, calibration).valid.shape + (3,)
@@ -165,8 +166,12 @@ class LapWatch:
     def _listen(self) -> None:
         try:
             while self.error is None and self._pipe.poll():
-                self.state = self._pipe.recv()
+                state = self._pipe.recv()           # (one for each picture, in their order)
                 self._waiting -= 1
+                if self._old:
+                    self._old -= 1
+                else:
+                    self.state = state
         except (OSError, EOFError) as exc:
             self.error = str(exc) or type(exc).__name__
         if self.error is None and self._waiting >= WAITING_MAX and not self._process.is_alive():
@@ -192,6 +197,7 @@ class LapWatch:
 
     def reset(self) -> None:
         self._tell("reset")
+        self._old = self._waiting
         self.state = LapState()
 
     def close(self) -> None:

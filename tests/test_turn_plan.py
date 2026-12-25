@@ -249,10 +249,10 @@ def seen_from(x_cm, y_cm, past_deg, u=1):
     return u * (past_deg + APPROACH_PULL_DEG), (u * lateral, forward - MAT.camera_to_rear_axle_cm)
 
 
-def coming_round(x_cm, u=1, start_deg=-45.0, end_deg=0.0, wrong=lambda past, y: 0.0):
+def coming_round(x_cm, u=1, start_deg=-45.0, end_deg=0.0, wrong=lambda past, y: 0.0, p=MAT, y0=14.0):
     """An approach fed by a car that turns 1 deg a frame until its nose is end_deg past straight ahead,
-    on a circle that is x_cm beside the axis there; wrong: how far the lane's heading is off."""
-    plan, r, y0 = UturnApproach(u, MAT), lock_radius_cm(-u, MAT), 14.0
+    on a circle that is x_cm beside the axis there and y0 cm before the tip; wrong: how far the lane's heading is off."""
+    plan, r = UturnApproach(u, p), lock_radius_cm(-u, p)
     for k in range(int(end_deg - start_deg) + 1):
         past = start_deg + k
         a = math.radians(past)
@@ -327,6 +327,14 @@ def test_a_turn_ends_in_time_for_the_u_turn(by_nose, swing_cm):
         assert past >= 12 and y < begins - 3.0
 
 
+def test_the_turn_the_car_still_has_takes_it_nearer_to_the_island():
+    # 15 deg more on the lock's circle are 4 cm along the road, and that nose needs 3 cm more to begin the U-turn
+    p = dataclasses.replace(MAT, uturn_turn_by_nose=True, uturn_past_deg=40.0)
+    plan = coming_round(lock_radius_cm(1, p) - 3.0, p=p, y0=10.0)
+    assert plan.past_deg == pytest.approx(0.0, abs=0.01) and plan.tip_cm == pytest.approx(10.0, abs=0.1)
+    assert not plan.fits() and plan.fits(still_deg=15.0)
+
+
 @pytest.mark.parametrize("u", [1, -1])
 def test_an_approach_goes_on_without_the_tip(u):
     # simulated hallway, 2026-12-24: glare drew a tip on the other side for 7 frames, and the turn ended
@@ -367,16 +375,19 @@ ON_TO = dataclasses.replace(U, corner_on_to_uturn=True, turn_by_angle=True, on_m
                             corner_rest_same_side=True, corner_rest_s=0.0, speed_max=7.06)
 
 
-def comes_out(x_cm, u=1, camera=True, bends=True, tip_side=None, lost_from_deg=math.inf):
-    """A turn to -u at 1 deg a frame that comes round x_cm beside the island of a U-turn to u: the
+def comes_out(x_cm, u=1, camera=True, bends=True, tip_side=None, lost_from_deg=math.inf, p=None, deg=1.0, cm_s=None,
+              seen_cm=None, c=None):
+    """A turn to -u at deg a frame that comes round x_cm beside the island of a U-turn to u: the
     controller when the turn has ended, the time, how far past the road's direction the nose is and how far
     before the tip the rear axle is. tip_side: what the last 25 deg name; lost_from_deg: neither lane nor tip
-    is in view from there on."""
-    c, r, y0 = Controller(ON_TO), lock_radius_cm(-u, ON_TO), 14.0
-    turn_cm = ON_TO.corner_turn_left_cm if u > 0 else ON_TO.corner_turn_cm
-    run(c, [lane(0.0, corner_cm=turn_cm - 1.0, corner_side=-u, p=ON_TO)], t0=0.0)
-    for k in range(140):
-        past = k - 80.0
+    is in view from there on; cm_s: the measured speed; seen_cm: driven with the tip in view; c: a controller that
+    drove before."""
+    p = p or ON_TO
+    c, r, y0 = c or Controller(p), lock_radius_cm(-u, p), 14.0
+    turn_cm = p.corner_turn_left_cm if u > 0 else p.corner_turn_cm
+    run(c, [lane(0.0, corner_cm=turn_cm - 1.0, corner_side=-u, p=p)], t0=0.0)
+    for k in range(int(140 / deg)):
+        past = deg * k - 80.0
         a = math.radians(past)
         y = y0 - r * math.sin(a)
         heading, apex = seen_from(x_cm + r * (1 - math.cos(a)), y, past, u)
@@ -385,11 +396,15 @@ def comes_out(x_cm, u=1, camera=True, bends=True, tip_side=None, lost_from_deg=m
         side = u if y < 26.0 else 0
         if tip_side is not None and past > -25.0:
             side = tip_side
-        near = dataclasses.replace(ulane(side, p=ON_TO), heading_deg=heading, target_cm=(0.0, 12.0),
+        near = dataclasses.replace(ulane(side, p=p), heading_deg=heading, target_cm=(0.0, 12.0),
                                    uturn_cm=apex[1], uturn_lateral_cm=apex[0])
+        if seen_cm is not None:
+            near = dataclasses.replace(near, uturn_seen_cm=seen_cm)
         if past >= lost_from_deg:
-            near = lane(None, conf=Confidence.LOST, p=ON_TO)
-        c.take_yaw(-u * 1.0 if camera else None)
+            near = lane(None, conf=Confidence.LOST, p=p)
+        c.take_yaw(-u * deg if camera else None)
+        if cm_s is not None:
+            c.take_speed(cm_s, cm_s * 0.04)
         c.step(near, 0.04 * (k + 1))
         if c.corner_since is None:
             return c, 0.04 * (k + 1), past, y
@@ -416,6 +431,35 @@ def test_the_circle_may_be_wanted_farther_from_the_island(u, monkeypatch):
     assert leaves_at(r + 1.0, u) == pytest.approx(before, abs=ON_TO.corner_done_frames)     # there: straight ahead
     assert 3.0 <= leaves_at(r, u) - before <= 12.0                                          # 1 cm short of it: goes on
     assert leaves_at(9.0, u) == pytest.approx(18.0, abs=ON_TO.corner_done_frames)
+
+
+@pytest.mark.parametrize("u", [1, -1])
+@pytest.mark.parametrize("seen_cm", [None, 1.0])        # by the island's place, and while that is not known yet by the lane
+def test_a_fast_turn_into_a_u_turn_ends_earlier_by_what_the_car_still_turns(u, seen_cm):
+    # at 45 deg/s that was 15 to 20 deg on the real mat (run 20261224_235458)
+    x, fast = lock_radius_cm(u, ON_TO), dataclasses.replace(ON_TO, steer_ahead_s=0.25)
+    late = comes_out(x, u, deg=1.8, seen_cm=seen_cm)[2]
+    c, _, past, _ = comes_out(x, u, p=fast, deg=1.8, seen_cm=seen_cm)
+    assert late - past == pytest.approx(45.0 * (0.25 + 0.04 * (fast.corner_done_frames - 1)), abs=3.0)
+    if seen_cm is None:
+        assert c._ahead_side == u and c._ahead_past == pytest.approx(past, abs=0.5)
+
+
+def test_a_fast_turn_into_a_u_turn_ends_earlier_by_the_wheels_swing():
+    p = dataclasses.replace(ON_TO, uturn_turn_by_nose=True, uturn_past_deg=40.0, uturn_center_cm=6.0)
+    slow, fast = (comes_out(lock_radius_cm(1, p), p=p, cm_s=cm_s)[2] for cm_s in (0.1, 30.0))
+    assert slow - fast >= 3.0                                   # it drives 2 cm while the wheels swing over
+
+
+def test_after_a_back_up_the_nose_is_not_known_until_the_next_turn():
+    p = dataclasses.replace(ON_TO, uturn_turn_by_nose=True, uturn_turn_cm=14.0)
+    c, t, _, _ = comes_out(9.0, p=p)
+    assert c._came_out_before(1) and c._uturn_turn_cm(1) > 15.0
+    c._start_ladder(t)
+    assert not c._came_out_before(1) and c._uturn_turn_cm(1) == 14.0
+    again = Controller(p)
+    again._ahead_moved = True
+    assert comes_out(9.0, p=p, c=again)[0]._came_out_before(1)
 
 
 @pytest.mark.parametrize("tip_side", [0, -1])

@@ -26,6 +26,7 @@ from sim.track import Track, load_track
 # --- the map ---
 RES_CM, PAD_CM = 0.2, 45.0      # the distance field's pixel, and the empty floor around the sheet
 FAR_CM = 5.0                    # farther than this from every line is far alike
+CARRIED_CM = 30.0               # a car told to stop rolls on by less than this
 # --- the lines in the picture ---
 LINE_PX = 21                    # what is darker than all around it within so many pixels (2.6 cm) is a line...
 LINE_DARK = ((8.0, 0.28), (20.0, 0.20), (45.0, 0.12))   # ...by this share of the floor's brightness, so far ahead (cm)
@@ -290,8 +291,11 @@ class Follower:
 
     def goes_on_from(self, was: "Follower", pace_cm_s: float) -> None:
         """This is the same car as `was`, found again after it was lost. Meanwhile it came as many whole laps more
-        as fit the pace it had."""
+        as fit the pace it had. A car without a pace that is found elsewhere was carried there: it drove nothing."""
         length = self.board.length
+        if pace_cm_s == 0 and abs((self.s - was.s + length / 2) % length - length / 2) > CARRIED_CM:
+            self.way, self.laps = was.way, was.laps.copy()
+            return
         gone = (self.s - was.s) % length
         gone += length * round((pace_cm_s * (self.t - was.t) - gone) / length)
         self.way, self.laps = was.way + gone, was.laps.copy()
