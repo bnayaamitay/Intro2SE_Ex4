@@ -587,8 +587,8 @@ class LaneFinder:
 
         A row never cuts a road narrower than it is (in a turn it cuts it wider), so two
         lines much closer than the known width are pieces of a marking, like the start
-        line's squares or a crossing's stripes: both are dropped. Their widths are
-        returned so that a road that really became narrower is still learned (only a
+        line's squares or a crossing's stripes: both are dropped (but see _known_side).
+        Their widths are returned so that a road that really became narrower is still learned (only a
         change that lasts is). Lines that are not parallel (both crossings of one curved
         line, or a line and the border of the sheet): the edge seen in fewer rows is
         dropped. Either way the row falls back to its dash or the remaining edge."""
@@ -596,11 +596,18 @@ class LaneFinder:
         narrow = [q for q in both if q.right - q.left < self.p.pair_min_width_frac * W]
         narrow_widths = self._cross_widths(narrow)
         for q in narrow:
-            q.left = q.right = None
+            known = self._known_side(q, W)
+            if known != "left":
+                q.left = None
+            if known != "right":
+                q.right = None
             q.center, q.rule, q.insane = None, None, False
             if q.dash is not None:
                 q.center, q.rule = q.dash, Confidence.DASHES
-        both = [q for q in both if q.left is not None]
+            elif known is not None:
+                q.center = q.left + W / 2 if known == "left" else q.right - W / 2
+                q.rule = Confidence.ONE_EDGE
+        both = [q for q in both if q.left is not None and q.right is not None]
         bad = []
         for i, q in enumerate(both):
             shape = self._pair_shape(both, i)
@@ -617,6 +624,16 @@ class LaneFinder:
             if q.dash is not None:
                 q.center, q.rule = q.dash, Confidence.DASHES
         return narrow_widths
+
+    def _known_side(self, q: _Row, W: float) -> Optional[str]:
+        """With pair_keep_frac, of two lines too close to be the road's two sides: the one ("left", "right") that
+        lies where the last frame's road has that side, when the other does not."""
+        x, near = self._prev_x(q.y), self.p.pair_keep_frac * W
+        if near <= 0 or x is None:
+            return None
+        half = W / 2 * math.hypot(1.0, self._road_direction(q.y))
+        left, right = abs(q.left - (x - half)) <= near, abs(q.right - (x + half)) <= near
+        return None if left == right else "left" if left else "right"
 
     def _cross_widths(self, rows: List[_Row]) -> List[float]:
         """Road widths measured across the road (along the normal, not along the row)

@@ -1,4 +1,4 @@
-import math, cv2, numpy as np, pytest
+import dataclasses, math, cv2, numpy as np, pytest
 from tests.traced_world import traced_params as Params
 from driver.lane import LaneFinder, Confidence
 from tests.synth import make_bev
@@ -121,6 +121,32 @@ def test_two_lines_much_closer_than_the_known_width_are_not_the_road():
     assert all(q.center == 150.0 and q.rule == Confidence.DASHES for q in narrow)
     assert all(q.left == 100.0 and q.right == 100.0 + W for q in road)
     assert widths == pytest.approx([100.0] * len(narrow))   # still measured, for a road that narrows
+
+
+@pytest.mark.parametrize("left, right, stays", [(105.0, 200.0, "left"), (160.0, 252.0, "right"),
+                                                (130.0, 220.0, None),     # neither is where it was
+                                                (118.0, 236.0, None)])    # both are: a road that became narrower
+def test_of_two_lines_too_close_together_the_known_side_of_the_road_stays(left, right, stays):
+    from driver.lane import _Row
+    W = 40.0 * PPC
+    f = LaneFinder(dataclasses.replace(P, pair_keep_frac=0.15), PPC, P.bev_near_cm)
+    f.seed(np.array([(180.0, y) for y in range(399, 200, -4)]))     # the last frame's road: 100 to 260
+    rows = [_Row(y, left=left, right=right) for y in range(399, 370, -4)]
+    f._drop_false_pairs(rows, W)
+    want = {"left": (left, None, left + W / 2), "right": (None, right, right - W / 2), None: (None, None, None)}[stays]
+    assert all((q.left, q.right, q.center) == want for q in rows)
+    assert all(q.rule == (None if stays is None else Confidence.ONE_EDGE) for q in rows)
+
+
+@pytest.mark.parametrize("keep, confidence", [(0.0, Confidence.LOST), (0.15, Confidence.ONE_EDGE)])
+def test_dashes_that_join_into_one_line_do_not_hide_the_road(keep, confidence):
+    # a board drawn by hand: the dashes right of the road's middle, for one frame without gaps between them
+    f = LaneFinder(dataclasses.replace(P, pair_keep_frac=keep), PPC, P.bev_near_cm)
+    run(f, make_bev(P, dash_offset_cm=5.0), times=5)
+    est = run(f, make_bev(P, dash_offset_cm=5.0, dash_gap_cm=0.0, edges=("left",)))
+    assert est.confidence == confidence
+    if keep:
+        assert est.center_offset == pytest.approx(0.0, abs=0.04)
 
 
 def test_border_of_the_camera_view_is_not_an_edge():

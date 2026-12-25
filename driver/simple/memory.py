@@ -81,12 +81,13 @@ class PathMemory:
     def lost(self) -> bool:
         return len(self.xy) == 0
 
-    def advance(self, cmd: Command, dt: float, yaw_deg: Optional[float] = None) -> None:
-        """Move the samples by the car's motion under cmd for dt seconds (yaw_deg: how far it turned,
-        when that was measured)."""
+    def advance(self, cmd: Command, dt: float, yaw_deg: Optional[float] = None,
+                way_cm: Optional[float] = None) -> None:
+        """Move the samples by the car's motion under cmd for dt seconds (yaw_deg: how far it turned, way_cm:
+        how far it drove, when that was measured)."""
         if self.lost or dt <= 0:
             return
-        distance = driven_cm(cmd, dt, self.params, yaw_deg)
+        distance = driven_cm(cmd, dt, self.params, yaw_deg) if way_cm is None else way_cm
         self.xy = move_points(self.xy, cmd.wheel, distance, self.params, yaw_deg)
         self.age_cm = self.age_cm + abs(distance)
         keep = (self.age_cm < self.sp.memory_cm) & (self.xy[:, 1] >= -self.params.camera_to_rear_axle_cm)
@@ -145,10 +146,11 @@ class TipMemory:
         self._new: Optional[list] = None        # [side, apex (2,), sightings, frames since last seen, cm in view]
         self._frame_cm = 0.0
 
-    def advance(self, cmd: Command, dt: float, yaw_deg: Optional[float] = None) -> None:
-        """The car drove under cmd for dt seconds (and turned yaw_deg, when that was measured): the
-        remembered apexes move."""
-        distance = driven_cm(cmd, dt, self.params, yaw_deg) if dt > 0 else 0.0
+    def advance(self, cmd: Command, dt: float, yaw_deg: Optional[float] = None,
+                way_cm: Optional[float] = None) -> None:
+        """The car drove under cmd for dt seconds (and turned yaw_deg and drove way_cm, when that was
+        measured): the remembered apexes move."""
+        distance = (driven_cm(cmd, dt, self.params, yaw_deg) if way_cm is None else way_cm) if dt > 0 else 0.0
         self._frame_cm = abs(distance) * min(1.0, TIP_FRAME_MAX_S / dt) if dt > 0 else 0.0
         if self._new is not None:
             self._new[1] = move_points(self._new[1], cmd.wheel, distance, self.params, yaw_deg)[0]

@@ -3,11 +3,12 @@ The broadcast window's session on the real car: the car's camera instead of the
 simulated one, and the commands go to the car instead of to the car model.
 
 It has the attribute names the window reads from a simulator Session (mode,
-last, wanted, menu, pause, recording), without a track: no map, no laps. The
-car only moves after a key press, and stops whenever the program is not looking
-(pause, menu, old video, quit).
+last, wanted, menu, pause, recording), without a track: no map. Its laps are
+counted by the car's own camera (sim/laps.py). The car only moves after a key
+press, and stops whenever the program is not looking (pause, menu, old video,
+quit).
 
-    session = CarSession(CarCamera().start(), CarLink().start())
+    session = CarSession(CarCamera().start(), CarLink().start(), count_laps=LapWatch)
 """
 
 from __future__ import annotations
@@ -71,7 +72,8 @@ class CarSession:
 
     def __init__(self, camera, link, params: Optional[Params] = None, out_dir: str = "output",
                  record: bool = False, clock: Callable[[], float] = time.monotonic,
-                 lens: Optional[Lens] = None):
+                 lens: Optional[Lens] = None, count_laps: Optional[Callable] = None):
+        """count_laps: makes the lap counter from the driver's Params and Calibration (sim.laps.LapWatch)."""
         self.camera, self.link = camera, link
         self.lens = lens                    # the measured lens (None: a pinhole, as before)
         self.mount = UNMEASURED             # the camera's pitch and yaw (C measures them) and its lean
@@ -87,6 +89,13 @@ class CarSession:
         self._want_record = record
         self._recorder: Optional[BackgroundRecorder] = None
         self._rec_size = None
+        self.battery: Optional[float] = None    # what the battery is worth (SpeedHold.battery), as last learned
+        self.lap_watch = None
+        if count_laps is not None:
+            try:
+                self.lap_watch = count_laps(self.params, car_calibration(self.mount, self.lens))
+            except Exception as exc:            # noqa: BLE001  the car drives without its laps counted
+                print(f"No lap count: {exc}")
         self._reset()
 
     def _reset(self) -> None:
@@ -103,6 +112,8 @@ class CarSession:
         self._count = 0
         self._calibration: Optional[MountCalibration] = None    # C: a second of frames
         self.speed_lock: Optional[float] = None    # digit keys: Auto drives at this speed (%)
+        if self.lap_watch is not None:
+            self.lap_watch.reset()
 
     # --- state read by the window ---------------------------------------------
 
@@ -117,6 +128,11 @@ class CarSession:
     @property
     def recording(self) -> bool:
         return self._want_record or self._recorder is not None
+
+    @property
+    def laps(self):
+        """The laps of this drive (sim.laps.LapState), None when nothing counts them."""
+        return self.lap_watch.state if self.lap_watch is not None and self.lap_watch.error is None else None
 
     @property
     def clock(self) -> float:
@@ -194,7 +210,20 @@ class CarSession:
             self._watch_rate(frame.t, frame.index)
             if self.recording:
                 self._record(step)
+            self._count_laps(step)
+            if self.driver.speed_hold is not None and self.driver.speed_hold.battery is not None:
+                self.battery = self.driver.speed_hold.battery
         return step
+
+    def _count_laps(self, step: CarStep) -> None:
+        """Give the lap counter this frame, and print each lap it counted."""
+        if self.lap_watch is None:
+            return
+        before, result = self.lap_watch.state, step.result
+        self.lap_watch.offer(step.t, result.bev, result.yaw_deg, result.way_cm, self.driver_drives or self.wanted.speed != 0)
+        now = self.lap_watch.state
+        if now.laps > before.laps:
+            print(f"[{time.strftime('%H:%M:%S')}] lap {now.laps}: {now.last_s:.1f} s (best {now.best_s:.1f} s)")
 
     def _watch_rate(self, t: float, index: int) -> None:
         """Say once in a drive that the driver gets too few frames, and whether the computer or the
@@ -280,8 +309,11 @@ class CarSession:
         result = cal.result()
         if result.ok:
             self.mount = result.mount
-            self.driver.set_calibration(car_calibration(self.mount, self.lens))
+            calibration = car_calibration(self.mount, self.lens)
+            self.driver.set_calibration(calibration)
             self.driver.forget_motion(Command.stop())        # its memory was seen through the old view
+            if self.lap_watch is not None:
+                self.lap_watch.set_calibration(calibration)
             self._save_camera()
             self.show(result.reason)
         else:
@@ -345,7 +377,11 @@ class CarSession:
         try:
             self.link.close()
         finally:
-            self._stop_recording()
+            try:
+                self._stop_recording()
+            finally:
+                if self.lap_watch is not None:
+                    self.lap_watch.close()
 
     # --- actions ---------------------------------------------------------------------
 

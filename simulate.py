@@ -73,6 +73,7 @@ def main(argv=None) -> int:
         return 0
 
     from sim.car_session import CarSession, lens_for_car
+    from sim.laps import LapWatch
     lens, lens_note = lens_for_car()
     if lens_note:
         print(lens_note)
@@ -81,7 +82,7 @@ def main(argv=None) -> int:
         if not camera.wait_first(FIRST_FRAME_WAIT_S):
             return _fail(f"no video from {RTSP_URL}. Is the computer on the car's WiFi?")
         link = CarLink().start()
-        session = CarSession(camera, link, params, args.out_dir, args.record, lens=lens)
+        session = CarSession(camera, link, params, args.out_dir, args.record, lens=lens, count_laps=LapWatch)
         if lens_note:
             session.show(lens_note)
         broadcast.run_window(session)

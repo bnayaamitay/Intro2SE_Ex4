@@ -2,6 +2,7 @@ import csv
 import time
 
 import numpy as np
+import pytest
 
 from core.car_link import Frame
 from core.controls import Command
@@ -9,6 +10,7 @@ from driver.driver import Driver
 from driver.params import Params
 from driver.recording import BackgroundRecorder
 from sim.car_session import CarSession
+from sim.laps import LapState
 from sim.session import Action, Held
 
 
@@ -461,6 +463,8 @@ def test_c_ends_when_the_video_stops():
 
 class _StubDriver:
     """Drives at the command it is given; records what it was told ran."""
+    speed_hold = None
+
     def __init__(self, cmd):
         self.cmd, self.told = cmd, []
 
@@ -731,3 +735,115 @@ def test_nothing_is_said_at_the_usual_frame_rate_nor_in_manual():
     assert _drive_auto(s, cam, now, 4.0, 0.1, camera_fps=25) == []      # Manual
     s.handle(Action.TOGGLE_MODE)
     assert _drive_auto(s, cam, now, 6.0, 0.06, camera_fps=25) == []
+
+
+# --- the laps and the battery --------------------------------------------------------------
+
+class FakeLaps:
+    """What the session needs of sim.laps.LapWatch."""
+
+    def __init__(self, params, calibration):
+        self.calibrations, self.offers, self.resets, self.closed = [calibration], [], 0, 0
+        self.state, self.error = LapState(), None
+
+    def offer(self, t, bev, yaw_deg, way_cm, driving):
+        self.offers.append((t, bev, driving))
+
+    def set_calibration(self, calibration):
+        self.calibrations.append(calibration)
+
+    def reset(self):
+        self.resets += 1
+        self.state = LapState()
+
+    def close(self):
+        self.closed += 1
+
+
+def with_laps(count_laps=FakeLaps):
+    now = [0.0]
+    cam, link = FakeCamera(), FakeLink()
+    return CarSession(cam, link, clock=lambda: now[0], count_laps=count_laps), cam, link, now
+
+
+def test_the_lap_counter_gets_every_frame_and_whether_the_car_drives():
+    s, cam, link, now = with_laps()
+    for i in range(3):
+        now[0] = 0.1 * i
+        feed(cam, now, i)
+        s.tick(Held())
+    s.tick(Held())                                                  # no new frame
+    assert [driving for _, _, driving in s.lap_watch.offers] == [False] * 3
+    assert s.lap_watch.offers[-1][1] is s.last.result.bev
+    s.handle(Action.TOGGLE_MODE)
+    feed(cam, now, 3)
+    s.tick(Held())
+    assert s.lap_watch.offers[-1][2] is True
+    s.handle(Action.EMERGENCY_STOP)
+    feed(cam, now, 4)
+    s.tick(Held())
+    assert s.lap_watch.offers[-1][2] is False
+    feed(cam, now, 5)
+    s.tick(Held(faster=True))                                       # driven by hand
+    assert s.lap_watch.offers[-1][2] is True
+
+
+def test_each_lap_is_printed_once(capsys):
+    s, cam, link, now = with_laps()
+    assert s.laps == LapState()
+    s.lap_watch.offer = lambda *a: setattr(s.lap_watch, "state", LapState(1, 21.13, 20.92, "real_mat"))
+    for i in range(3):
+        feed(cam, now, i)
+        s.tick(Held())
+    assert capsys.readouterr().out.count("lap 1: 21.1 s (best 20.9 s)") == 1
+    assert s.laps.laps == 1
+
+
+def test_restart_and_quit_reach_the_lap_counter():
+    s, cam, link, now = with_laps()
+    resets = s.lap_watch.resets
+    s.handle(Action.RESTART)
+    assert s.lap_watch.resets == resets + 1
+    s.handle(Action.QUIT)
+    assert s.lap_watch.closed == 1 and link.closed
+
+
+def test_a_failed_recording_still_ends_the_lap_counter(monkeypatch):
+    s, cam, link, now = with_laps()
+    monkeypatch.setattr(s, "_stop_recording", lambda: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError):
+        s.close()
+    assert link.closed and s.lap_watch.closed == 1
+
+
+def test_without_a_lap_counter_the_car_drives_all_the_same(capsys):
+    def broken(params, calibration):
+        raise OSError("no memory")
+
+    s, cam, link, now = with_laps(broken)
+    assert "No lap count: no memory" in capsys.readouterr().out
+    assert s.laps is None
+    feed(cam, now, 0)
+    assert s.tick(Held()) is not None
+    s.handle(Action.RESTART)
+    s.close()
+    ended, cam, link, now = with_laps()
+    ended.lap_watch.error = "the lap counter ended"
+    assert ended.laps is None
+
+
+def test_the_battery_is_what_the_driver_last_learned_of_it():
+    now = [0.0]
+    cam, link = FakeCamera(), FakeLink()
+    s = CarSession(cam, link, Params(speed_hold=True), clock=lambda: now[0])
+    feed(cam, now, 0)
+    s.tick(Held())
+    assert s.battery is None
+    s.driver.speed_hold.shared, s.driver.speed_hold._learned_s = 0.4, 2.0
+    feed(cam, now, 1)
+    s.tick(Held())
+    assert s.battery == 0.4
+    s.handle(Action.RESTART)                    # a new driver knows nothing yet, but it is the same battery
+    feed(cam, now, 2)
+    s.tick(Held())
+    assert s.battery == 0.4

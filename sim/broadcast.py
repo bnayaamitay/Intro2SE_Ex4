@@ -7,7 +7,8 @@ broadcast, with the lap chips, a mini map, a speed gauge and a steering wheel on
 
 All state and logic live in sim/session.py (or sim/car_session.py); this module only
 turns keys and clicks into session actions and draws the session. A session without
-a track (the real car) has no map and no lap chips.
+a track (the real car) has no map; it shows the laps counted by the car's camera and
+how good its battery is.
 """
 
 from __future__ import annotations
@@ -42,6 +43,11 @@ STATE_DOTS = {"good": (80, 200, 110), "warn": (255, 160, 30), "bad": CURB, "turn
 # where the speed gauge's arc can end (%): the real car drives at 5-7 %, which on a 0-100 arc
 # looks like standing still
 GAUGE_ENDS = (10, 15, 20, 30, 50, 70, 100)
+# The battery icon's bars: how many of them for what the battery is worth (% of throttle more than the average one's,
+# driver.speed.SpeedHold). A guess from how fast the car drives: over the six drives of the night of 2026-12-25 it
+# went from +0.8 to -0.6; 3 bars and more: as good as in the first four of them; under -0.9 it was never driven
+BATTERY_BARS = (-0.9, -0.3, 0.2, 0.6)
+BATTERY_COLORS = (CURB, CURB, (255, 160, 30), (80, 200, 110), (80, 200, 110))        # with 0 ... 4 bars
 MENU_HEAD, MENU_ROW, MENU_GAP, MENU_KEY_ROW = 70, 44, 10, 24     # the menu's heights (u)
 
 KEYS: Dict[int, Action] = {
@@ -318,7 +324,8 @@ def _draw_camera(screen: pygame.Surface, session: Session) -> None:
 
 def _top_texts(session, hold: Optional[StateHold] = None) -> List[str]:
     """The chips along the top: lap, best lap, exits, race clock and the driver's state (the
-    real car: clock, video age and state). The state is last; hold keeps it readable."""
+    real car: clock, video age, laps, the last and the best one's time, and state). The state
+    is last; hold keeps it readable."""
     if session.has_track:
         best = session.best_lap
         texts = [f"Lap {session.race.laps + 1}", f"Best {best:.1f} s" if best is not None else "Best -",
@@ -327,6 +334,11 @@ def _top_texts(session, hold: Optional[StateHold] = None) -> List[str]:
         age = session.video_age
         texts = [f"{int(session.clock // 60)}:{session.clock % 60:04.1f}",
                  f"VIDEO {age:.2f} s" if age is not None else "VIDEO -"]
+        laps = session.laps
+        if laps is not None:
+            texts.append(f"Laps {laps.laps}")
+            texts += [f"{name} {took:.1f} s" for name, took in (("Last", laps.last_s), ("Best", laps.best_s))
+                      if took is not None]
     if session.last is not None:
         state = _state(session)
         if hold is not None:
@@ -393,6 +405,31 @@ def _draw_top(screen: pygame.Surface, session: Session, layout: Layout) -> List[
         pygame.draw.circle(screen, CURB, (box.left + round(17 * u), box.centery), round(8 * u))
         screen.blit(label, label.get_rect(midleft=(box.left + round(31 * u), box.centery)))
     return boxes
+
+
+def battery_bars(worth: Optional[float]) -> Optional[int]:
+    """0 to 4 bars for what the battery is worth; None when it is not known yet."""
+    return None if worth is None else sum(worth >= least for least in BATTERY_BARS)
+
+
+def _draw_battery(screen: pygame.Surface, session, layout: Layout) -> pygame.Rect:
+    """The battery icon in the top right corner, grey until the car drove a few seconds; returns its rect."""
+    u, bars = layout.u, battery_bars(session.battery)
+    box = pygame.Rect(0, layout.menu_button.top, round(70 * u), layout.menu_button.h)
+    box.right = screen.get_width() - round(12 * u)
+
+    def face(surf: pygame.Surface, k: float) -> None:
+        k *= u
+        edge = WHITE if bars is not None else MUTED
+        pygame.draw.rect(surf, PANEL + (CHIP_ALPHA,), surf.get_rect(), border_radius=round(8 * k))
+        pygame.draw.rect(surf, edge, (round(12 * k), round(9 * k), round(42 * k), round(18 * k)), max(1, round(2 * k)),
+                         border_radius=round(4 * k))
+        pygame.draw.rect(surf, edge, (round(55 * k), round(14 * k), round(3 * k), round(8 * k)), border_radius=round(1 * k))
+        for i in range(bars or 0):
+            pygame.draw.rect(surf, BATTERY_COLORS[bars], (round((16 + 9 * i) * k), round(13 * k), round(7 * k), round(10 * k)))
+
+    screen.blit(_face(layout, "battery", bars, box, face), box)
+    return box
 
 
 def _draw_map(screen: pygame.Surface, session: Session, layout: Layout) -> None:
@@ -566,6 +603,8 @@ def render(screen: pygame.Surface, session: Session, layout: Layout) -> None:
     if session.has_track:
         _draw_map(screen, session, layout)
         view_top += layout.track_map(session)[0].get_height() + round(12 * layout.u)
+    elif session.params.speed_hold:                    # without it nothing says how good the battery is
+        view_top = _draw_battery(screen, session, layout).bottom + round(12 * layout.u)
     if session.show_view:
         _draw_view(screen, session, layout, view_top)
     _draw_gauges(screen, session, layout)

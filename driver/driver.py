@@ -16,7 +16,8 @@ import numpy as np
 
 from core.controls import FRAME_HEIGHT, FRAME_WIDTH, Command
 from driver.birdseye import BirdsEye
-from driver.controller import Controller, travel_cm_s
+from driver.controller import Controller
+from driver.floor_speed import FloorSpeed
 from driver.lane import Confidence, LaneEstimate, LaneFinder, extend_to, far_point
 from driver.mat import MatColor
 from driver.params import Calibration, Params
@@ -24,6 +25,7 @@ from driver.road_view import RoadView
 from driver.simple.params import SimpleParams
 from driver.simple.path import cm_to_bev
 from driver.simple.perception import PathFinder
+from driver.speed import CarSpeed, SpeedHold
 from driver.turn_plan import RIGHT_TURN_DEG, STEER_LAG_S, lock_end, onto_middle
 
 
@@ -42,6 +44,8 @@ class DriveResult:
                                                          # there first, for the outside line taken early
     uturn_image: Optional[Tuple[float, float]] = None    # an island's tip ahead (a U-turn coming, uturn_cue)
     turned_deg: Optional[float] = None    # the corner turn's angle so far (turn_by_angle), None out of a turn
+    yaw_deg: Optional[float] = None       # how far the car turned (+ = right) since the last frame, by its camera,
+    way_cm: Optional[float] = None        # ...and how far it drove (speed_hold); None = not measured
 
 
 class Driver:
@@ -56,6 +60,10 @@ class Driver:
         self.path_finder = None                  # with along_path: the path along the road (#50)
         if params.along_path:
             self.path_finder = PathFinder(params, SimpleParams(max_turn_deg=params.path_max_turn_deg))
+        self.car_speed = CarSpeed(params) if params.speed_hold else None     # the speed it really has...
+        self.speed_hold = SpeedHold(params) if params.speed_hold else None   # ...and the throttle that keeps it
+        self.floor = self._floor_speed()
+        self._sent: Optional[Command] = None     # the last command this driver gave
         self._ran: Optional[Command] = None      # the command that really moved the car (a replay)
         self._last_t: Optional[float] = None
 
@@ -64,6 +72,7 @@ class Driver:
         self.birdseye = BirdsEye(self.params, calibration)
         self.yaw = self._camera_yaw(calibration)
         self.lane_finder = LaneFinder(self.params, self.birdseye.px_per_cm, self.birdseye.near_cm)
+        self.floor = self._floor_speed()
         if self.path_finder is not None:
             self.path_finder.new_view()
 
@@ -75,6 +84,28 @@ class Driver:
         from driver.yaw import CameraYaw
         return CameraYaw(calibration, p.yaw_deg_px, p.yaw_min_response, p.yaw_max_deg_s, p.yaw_max_gap_s)
 
+    def _floor_speed(self) -> Optional[FloorSpeed]:
+        """How far the floor comes nearer in this view (driver/floor_speed.py), or None (speed_hold off)."""
+        if not self.params.speed_hold:
+            return None
+        return FloorSpeed(self.params, self.birdseye.px_per_cm, self.birdseye.near_cm)
+
+    def _measure_speed(self, bev: np.ndarray, valid: np.ndarray, t: float, ran: Command,
+                       yaw: Optional[float]) -> Optional[float]:
+        """With speed_hold: how far the car drove since the last frame, under the command `ran`. The
+        controller hears it, and the throttle learns from it while the car drives by this driver's own commands."""
+        if self.car_speed is None:
+            return None
+        dt = t - self._last_t if self._last_t is not None and t > self._last_t else 0.0
+        floor_cm = self.floor.update(bev, valid, dt if dt > 0 else None, yaw, ran.wheel, self.car_speed.cm_s * dt)
+        way = self.car_speed.update(ran, dt, yaw, floor_cm) if dt > 0 else 0.0
+        if self._ran is not None and self._ran != self._sent:
+            self.speed_hold.forget()
+        elif dt > 0:
+            self.speed_hold.learn(t, dt, self.car_speed)
+        self.controller.take_speed(self.car_speed.cm_s, way, self.speed_hold.soon_cm_s(t, dt, self.car_speed))
+        return way
+
     def forget_motion(self, running: Command) -> None:
         """The car was driven by someone else: see Controller.forget_motion."""
         self.controller.forget_motion(running)
@@ -82,6 +113,10 @@ class Driver:
             self.path_finder.forget()
         if self.yaw is not None:
             self.yaw.reset()
+        if self.car_speed is not None:
+            self.car_speed.reset()
+            self.speed_hold.restart()
+            self.floor.reset()
         if self.mat is not None:
             self.mat.forget()
 
@@ -102,15 +137,16 @@ class Driver:
         bev, valid = self.birdseye.warp(small)
         self.lane_finder.pursuit_cm = self.controller.pursuit_cm()
         lines = self.mat.lines(bev, valid) if self.mat is not None else None   # for both finders
+        ran = self._ran if self._ran is not None else self.controller.last
+        way = self._measure_speed(bev, valid, t, ran, yaw)
         path = None
         if self.path_finder is not None:
             dt = t - self._last_t if self._last_t is not None and t > self._last_t else 0.0
-            ran = self._ran if self._ran is not None else self.controller.last
             turning = self.params.turn_dashes_any_angle and (
                 self.controller.in_corner or self.controller.in_turn_memory)
             path = self.path_finder.find(bev, valid, self.birdseye, ran, dt, turning,
-                                         yaw if self.params.memory_camera_yaw else None, lines)
-            self._ran = None
+                                         yaw if self.params.memory_camera_yaw else None, lines, way)
+        self._ran = None
         self._last_t = t
         lane = self.lane_finder.find(bev, valid, lines)
         if self.mat is not None:
@@ -125,6 +161,9 @@ class Driver:
             lane = replace(lane, uturn_side=tip.side, uturn_cm=tip.apex[1], uturn_lateral_cm=tip.apex[0],
                            uturn_seen_cm=tip.seen_cm)
         command = self.controller.step(lane, t)
+        if self.speed_hold is not None:
+            command = self.speed_hold.command(t, command)
+        self._sent = command
         if tip is not None and self.controller.in_corner and self.controller.corner_side == tip.side:
             self.path_finder.tips.clear()                # the U-turn's own full lock: the tip did its work
 
@@ -137,23 +176,29 @@ class Driver:
         road = RoadView(self._project(road_bev.left, w, h), self._project(road_bev.right, w, h))
         return DriveResult(command, center, lane.center_offset, lane.confidence, bev, lane, target,
                            road, road_bev, far, self._cm_to_frame(tip.apex, w, h) if tip is not None else None,
-                           self.controller.turned_deg)
+                           self.controller.turned_deg, yaw, way)
 
     def _with_lock_ends(self, lane: LaneEstimate, path) -> LaneEstimate:
         """The lane with where a full lock begun now would end, by the path along the road. With path_wait
         by the path moved onto the road's middle as the frame shows it, to the right only by that; and nothing
         when the path runs beside the road that the lane sees well: simulated on real_board2, it followed the
-        floor's joints beside the board for 4 frames, and the car locked left on a straight."""
+        floor's joints beside the board for 4 frames, and the car locked left on a straight. Beside the road of
+        one edge there is no left lock either: simulated on real_board, in a wide right bend with only its outer
+        line in view, the path left the road to the left across that line, and the car locked left and left the
+        board. At the 27 left locks begun by the path in 11 drives (2026-12-24/25) the lane's steering point lay
+        within 1.4 cm of the path."""
         p = self.params
-        lag_cm = STEER_LAG_S * max(0.0, travel_cm_s(self.controller.last, p))
+        lag_cm = STEER_LAG_S * max(0.0, self.controller.soon_cm_s())
         if not p.path_wait:
             return replace(lane, left_lock_end_cm=lock_end(path, -1, lag_cm, p))
         width = lane.road_width_cm or self.path_finder.width.value
-        if (lane.confidence >= Confidence.DASHES and lane.target_cm is not None
-                and abs(path.offset(np.array([lane.target_cm]))[0]) > width / 2):
+        beside = (lane.confidence != Confidence.LOST and lane.target_cm is not None
+                  and abs(path.offset(np.array([lane.target_cm]))[0]) > width / 2)
+        if beside and lane.confidence >= Confidence.DASHES:
             return lane
         middle = onto_middle(path, self.path_finder.last_points, width)
-        return replace(lane, left_lock_end_cm=lock_end(path if middle is None else middle, -1, lag_cm, p),
+        left = None if beside else lock_end(path if middle is None else middle, -1, lag_cm, p)
+        return replace(lane, left_lock_end_cm=left,
                        right_lock_end_cm=lock_end(middle, 1, lag_cm, p, RIGHT_TURN_DEG))
 
     def _with_path(self, lane: LaneEstimate, path, t: float = 0.0) -> LaneEstimate:

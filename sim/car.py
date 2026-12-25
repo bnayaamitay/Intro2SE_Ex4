@@ -27,7 +27,7 @@ from typing import Union
 import numpy as np
 
 from core import car_specs
-from core.controls import Command
+from core.controls import Command, byte_to_speed, byte_to_wheel, speed_to_byte, wheel_to_byte
 from sim.params import SimParams
 
 SUBSTEPS = 4
@@ -73,9 +73,14 @@ class Car:
         """Move the car for dt seconds under command cmd."""
         p, s = self.p, self.state
         grip = car_specs.MAT_STEER_SHARE if self.surface == "mat" else 1.0
-        target_steer = grip * car_specs.steer_deg(cmd.wheel, p.max_steer_deg, p.max_steer_left_deg) + self.steer_offset_deg
+        wheel = byte_to_wheel(wheel_to_byte(cmd.wheel)) if p.steer_bytes else cmd.wheel
+        target_steer = grip * car_specs.steer_deg(wheel, p.max_steer_deg, p.max_steer_left_deg) + self.steer_offset_deg
         noise = 1 + p.speed_noise * float(self.rng.standard_normal()) if p.speed_noise else 1.0
         pct = self._late_pct(max(-p.reverse_max_pct, min(100.0, cmd.speed)))
+        if p.throttle_bytes:
+            pct = byte_to_speed(speed_to_byte(pct))
+        if pct > 0:
+            pct = max(0.0, pct + p.throttle_offset_pct)
         if p.speed_model == "linear":                        # the old model (sim.params.old_speed_params)
             straight = pct / 100 * p.max_speed_cm_s * noise
         else:

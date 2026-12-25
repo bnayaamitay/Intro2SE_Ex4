@@ -6,6 +6,7 @@ import pytest
 from core import car_specs
 from core.car_specs import (MAX_STEER_DEG, MAX_STEER_LEFT_DEG, WHEELBASE_CM, speed_cm_s, steer_deg,
                             turn_speed_cm_s)
+from core.controls import byte_to_speed, speed_to_byte
 
 
 def radius(lock_deg):
@@ -60,3 +61,30 @@ def test_beyond_the_measured_speeds_the_ends_count():
 
 def test_reverse_is_slowed_the_same_way():
     assert turn_speed_cm_s(-40, MAX_STEER_DEG) == pytest.approx(-turn_speed_cm_s(40, MAX_STEER_DEG))
+
+
+@pytest.mark.parametrize("pct, steer, low, high", [
+    (8.0, MAX_STEER_DEG, 22, 26), (8.0, -MAX_STEER_LEFT_DEG, 31, 35),
+    (10.0, MAX_STEER_DEG, 59, 65), (10.0, -MAX_STEER_LEFT_DEG, 57, 63)])
+def test_the_full_lock_on_the_mat_turns_as_measured(pct, steer, low, high):
+    v = turn_speed_cm_s(byte_to_speed(speed_to_byte(pct)), steer, surface="mat")      # as the car gets it
+    grip = math.radians(abs(steer) * car_specs.MAT_STEER_SHARE)
+    assert low <= math.degrees(v * math.tan(grip) / WHEELBASE_CM) <= high
+
+
+def test_the_mat_is_as_fast_as_the_tiles_once_the_motor_is_free():
+    assert speed_cm_s(10.0, "mat") == pytest.approx(22.0, abs=0.5)      # the phone's video from above
+
+
+def test_a_throttle_byte_and_the_middle_of_its_speeds():
+    for byte in range(0x88, 0x100):
+        assert speed_to_byte(byte_to_speed(byte)) == byte if byte > 0x88 else byte_to_speed(byte) == 0.0
+    assert byte_to_speed(0x80) == 0.0
+    assert byte_to_speed(0x80 - 0x20) == -byte_to_speed(0x80 + 0x20)
+    assert speed_to_byte(8.0) == speed_to_byte(8.7) == 0x92
+
+
+@pytest.mark.parametrize("steer", [0.0, MAX_STEER_DEG, -MAX_STEER_LEFT_DEG])
+def test_more_throttle_is_never_slower_on_the_mat(steer):
+    speeds = [turn_speed_cm_s(pct / 100, steer, surface="mat") for pct in range(0, 2001)]
+    assert all(b >= a - 1e-9 for a, b in zip(speeds, speeds[1:]))

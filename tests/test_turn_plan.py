@@ -12,7 +12,7 @@ from driver.lane import Confidence
 from driver.params import Params
 from driver.simple.memory import move_points
 from driver.simple.path import Path
-from driver.turn_plan import (TIP_SEEN_CM, APPROACH_FAR_CM, APPROACH_PAST_DEG, APPROACH_PULL_DEG, APPROACH_SHORT_DEG,
+from driver.turn_plan import (TIP_SEEN_CM, UTURN_TIP_CM, APPROACH_FAR_CM, APPROACH_PULL_DEG, APPROACH_SHORT_DEG,
                               APPROACH_SIGHTINGS, STEER_LAG_S, LockPlan, UturnApproach, lock_end, lock_radius_cm)
 from tests.synth import corner_chain
 from tests.test_far_point import lane, run
@@ -176,6 +176,18 @@ def test_no_second_left_lock_right_after_a_left_corner():
     assert t == pytest.approx(ON.corner_rest_s, abs=0.1)
 
 
+def test_a_path_that_shows_the_next_left_corner_needs_a_shorter_rest():
+    p = dataclasses.replace(ON, path_rest_s=0.3, corner_turn_left_cm=18.0)
+    for by_path, rest_s in ((True, 0.3), (False, ON.corner_rest_s)):        # a line across alone: the whole rest
+        c, t = Controller(p), 0.0
+        c._corner_end_t, c._corner_end_side = 0.0, -1
+        while c.corner_since is None and t < 3.0:
+            t += 0.04
+            c.step(ahead(-0.8, p=p) if by_path else lane(0.0, corner_cm=15.0, corner_side=-1, p=p), t)
+            c.last = Command.stop()
+        assert c.corner_side == -1 and t == pytest.approx(rest_s, abs=0.1)
+
+
 @pytest.mark.parametrize("by_line, turned_deg", [(False, 45.0), (True, 15.0)])
 def test_the_old_road_ahead_does_not_end_a_lock_begun_by_the_path(by_line, turned_deg):
     # begun before the line across is near, the lock still has the old road straight ahead: simulated
@@ -282,7 +294,7 @@ def test_a_car_too_near_the_island_turns_on_past_straight_but_not_far():
         plan.update(heading, 45.0 + past, apex, TIP_SEEN_CM)
         if plan.fits():
             break
-    assert 5 <= past <= APPROACH_PAST_DEG            # 2.8 cm short: as far as it may
+    assert 5 <= past <= ON_TO.uturn_past_deg            # 2.8 cm short: as far as it may
     near = coming_round(r - 0.4)
     assert not near.fits()                           # 0.4 cm short: a few degrees are enough
     for past in range(1, 30):
@@ -292,6 +304,27 @@ def test_a_car_too_near_the_island_turns_on_past_straight_but_not_far():
         if near.fits():
             break
     assert past < 6
+
+
+@pytest.mark.parametrize("by_nose, swing_cm", [(False, 3.0), (True, 0.0), (True, 3.0)])
+def test_a_turn_ends_in_time_for_the_u_turn(by_nose, swing_cm):
+    # 3 cm too near the island and its tip only 8 cm ahead: turning on past straight would mend the place across the
+    # road, but the nose that far out takes the circle over the U-turn's end (simulated real mat, 2026-12-25: 2 cm).
+    # The car drives swing_cm more while its wheels swing over to the U-turn's lock: the turn ends that much earlier
+    p = dataclasses.replace(MAT, uturn_turn_by_nose=by_nose, uturn_past_deg=18.0)
+    plan, r, r0 = UturnApproach(1, p), lock_radius_cm(1, MAT), lock_radius_cm(-1, MAT)
+    for past in range(-45, 30):
+        a = math.radians(past)
+        x, y = r - 3.0 + r0 * (1 - math.cos(a)), 8.0 - r0 * math.sin(a)
+        heading, apex = seen_from(x, y, past)
+        plan.update(heading, 45.0 + past, apex, TIP_SEEN_CM)
+        if plan.fits(swing_cm=swing_cm):
+            break
+    begins = UTURN_TIP_CM + r * math.sin(math.radians(past))        # the tip ahead where this nose's circle must begin
+    if by_nose:
+        assert -2 <= past <= 8 and y == pytest.approx(begins + swing_cm, abs=0.6)
+    else:
+        assert past >= 12 and y < begins - 3.0
 
 
 @pytest.mark.parametrize("u", [1, -1])
@@ -371,8 +404,18 @@ def leaves_at(*args, **kw):
 def test_the_turn_before_a_u_turn_ends_where_the_u_turns_circle_fits(u):
     r = lock_radius_cm(u, ON_TO)
     assert leaves_at(r, u) == pytest.approx(0.0, abs=ON_TO.corner_done_frames)
-    assert leaves_at(9.0, u) == pytest.approx(APPROACH_PAST_DEG, abs=ON_TO.corner_done_frames)    # too near: on past straight
+    assert leaves_at(9.0, u) == pytest.approx(ON_TO.uturn_past_deg, abs=ON_TO.corner_done_frames)    # too near: on past straight
     assert -APPROACH_SHORT_DEG <= leaves_at(r + 1.5, u) < 0.0                                       # far enough already
+
+
+@pytest.mark.parametrize("u", [1, -1])
+def test_the_circle_may_be_wanted_farther_from_the_island(u, monkeypatch):
+    r = lock_radius_cm(u, ON_TO)
+    before = leaves_at(r, u)
+    monkeypatch.setitem(globals(), "ON_TO", dataclasses.replace(ON_TO, uturn_center_cm=1.0, uturn_past_deg=18.0))
+    assert leaves_at(r + 1.0, u) == pytest.approx(before, abs=ON_TO.corner_done_frames)     # there: straight ahead
+    assert 3.0 <= leaves_at(r, u) - before <= 12.0                                          # 1 cm short of it: goes on
+    assert leaves_at(9.0, u) == pytest.approx(18.0, abs=ON_TO.corner_done_frames)
 
 
 @pytest.mark.parametrize("tip_side", [0, -1])

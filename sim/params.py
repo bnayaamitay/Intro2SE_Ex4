@@ -33,10 +33,14 @@ class SimParams:
                                         # speed table (car_specs.speed_cm_s) and the camera's motion blur
     speed_model: str = "measured"       # "measured" (core.car_specs.speed_cm_s) or "linear": the old straight
                                         # line, speed % of max_speed_cm_s (see old_speed_params)
+    throttle_offset_pct: float = 0.0    # the battery: the motor turns as if it got this much more throttle. The real car,
+                                        # on the mat (2026-12-24): about 0 at the end of a long drive, 1 to 2 with a full one
     speed_delay_s: float = 0.5          # the speed part of a command reaches the motor this late (the steering does not wait)
     speed_tau_up_s: float = 0.8         # time constant when speeding up
     speed_tau_down_s: float = 0.4       # ... and when slowing down
     speed_noise: float = 0.03           # random part of the speed (fraction)
+    throttle_bytes: bool = False        # the motor gets a whole throttle byte, as the car's does: 0.84 % a step
+    steer_bytes: bool = False           # the steering too, and does not hear those around 0x80 (controls.STEERING_ANSWER)
     car_length_cm: float = car_specs.CAR_LENGTH_CM
     car_width_cm: float = car_specs.CAR_WIDTH_CM
     reverse_max_pct: float = 30.0       # fastest reverse command (manual, or the driver backing up), %
@@ -122,7 +126,8 @@ def real_car_params(**changes) -> SimParams:
     the lines are as dark as in five of those drives: 0.22-0.33 of the road's light near the car and
     0.30-0.46 far ahead (0.28 and 0.30 here; 0.12 and 0.15 without the shine)."""
     real = dict(lens=True, cam_height_cm=car_specs.LENS_CAMERA_HEIGHT_CM, cam_roll_deg=car_specs.CAMERA_ROLL_DEG, fps=15.0,
-                video_delay_frames=2, command_delay_frames=1, ink_shine=0.18)
+                video_delay_frames=2, command_delay_frames=1, ink_shine=0.18, throttle_bytes=True,
+                steer_bytes=True)
     real.update(changes)
     return SimParams(**real)
 
@@ -150,7 +155,7 @@ _MAY_BE_ZERO = {
     "brightness_jitter", "vignette", "noise_std", "video_delay_frames", "command_delay_frames",
     "speed_delay_s", "lamp_glare", "lamp_rough_deg", "ink_shine",
 }
-_MAY_BE_NEGATIVE = {"cam_yaw_deg", "cam_roll_deg", "lamp_heading_deg"}
+_MAY_BE_NEGATIVE = {"cam_yaw_deg", "cam_roll_deg", "lamp_heading_deg", "throttle_offset_pct"}
 
 
 def load_sim_params(path: Optional[Union[str, Path]], base: Optional[SimParams] = None) -> SimParams:

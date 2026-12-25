@@ -1,11 +1,13 @@
 import importlib.util, pathlib, pytest
-from core.controls import Command, wheel_to_byte, speed_to_byte, build_packet
+from core.controls import Command, byte_to_wheel, wheel_to_byte, speed_to_byte, build_packet
 
 @pytest.mark.parametrize("wheel,byte", [(0, 0x40), (50, 0x75), (100, 0xC0), (60, 132)])
-def test_wheel_to_byte(wheel, byte):
+def test_wheel_to_byte(wheel, byte, monkeypatch):
+    monkeypatch.setattr(controls, "STEERING_SKIP_DEAD", False)
     assert wheel_to_byte(wheel) == byte
 
-def test_wheel_to_byte_rounds_not_truncates():
+def test_wheel_to_byte_rounds_not_truncates(monkeypatch):
+    monkeypatch.setattr(controls, "STEERING_SKIP_DEAD", False)
     assert wheel_to_byte(55.7) == 126  # 117 + 5.7 * 75/50 = 125.55
     assert isinstance(wheel_to_byte(55.7), int)
 
@@ -63,6 +65,7 @@ def test_wheel_90_is_center_even_with_asymmetric_range(monkeypatch):
 
 
 def test_wheel_90_follows_calibrated_center(monkeypatch):
+    monkeypatch.setattr(controls, "STEERING_SKIP_DEAD", False)
     monkeypatch.setattr(controls, "STEERING_BYTE_CENTER", 0x84)
     assert wheel_to_byte(50) == 0x84
     assert wheel_to_byte(0) == 0x40
@@ -77,6 +80,30 @@ def test_speed_to_byte_stays_within_full_throttle_both_ways(speed, byte):
 @pytest.mark.parametrize("wheel,byte", [(-30, 0x40), (500, 0xC0)])
 def test_wheel_to_byte_stays_within_lock(wheel, byte):
     assert wheel_to_byte(wheel) == byte
+
+
+# --- The bytes the car's steering does not hear (#55) ----------------------
+
+@pytest.mark.parametrize("asked", [54, 56, 58, 60, 62])
+def test_the_car_does_not_hear_a_gentle_turn_to_the_right(asked, monkeypatch):
+    monkeypatch.setattr(controls, "STEERING_SKIP_DEAD", False)
+    assert byte_to_wheel(wheel_to_byte(asked)) == pytest.approx(53.6, abs=1.2)
+
+
+@pytest.mark.parametrize("asked", list(range(0, 101, 2)))
+def test_so_it_is_sent_the_byte_that_turns_it_as_far_as_asked(asked):
+    assert byte_to_wheel(wheel_to_byte(asked)) == pytest.approx(asked, abs=1.1)      # a byte is 0.7 to 2 of the wheel
+
+
+def test_a_little_more_to_the_right_never_sends_less():
+    sent = [wheel_to_byte(w / 4) for w in range(0, 401)]
+    assert sent == sorted(sent)
+
+
+def test_the_ends_and_straight_stay_what_was_measured():
+    assert [wheel_to_byte(w) for w in (0, 50, 100)] == [0x40, 0x75, 0xC0]
+    assert [byte_to_wheel(b) for b in (0x40, 0x75, 0xC0)] == [0, 50, 100]
+
 
 def test_negative_speed_always_reverses():
     assert speed_to_byte(-25) < 0x80

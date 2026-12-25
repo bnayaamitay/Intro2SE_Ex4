@@ -170,3 +170,26 @@ def test_the_old_car_turns_the_same_both_ways_at_straight_speed():
     from sim.params import old_speed_params
     s = old_speed_params()
     assert s.max_steer_left_deg == s.max_steer_deg and not s.turn_slowdown
+
+
+# --- the steering bytes the real car does not hear (core/controls.STEERING_ANSWER) ---------------
+
+def turned_deg(wheel, **kw):
+    """How far (deg) the car turns in 2 s of driving at this wheel."""
+    c = car(**kw)
+    for _ in range(50):
+        c.step(Command(wheel=wheel, speed=40), 1 / 25)
+    return math.degrees(c.state.heading)
+
+
+def test_the_real_cars_steering_does_not_hear_a_gentle_turn_to_the_right(monkeypatch):
+    from core import controls
+    monkeypatch.setattr(controls, "STEERING_SKIP_DEAD", False)
+    assert turned_deg(61, steer_bytes=True) == pytest.approx(turned_deg(54, steer_bytes=True), rel=0.1)
+    assert turned_deg(61) > 2.5 * turned_deg(54)
+    assert turned_deg(39, steer_bytes=True) == pytest.approx(turned_deg(39), rel=0.05)      # to the left it does
+
+
+@pytest.mark.parametrize("wheel", [20, 45, 52, 57, 60, 63, 70, 85, 100])
+def test_with_the_bytes_that_skip_them_it_turns_as_asked(wheel):
+    assert turned_deg(wheel, steer_bytes=True) == pytest.approx(turned_deg(wheel), abs=0.12 * abs(turned_deg(60)) + 1e-6)
