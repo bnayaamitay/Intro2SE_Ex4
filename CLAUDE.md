@@ -56,6 +56,13 @@ data), plus `ran(cmd)` (the command that really ran), `forget_motion(cmd)` and
 - `driver/turn_plan.py` lays the car's own full-lock circle on the road ahead: it says when a left
   corner's full lock begins (`path_lock`), how long a lock to either side still waits (`path_wait`), and
   when a turn on the way to a U-turn may end (`corner_on_to_uturn`).
+- `driver/speed.py` (`speed_hold`, on from `classic_circle_step4.json`): `CarSpeed` is the car's measured speed, by the
+  camera's yaw at full lock and else by the floor (`driver/floor_speed.py`: the way between two frames, from the
+  bird's-eye view); `SpeedHold` learns what the battery gives and moves the throttle so that the car drives at the
+  speed asked for.
+- `params/classic_circle_step1.json` to `_step13.json` raise the speed step by step
+  (`docs/superpowers/specs/2026-12-25-speed-steps-design.md`). Up to step 9 they were driven on the real car, and must
+  keep giving the same commands; steps 10-13 were only simulated. Step 5 left the road.
 - `driver/simple/` finds the path along the road (`along_path`), which the driver steers by in turns
   and for the far point; key C measures the mount with it. `points.py` finds typed line points
   (LEFT, RIGHT or DASH, by shape and by place across the road), `path.py` fits one center path,
@@ -104,6 +111,9 @@ data), plus `ran(cmd)` (the command that really ran), `forget_motion(cmd)` and
   `core/car_link.py` and reads the video through `core/stream.py`: GStreamer (about 105 ms), else
   FFmpeg (about 225 ms). `CAR_READER=ffmpeg` forces FFmpeg. `python -m tools.camera_latency --compare`
   measures the readers on the car's WiFi.
+- `laps.py` counts the real car's laps for that window, in a process of its own (`LapWatch`), by the car's place on its
+  board; on an unknown board by its turning. `place.py` finds that place: it fits the lines the camera sees on the
+  traced boards. Neither steers the car.
 - `sim/params.py` (`SimParams`) holds the realism effects. `old_speed_params` keeps the
   pre-measurement car for the driver-logic tests.
 

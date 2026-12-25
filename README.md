@@ -548,15 +548,60 @@ Without `--params` the car drives with `params/classic_circle.json`, and so does
 |---|---|
 | `params/classic_out30.json` | three clean laps of the pink mat (2026-12-23) |
 | `params/classic_circle.json` | the same speeds, with turns that begin and end by the car's own circle ([design](docs/superpowers/specs/2026-12-24-lock-by-the-cars-circle-design.md)): in the simulator it stays on the road where the first file leaves it 16 times in 13 minutes. On 2026-12-24 it drove three laps of the pink mat in a row (85, 92 and 98 s), and also the second pink mat and the long white board. On the other white board, with a narrower road and round corners, its right turns began too early: since then a full lock waits until it ends near the road's middle (`path_wait`), not driven yet |
-| `params/classic_circle_step1.json`, `_step2.json` | the same turns, faster: 7 % in the turns and on the dashes and 6 % with one edge in view, then also 8 % in the first part of a turn. Drive each only after clean laps with the one before it |
+| `params/classic_circle_step1.json` ... `_step13.json` | the same turns, faster in small steps (below) |
+
+The step files raise the speed one step at a time ([design](docs/superpowers/specs/2026-12-25-speed-steps-design.md)).
+Drive each only after clean laps with the one before it. Speeds are in %. "Before a corner" is the limit with a line
+across the road near ahead; up to step 9 it is also the speed for the later part of a turn. "Full lock" is the speed for the
+first part of a turn, and from step 10 on for all of it.
+
+| Step | Straights | One edge in view | Before a corner | Full lock | New in this step | Laps of the pink mat |
+|---|---|---|---|---|---|---|
+| 1 | 7.06 | 6.05 | 7.06 | 7.06 | speeds only | clean, 71 s or less (steps 1-3) |
+| 2 | 7.06 | 6.05 | 7.06 | 8.07 | faster first part of a turn | as step 1 |
+| 3 | 7.45 (7.06 by the dashes alone) | 6.05 | 7.06 | 8.07 | speeds only | as step 1 |
+| 4 | 8.4 | 7.06 | 7.06 | 8.07 | the throttle holds the speed (`speed_hold`) | 39.1, 41.6 s |
+| 5 | 8.4 | 7.45 | 7.45 | 8.6 | speeds only | 38.9, 43.4 s, then off the road at the second U-turn: **do not use** |
+| 6 | 9.2 | 7.8 | 7.8 | 9.2 | steers from where the car will be (`steer_ahead_s`) | 24-26 s, up to 2.5 cm over the line |
+| 7 | 10.08 | 8.07 | 8.07 | 9.6 | a better place to begin a U-turn (`uturn_center_cm`) | 22.5, 24.3 s |
+| 8 | 10.08 | 8.07 | 8.07 | 9.6 | locks that begin in time at speed (`path_rest_s`, `uturn_turn_at_cm_s`) | 23.5-24.3 s |
+| 9 | 10.08 | 8.9 | 8.9 | 10.5 | speeds only | 20.9-22.3 s, at most 1 cm over the line |
+| 10 | 10.08 | 10.08 | 8.9 | 10.5 | fast to the end of a turn (`corner_end_deg`) | simulated only: best 18.2 s |
+| 11 | 10.92 | 10.92 | 10.08 | 10.5 | speeds only | simulated only: best 17.3 s |
+| 12 | 11.76 | 10.92 | 9.5 (slower than step 11: it comes to the corners faster) | 11.3 | speeds, and an earlier end of the turn before a U-turn (`uturn_center_cm`, `uturn_past_deg`) | simulated only: best 16.2 s |
+| 13 | 12.6 | 11.76 | 9.5 | 11.3 | speeds only, and only between the turns | simulated only: best 15.8 s |
+
+Step 9 is the fastest file driven on the real car (2026-12-25). On the first white board it took 18.5-19.8 s a lap and
+crossed no line. Steps 10-13 have not been driven yet.
 
 The same window, on the live camera of the car: the driver gets the car's frames and its
 commands go to the car over UDP, about 20 times per second. It always drives on the newest
-frame (older ones are dropped), with the measured `car` calibration. There is no track map,
-no lap count and no off-track detection; the chips show the clock, how old the newest frame
-is (`VIDEO 0.05 s`) and what the driver is doing.
+frame (older ones are dropped), with the measured `car` calibration. There is no track map
+and no off-track detection; the chips show the clock, how old the newest frame
+is (`VIDEO 0.05 s`), the laps, and what the driver is doing.
 
-Drive with the laptop **plugged in**: on battery the driver takes almost twice as long for a frame.
+**Laps.** The car's own camera counts them: `Laps 3`, `Last 18.9 s`, `Best 18.5 s`. Each lap is also printed in the
+terminal:
+
+```
+[10:42:07] lap 3: 18.9 s (best 18.5 s)
+```
+
+- A lap is once around the road from where the car began to drive; there is no need to start at the start line. Laps
+  driven by hand count too.
+- The car is found on the four traced boards (`real_mat`, `real_mat2`, `real_board`, `real_board2`) by the lines it
+  sees. If it is not found within 6 s, a lap is 360 degrees of turning instead, which is less exact.
+- After a stop of 3 s or more the count begins again at 0 when the car drives on, and the best time stays. `R` clears both.
+- Each board has its own best time. A car that is carried back by hand has not driven a lap.
+- The count runs in a process of its own and never steers the car. If it fails, the lap chips disappear and the car
+  drives on.
+
+**The car's battery.** The icon in the top right corner shows how good the car's battery is, 0 to 4 bars. It is judged by
+how fast the car drives for the throttle it gets, not by a voltage, so it is an estimate. It is grey until the car has driven a
+few seconds, and it is shown only with a file that has `speed_hold` (step 4 and later). Worked out for 12 recorded drives, it
+stood at 4 bars after charging and fell to 1 or 0 by the last drives: charge the car then.
+
+Drive with the laptop **plugged in**: on its own battery the driver takes almost twice as long for a frame.
 Plugged in, a frame's command goes out about 22 ms after the frame came in (90 % within 30 ms), and
 the driver uses all of the camera's 25 frames a second (a recorded drive played through the window at
 2560x1440, recording on, 2026-12-24). The camera's own delay, about 0.1 s, comes before that. In Auto
@@ -572,7 +617,7 @@ simulator, with these differences:
 |---|---|
 | `SPACE` | stop now: Manual, speed 0, wheel straight, stop sent at once. If `W` is still held, it counts only after it is released |
 | `P`, `ESC` | the car stops while paused or in the menu, and goes on in Manual at speed 0 |
-| `R` | stops the car, forgets the lane and starts the clock from 0 |
+| `R` | stops the car, forgets the lane, and starts the clock and the laps from 0 |
 | `T` | does nothing (one real track) |
 | `C` | measures the camera's angle (pitch and yaw) for about a second, while the car stands still, centred and straight, on a straight road. Press it before the first `M`: the angle changes when the camera is touched or put back on its magnet. `M` without it drives all the same, and the window says so |
 | `[`, `]` | move the steering byte for straight (wheel 50) one byte left / right, shown on screen, to find where the car really drives straight; it lasts until the window closes (then set `STEERING_BYTE_CENTER` in `core/controls.py`) |
