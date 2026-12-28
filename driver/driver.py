@@ -25,10 +25,13 @@ from driver.road_view import RoadOnLines, RoadView
 from driver.simple.params import SimpleParams
 from driver.simple.path import cm_to_bev
 from driver.simple.perception import PathFinder
-from driver.speed import CarSpeed, SpeedHold
-from driver.turn_plan import RIGHT_TURN_DEG, STEER_LAG_S, lock_end, onto_middle, turn_end
+from driver.speed import CarSpeed, SpeedHold, lock_side
+from driver.turn_plan import RIGHT_TURN_DEG, STEER_LAG_S, lock_end, onto_middle, runs_straight, turn_end
+from driver.yaw import MIN_STEP_S
 
 
+LOCK_ANSWER_S = 0.25        # this long after a full-lock command the car turns (half of the turn by then, over 56 locks)...
+STILL_DEG_S = 15.0          # ...and slower than this it hardly does: at full lock the car turns at 60 to 130 deg/s
 ROAD_AHEAD_CM = 26.0        # the overlay draws the road up to this far along it (the lane's center line ends about there)
 
 
@@ -77,6 +80,7 @@ class Driver:
         self._sent: Optional[Command] = None     # the last command this driver gave
         self._ran: Optional[Command] = None      # the command that really moved the car (a replay)
         self._last_t: Optional[float] = None
+        self._lock: Tuple[int, float] = (0, 0.0)     # the wheel has been at full lock to this side for so long (s)
 
     def set_calibration(self, calibration: Calibration) -> None:
         """A new camera calibration (the lens, the mount): the bird's-eye view is rebuilt."""
@@ -95,6 +99,15 @@ class Driver:
             return None
         from driver.yaw import CameraYaw
         return CameraYaw(calibration, p.yaw_deg_px, p.yaw_min_response, p.yaw_max_deg_s, p.yaw_max_gap_s)
+
+    def _not_seen_turning(self, yaw: Optional[float], dt: Optional[float]) -> bool:
+        """With yaw_zero_match: this yaw of nearly nothing is no measurement. The wheel has been at full lock long enough
+        for the car to turn, and the match is weak: a plain wall ahead, not a car that stands."""
+        ran = self._ran if self._ran is not None else self.controller.last
+        side = lock_side(ran.wheel) if ran.speed > 0 else 0
+        self._lock = side, (self._lock[1] + (dt or 0.0) if side == self._lock[0] else 0.0)
+        return (yaw is not None and side != 0 and self._lock[1] >= LOCK_ANSWER_S and self.yaw.response < self.params.yaw_zero_match
+                and abs(yaw) < STILL_DEG_S * max(dt or 0.0, MIN_STEP_S))
 
     def _floor_speed(self) -> Optional[FloorSpeed]:
         """How far the floor comes nearer in this view (driver/floor_speed.py), or None (speed_hold off)."""
@@ -125,6 +138,7 @@ class Driver:
             self.path_finder.forget()
         if self.yaw is not None:
             self.yaw.reset()
+        self._lock = (0, 0.0)
         if self.car_speed is not None:
             self.car_speed.reset()
             self.speed_hold.restart()
@@ -146,7 +160,7 @@ class Driver:
             how far the car drove since the last frame, under the command that really ran (speed_hold)
             the path along the road, its memory moved by that turn and that way (along_path)
             the lane, row by row, and into it:
-                what the path knows better (_with_path)
+                what the path knows better (_with_path), and whether the road goes straight on far enough (straight_speed)
                 where a full lock begun now would end (_with_lock_ends); early in a left lock, where this one ends
                 an island's tip ahead (uturn_cue)
             the controller's command for that lane
@@ -159,6 +173,8 @@ class Driver:
         if self.yaw is not None:
             yaw_dt = t - self._last_t if self._last_t is not None and t > self._last_t else None
             yaw = self.yaw.update(small, yaw_dt)
+            if self._not_seen_turning(yaw, yaw_dt):
+                yaw = None
             self.controller.take_yaw(yaw)
         bev, valid = self.birdseye.warp(small)
         self.lane_finder.pursuit_cm = self.controller.pursuit_cm()
@@ -179,6 +195,8 @@ class Driver:
             self.mat.learn(lane.confidence)
         if path is not None:
             lane = self._with_path(lane, path, t)
+            if self.params.straight_speed > 0:
+                lane = replace(lane, straight_ahead=runs_straight(path, self.params.straight_from_cm))
             if self.params.path_lock and not self.controller.in_corner:
                 lane = self._with_lock_ends(lane, path)
             elif self.controller.may_open:

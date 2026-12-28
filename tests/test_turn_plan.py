@@ -12,7 +12,7 @@ from driver.lane import Confidence
 from driver.params import Params
 from driver.simple.memory import move_points
 from driver.simple.path import Path
-from driver.turn_plan import (TIP_SEEN_CM, UTURN_TIP_CM, APPROACH_FAR_CM, APPROACH_PULL_DEG, APPROACH_SHORT_DEG,
+from driver.turn_plan import (LapMemory, TIP_SEEN_CM, UTURN_TIP_CM, APPROACH_FAR_CM, APPROACH_PULL_DEG, APPROACH_SHORT_DEG,
                               APPROACH_SIGHTINGS, STEER_LAG_S, LockPlan, UturnApproach, lock_end, lock_radius_cm,
                               turn_end)
 from tests.synth import corner_chain
@@ -233,6 +233,43 @@ def test_the_second_of_two_left_corners_needs_fewer_frames_that_agree(frames, la
     assert (c.corner_side == -1) == begins
 
 
+# Run 20261227_001657 (step 15), the first lap's second left corner: seconds since the first one's lock ended, where the path
+# said that a lock would end (cm), and how far the car drove (cm) and turned (deg, + right) since the frame before
+SWINGING = [(0.034, -3.0, 0.89, -2.8), (0.075, -3.0, 0.92, -3.3), (0.106, -3.1, 0.71, -3.1), (0.174, -3.7, 1.28, -4.6),
+            (0.205, -3.0, 0.70, 0.7), (0.234, -2.0, 0.73, 1.0), (0.273, -0.5, 1.00, 0.9), (0.305, 0.1, 0.59, 0.9)]
+
+
+@pytest.mark.parametrize("by_yaw, begins_s", [(True, 0.234), (False, None)])
+def test_a_car_that_still_turns_moves_the_end_of_the_next_left_lock_back(monkeypatch, by_yaw, begins_s):
+    # each of these degrees to the left takes the lock's end 0.3 cm back: the readings stood still while the car drove 4 cm,
+    # seemed to disagree, and were begun anew. The lock came 0.17 s late, and the car out of the U-turn after it 0.2 cm
+    # from the line
+    p = dataclasses.replace(ON, path_rest_s=0.2, path_lock_again=True, path_again_frames=4, path_lock_left_cm=-2.5,
+                            path_again_by_yaw=by_yaw)
+    c, begun = Controller(p), None
+    c._corner_end_t, c._corner_end_side = 0.0, -1
+    for t, end_cm, driven_cm, yaw_deg in SWINGING:
+        monkeypatch.setattr(c, "_driven_cm", lambda cm=driven_cm: cm)
+        c.take_yaw(yaw_deg)
+        c.step(ahead(end_cm, p=p), t)
+        if c.corner_since is not None:
+            begun = t
+            break
+    assert begun == begins_s
+    assert not Params().path_again_by_yaw
+
+
+@pytest.mark.parametrize("last, turning_cm", [(-1, lock_radius_cm(-1, ON) * math.radians(2.0)), (1, 0.0), (0, 0.0)])
+def test_the_end_moves_with_the_turning_only_after_a_left_lock_and_with_a_yaw(monkeypatch, last, turning_cm):
+    c = Controller(dataclasses.replace(ON, path_lock_again=True, path_again_by_yaw=True))
+    c._corner_end_t, c._corner_end_side = 0.0, last
+    monkeypatch.setattr(c, "_driven_cm", lambda: 0.5)
+    for i, yaw_deg in enumerate((None, None, 2.0)):
+        c.take_yaw(yaw_deg)
+        c.step(ahead(-8.0 if i == 0 else None), 0.04 * i)
+    assert c._plan.end_cm == pytest.approx(-8.0 + 0.5 + 0.5 + turning_cm)
+
+
 def test_nor_does_the_second_left_corner_begin_by_memory_alone_or_far_too_late():
     for end_cm, driven_cm, ready in ((-2.6, (0.2,), True), (-2.6, (0.0, 0.2), False), (2.0, (0.0,), False)):
         plan = LockPlan()
@@ -444,12 +481,13 @@ ON_TO = dataclasses.replace(U, corner_on_to_uturn=True, turn_by_angle=True, on_m
 
 
 def comes_out(x_cm, u=1, camera=True, bends=True, tip_side=None, lost_from_deg=math.inf, p=None, deg=1.0, cm_s=None,
-              seen_cm=None, c=None, other_way=()):
+              seen_cm=None, c=None, other_way=(), tip_from_deg=-math.inf):
     """A turn to -u at deg a frame that comes round x_cm beside the island of a U-turn to u: the
     controller when the turn has ended, the time, how far past the road's direction the nose is and how far
     before the tip the rear axle is. tip_side: what the last 25 deg name; lost_from_deg: neither lane nor tip
     is in view from there on; cm_s: the measured speed; seen_cm: driven with the tip in view; c: a controller that
-    drove before; other_way: the frames (deg past the road) that show a road 35 deg to the U-turn's side."""
+    drove before; other_way: the frames (deg past the road) that show a road 35 deg to the U-turn's side; tip_from_deg: the
+    tip is in view only from there on."""
     p = p or ON_TO
     c, r, y0 = c or Controller(p), lock_radius_cm(-u, p), 14.0
     turn_cm = p.corner_turn_left_cm if u > 0 else p.corner_turn_cm
@@ -461,7 +499,7 @@ def comes_out(x_cm, u=1, camera=True, bends=True, tip_side=None, lost_from_deg=m
         heading, apex = seen_from(x_cm + r * (1 - math.cos(a)), y, past, u)
         if bends and y < APPROACH_FAR_CM:
             heading += u * 12.0                      # near the island the lane bends into the U-turn
-        side = u if y < 26.0 else 0
+        side = u if y < 26.0 and past >= tip_from_deg else 0
         if tip_side is not None and past > -25.0:
             side = tip_side
         near = dataclasses.replace(ulane(side, p=p), heading_deg=heading, target_cm=(0.0, 12.0),
@@ -530,6 +568,172 @@ def test_a_turn_goes_on_until_the_place_of_the_island_it_sees_is_known(u):
     run(c, [lane(0.0, corner_cm=10.0, corner_side=u, p=waits)] * waits.corner_line_frames, t0=t + 1.0)
     assert c.corner_side == u and not c._end_waits and c._open_cm is None                          # the next lock starts anew
     assert comes_out(x, u, p=waits, deg=1.8)[2] == comes_out(x, u, p=p, deg=1.8)[2]               # known: no wait
+
+
+@pytest.mark.parametrize("u", [1, -1])
+def test_the_islands_place_may_end_that_turn_at_once(u):
+    # run 20261227_122811, 27.3 and 40.0 s: the third frame that agreed came 60 and 180 ms after the first
+    p = dataclasses.replace(ON_TO, steer_ahead_s=0.25, corner_min_deg=45.0)
+    once = dataclasses.replace(p, uturn_fits_at_once=True)
+    for deg in (1.8, 3.6):                                          # 45 and 90 deg/s
+        c, _, past, _ = comes_out(lock_radius_cm(u, p), u, p=once, deg=deg)
+        assert c._corner_done == 1
+        assert past == pytest.approx(leaves_at(lock_radius_cm(u, p), u, p=p, deg=deg), abs=1.5 * deg)      # pictures without a gap
+    # a place known only now may still jump: it counts from the third frame on
+    known_late = dict(u=u, deg=3.6, tip_from_deg=-44.0)
+    assert leaves_at(lock_radius_cm(u, p) + 1.5, p=once, **known_late) == leaves_at(lock_radius_cm(u, p) + 1.5, p=p, **known_late)
+    # before the place is known the lane's word needs its frames as ever
+    assert comes_out(lock_radius_cm(u, p), u, p=once, deg=1.8, seen_cm=1.0)[2] == comes_out(lock_radius_cm(u, p), u, p=p, deg=1.8, seen_cm=1.0)[2]
+    assert not Params().uturn_fits_at_once
+
+
+@pytest.mark.parametrize("u", [1, -1])
+def test_that_wait_may_count_what_the_car_still_turns(u):
+    # run 20261227_122811, 26.2 and 38.8 s: the lane allowed the end after 65 deg, the lock went on to 85, and at 90 deg/s the
+    # car turned 25 to 30 more until its wheels answered: into the U-turn with its nose 10 to 20 deg too far out
+    x = lock_radius_cm(u, ON_TO)
+    p = dataclasses.replace(ON_TO, steer_ahead_s=0.25, corner_min_deg=45.0, uturn_wait_deg=85.0, uturn_wait_then_deg=95.0)
+    for deg in (1.0, 2.0, 3.6):                                     # 25, 50 and 90 deg/s
+        still = deg / 0.04 * (0.25 + 0.04 / 2)
+        turned = comes_out(x, u, p=p, deg=deg, seen_cm=1.0)[2] + 80.0
+        assert turned + still == pytest.approx(95.0, abs=2 * deg)
+    assert Params().uturn_wait_then_deg == 0.0
+
+
+def test_the_angle_of_the_last_lap_with_an_island_counts():
+    laps = LapMemory()
+    for left_deg, by_place in ((101.0, True), (90.0, False), (104.0, True), (88.0, False)):
+        for side, cm, deg, place in ((1, 50.0, 85.0, False), (1, 28.0, 175.0, False), (-1, 8.0, 88.0, False), (-1, 5.0, left_deg, by_place), (1, 5.0, 180.0, False)):
+            laps.begins(side, cm)
+            laps.ends(deg, place)
+    assert laps.last_time() == (0, None)                    # after a U-turn no other one follows
+    laps.begins(1, 25.0), laps.ends(85.0), laps.begins(1, 50.0), laps.ends(85.0), laps.begins(1, 28.0), laps.ends(175.0)
+    laps.begins(-1, 8.0)
+    assert laps.last_time() == (0, None)                    # the first left turn: a corner followed
+    laps.ends(88.0), laps.begins(-1, 5.0)
+    assert laps.last_time() == (1, 104.0)                   # the second one: the last lap did not see the island, the one before did
+
+
+def test_the_newest_lap_decides_what_follows():
+    laps = LapMemory()
+    for followed_deg in (180.0, 88.0):                      # once a U-turn, and in the lap after it a corner
+        for side, cm, deg in ((1, 50.0, 85.0), (-1, 28.0, 88.0), (-1, 8.0, 88.0), (1, 5.0, followed_deg)):
+            laps.begins(side, cm)
+            laps.ends(deg)
+    for side, cm in ((1, 50.0), (-1, 28.0)):
+        laps.begins(side, cm)
+        laps.ends(85.0)
+    laps.begins(-1, 8.0)
+    assert laps.last_time() == (0, None)
+
+
+@pytest.mark.parametrize("u", [1, -1])
+def test_the_memory_is_told_which_turns_the_island_s_place_ended(u):
+    x = lock_radius_cm(u, ON_TO)
+    assert [q[3] for q in comes_out(x, u)[0]._laps._turns] == [True]
+    assert [q[3] for q in comes_out(x, u, seen_cm=1.0)[0]._laps._turns] == [False]     # its place was never known: by the lane
+
+
+def test_a_corner_is_not_the_last_lap_s_u_turn():
+    # the second white board: two right corners lie before its first U-turn, and two before its last corner. That corner is
+    # followed by 67 cm of road, no U-turn
+    laps = LapMemory()
+    for _ in range(2):
+        for side, cm, deg in ((1, 67.0, 89.0), (1, 39.0, 170.0), (-1, 11.0, 175.0), (1, 17.0, 67.0), (1, 9.0, 77.0), (1, 36.0, 80.0)):
+            laps.begins(side, cm)
+            assert deg > 135.0 or laps.last_time() == (0, None)
+            laps.ends(deg)
+
+
+def lap(c, turns, t, p):
+    """Turns one after the other: (side, how many deg, cm of straight road after it); the time after them."""
+    for side, deg, pause in turns:
+        c.take_yaw(0.0)
+        near = (p.corner_turn_cm if side > 0 else p.corner_turn_left_cm) - 1.0
+        run(c, [lane(0.0, corner_cm=near, corner_side=side, p=p)] * p.corner_line_frames, t0=t)
+        assert c.corner_side == side
+        while c.in_corner:
+            t += 0.04
+            c.take_yaw(side * 2.0)
+            c.step(ulane(0, p=p) if c.turned_deg >= deg - 10.0 else lane(None, conf=Confidence.LOST, p=p), t)
+        for _ in range(max(1, round(pause / 0.8))):
+            t += 0.04
+            c.take_yaw(0.0)
+            c.take_speed(20.0, 0.8, 20.0)
+            c.step(ulane(0, p=p), t)
+        t += 0.04
+    return t
+
+
+@pytest.mark.parametrize("u", [1, -1])
+def test_a_turn_knows_from_the_last_lap_that_a_u_turn_follows_it(u):
+    # run 20261227_122811, 53.1 and 65.8 s: no island in view in the left lock before the pink mat's second U-turn, in the two
+    # laps before it was; the lock ended after 60 deg, as a plain corner's, 10 to 20 deg short of the way into the U-turn
+    p = dataclasses.replace(ON_TO, steer_ahead_s=0.25, corner_min_deg=45.0, uturn_wait_deg=85.0, uturn_wait_then_deg=97.0,
+                            corner_rest_s=0.0, memory_timeout_s=100.0, uturn_max_deg=195.0, corner_max_deg=195.0)
+    known = dataclasses.replace(p, lap_memory=True)
+    still, side = 2.0 / 0.04 * (0.25 + 0.04 / 2), -u
+    a, b = (u, 90.0, 25.0), (side, 80.0, 6.0)
+
+    def last_turn(q, before, c=None, t=0.0):
+        """How far the second of two turns to side turns the car, after the turns before it."""
+        c = c or Controller(q)
+        t = lap(c, before + [a, b], t, q)
+        near = (q.corner_turn_cm if side > 0 else q.corner_turn_left_cm) - 1.0
+        run(c, [lane(0.0, corner_cm=near, corner_side=side, p=q)] * q.corner_line_frames, t0=t)
+        assert c.corner_side == side
+        while c.in_corner:
+            t += 0.04
+            turned = c.turned_deg
+            c.take_yaw(side * 2.0)
+            c.step(ulane(0, p=q), t)
+        return turned + 2.0
+
+    seen = [a, b, (side, 80.0, 1.0), (u, 175.0, 25.0)]                          # ...a U-turn the other way at once
+    plain = last_turn(p, seen)
+    assert plain < 70.0 and last_turn(known, []) == plain                       # the first lap knows nothing
+    assert last_turn(known, seen) + still == pytest.approx(97.0, abs=4.0)
+    assert last_turn(known, [a, b, (side, 80.0, 22.0), (u, 175.0, 25.0)]) == plain      # ...a road in between
+    assert last_turn(known, [a, b, (side, 80.0, 1.0), (u, 90.0, 25.0)]) == plain        # ...a corner, no U-turn
+    assert last_turn(known, [a, b, (side, 80.0, 1.0), (side, 175.0, 25.0)]) == plain    # ...to the same side
+    c = Controller(known)                                                       # that lap the island's place ended it, after 108 deg
+    ends = c._laps.ends
+    c._laps.ends = lambda deg, by_place=False: ends(108.0, True) if len(c._laps._turns) == 3 else ends(deg, by_place)
+    assert last_turn(known, seen, c) + still == pytest.approx(108.0, abs=4.0)
+    moved = Controller(known)
+    t = lap(moved, seen, 0.0, known)
+    moved.forget_motion(Command.stop())                                         # put down somewhere else
+    assert last_turn(known, [], moved, t) == plain
+    back = Controller(known)
+    back._start_ladder(lap(back, seen, 0.0, known))                             # it lost the road and backs up
+    assert not back._laps._turns
+    assert not Params().lap_memory
+
+
+@pytest.mark.parametrize("u", [1, -1])
+def test_that_u_turn_is_one_again_when_its_island_is_not_in_view(u):
+    # run 20261227_122811, 53.5 s: driven as a plain corner, at 15.8 % from 45 deg on
+    p = dataclasses.replace(ON_TO, corner_min_deg=45.0, corner_rest_s=0.0, memory_timeout_s=100.0, uturn_max_deg=195.0,
+                            corner_max_deg=195.0, uturn_after_turn_speed=6.05, turn_fast_speed=7.06, turn_fast_to_deg=195.0,
+                            uturn_fast_to_deg=195.0)
+    known, side = dataclasses.replace(p, lap_memory=True), -u
+    seen = [(u, 90.0, 25.0), (side, 80.0, 6.0), (side, 80.0, 1.0), (u, 175.0, 25.0)]
+
+    def next_turn(q, after_cm=1.0, before=seen):
+        """Whether the turn to u after these turns is a U-turn, and its speed; no island is in view in any of them."""
+        c = Controller(q)
+        t = lap(c, before + [(u, 90.0, 25.0), (side, 80.0, 6.0), (side, 80.0, after_cm)], 0.0, q)
+        near = (q.corner_turn_cm if u > 0 else q.corner_turn_left_cm) - 1.0
+        for k in range(q.corner_line_frames + 3):
+            c.take_yaw(0.0)
+            c.step(lane(0.0, corner_cm=near, corner_side=u, p=q), t + 0.04 * k)
+        assert c.corner_side == u
+        return c.in_uturn, c.last.speed
+
+    assert next_turn(known) == (True, 6.05)
+    assert next_turn(p) == next_turn(known, before=[]) == (False, 7.06)         # the first lap knows nothing
+    assert next_turn(known, after_cm=22.0) == (False, 7.06)                     # this time a road lies between them
+    assert next_turn(known, before=[(u, 175.0, 25.0)] + seen[1:]) == (False, 7.06)      # there a U-turn came before the two turns
 
 
 @pytest.mark.parametrize("u", [1, -1])
@@ -718,3 +922,58 @@ def test_the_end_of_a_lock_is_the_same_all_along_its_circle(turned_deg):
     turn = np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]])      # the car's axes after the turn
     seen = Path.from_points(back @ turn.T + [0.0, -ON.camera_to_rear_axle_cm], path.seen)
     assert turn_end(seen, -1, turned_deg, ON) == pytest.approx(lock_end(path, -1, 0.0, ON), abs=0.4)
+
+
+# side, cm of road before it, deg: the second pink mat (all to the right), and the first one
+EASY = ((1, 48.0, 81.0), (1, 26.0, 100.0), (1, 52.0, 99.0), (1, 25.0, 84.0))
+FIRST = ((1, 52.0, 75.0), (1, 27.0, 180.0), (-1, 6.0, 85.0), (-1, 4.0, 100.0), (1, 2.0, 180.0), (1, 27.0, 90.0))
+
+
+def told(turns, heading=0.0):
+    """What the memory says after each of these turns of the road to the next one."""
+    laps, out = LapMemory(), []
+    for side, cm, deg in turns:
+        laps.begins(side, cm, heading)
+        laps.ends(deg)
+        heading += side * deg
+        out.append(laps.road_cm())
+    return out
+
+
+@pytest.mark.parametrize("mat", (EASY, FIRST))
+def test_the_last_lap_tells_how_long_the_road_to_the_next_turn_is(mat):
+    n, start = len(mat), ((mat[0][0], math.inf, mat[0][2]),)        # the drive begins somewhere before the first turn
+    roads = told(start + mat[1:] + mat + mat)
+    assert roads[:n + 1] == [None] * (n + 1)                # (the turn before the first one is not known)
+    assert roads[n + 1:] == [mat[(k + 1) % n][1] for k in range(n + 1, 3 * n)]
+    # measured in seven laps of step 14 (run 20261227_151257) and in five drives on the first mat: the same to within 4 cm, 11 at most
+    off = [(side, cm + 3.0 * (-1) ** k, deg - 5.0) for k, (side, cm, deg) in enumerate(mat)]
+    assert told(start + mat[1:] + tuple(off))[n + 1:] == [mat[(k + 1) % n][1] for k in range(n + 1, 2 * n - 1)] + [off[0][1]]
+
+
+def test_of_the_last_laps_the_shortest_road_counts():
+    # run 20261227_151257: the long straight measured 59, 48, 56, 46 cm in four laps; the car has to slow down in time in all
+    laps = [EASY[:1] + ((1, 26.0, 100.0), (1, cm, 99.0), (1, 25.0, 84.0)) for cm in (59.0, 48.0, 56.0, 57.0, 58.0)]
+    roads = told(((1, math.inf, 81.0),) + sum(laps, ())[1:])
+    assert roads[5::4] == [59.0, 48.0, 48.0, 48.0]
+    assert told(((1, math.inf, 81.0),) + sum(laps + [laps[-1]], ())[1:])[-3] == 56.0      # ...of the last three
+
+
+def test_a_turn_that_only_looks_like_it_tells_nothing():
+    start = ((1, math.inf, 81.0),)
+    assert told(start + EASY[1:] + EASY[:1] + ((1, 40.0, 100.0),))[-1] is None      # the road before it was 14 cm shorter
+    assert told(start + EASY[1:] + EASY[:1] + ((-1, 26.0, 100.0),))[-1] is None     # it goes the other way
+    assert told(((1, 30.0, 60.0),) * 5)[-1] is None         # a road that bends like this one every time: no whole circle yet
+    assert told(((1, 30.0, 60.0),) * 8)[-1] == 30.0
+
+
+def test_the_controller_learns_the_roads_of_its_lap():
+    p = dataclasses.replace(ON_TO, lap_road=True, corner_min_deg=45.0, corner_rest_s=0.0, memory_timeout_s=100.0, corner_max_deg=195.0)
+    c, t = Controller(p), 0.0
+    turns = [(1, 80, 26.0), (1, 100, 52.0), (1, 100, 25.0), (1, 80, 48.0)]          # (the road after each)
+    said = []
+    for turn in turns * 2:
+        t = lap(c, [turn], t, p)
+        said.append(c._road_cm)
+    assert said[:5] == [None] * 5
+    assert said[5:] == pytest.approx([52.0, 25.0, 48.0], abs=2.0)

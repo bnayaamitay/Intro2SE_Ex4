@@ -415,7 +415,8 @@ def test_after_someone_else_drove_the_measured_speed_counts():
 # --- in the driver -----------------------------------------------------------------------------
 
 @pytest.mark.parametrize("name", ["classic_circle_step9.json", "classic_circle_step11.json", "classic_circle_step12.json",
-                                  "classic_circle_step13.json", "classic_circle_step14.json"])
+                                  "classic_circle_step13.json", "classic_circle_step14.json",
+                                  "classic_circle_step17.json"])
 def test_the_driver_measures_its_speed_and_corrects_the_throttle(name, monkeypatch):
     p = load_params(CAR_PARAMS.with_name(name))
     d = Driver(p, "car")
