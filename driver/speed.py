@@ -307,6 +307,8 @@ class SpeedHold:
     def command(self, t: float, cmd: Command) -> Command:
         """The command that goes to the car for the controller's cmd.
 
+            faster than speed_max, on a long straight (straight_speed): that teaches nothing about the battery. The table
+                ends at 16 %, and the floor's speed reads low there: 24 cm/s for 32 (run 20261227_122811, filmed)
             note the speed that is asked for (soon_cm_s goes by it)
             a stop, or a way back: it goes out as it is
             else its throttle, moved for the battery (trim) and for the speed that is missing (_push)
@@ -314,6 +316,8 @@ class SpeedHold:
             note what was sent (learn compares the speed with it)
         """
         side = lock_side(cmd.wheel)
+        if side == 0 and self.params.straight_speed > 0 and cmd.speed > self.params.speed_max:
+            self._were.clear()                  # (straight_speed: learn waits until this throttle is over)
         self._asked.append((t, travel_cm_s(cmd, self.params)))
         if speed_to_byte(cmd.speed) <= THROTTLE_STOP_BYTE:
             self._rounding = 0.0

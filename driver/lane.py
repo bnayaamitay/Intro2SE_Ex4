@@ -62,6 +62,7 @@ class LaneEstimate:
                                               # would end, + = the corner's outer side (driver/turn_plan.lock_end); in
                                               # a left lock: where it ends if it goes on (path_open_cm)
     right_lock_end_cm: Optional[float] = None # ...and one to the right (with path_wait)
+    straight_ahead: bool = False              # the road is seen going straight on to straight_from_cm (straight_speed)
 
 
 def _lost(road_width_cm: Optional[float]) -> LaneEstimate:

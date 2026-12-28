@@ -1,11 +1,16 @@
 """The car's yaw from the room above the horizon (driver/yaw.py), on synthetic frames: a
 textured room drawn at known headings through the pinhole and through the car's lens."""
+import dataclasses
+
 import numpy as np
 import pytest
 
 from core import car_specs
+from core.controls import Command
 from core.lens import load_lens
 from driver.camera import Mount, car_calibration
+from driver.driver import Driver
+from driver.params import load_params
 from driver.yaw import CameraYaw, camera_model
 from tests.synth import room_frame, room_panorama, room_rays
 
@@ -141,3 +146,23 @@ def test_the_band_kept_for_the_next_frame_is_not_windowed(camera):
     fresh = CameraYaw(cal, deg_px=0.28)
     fresh.update(frame, 0.07)                    # a first frame: kept, no match
     assert np.array_equal(yaw._prev, fresh._prev)
+
+
+@pytest.mark.parametrize("deg, match, wheel, zero_match, counts", [
+    (0.1, 0.3, 100.0, 0.5, False), (0.1, 0.3, 0.0, 0.5, False),     # at full lock, before a plain wall
+    (0.1, 0.9, 100.0, 0.5, True),                                   # the car stands: a good match says so
+    (3.0, 0.3, 100.0, 0.5, True),                                   # it turns
+    (0.1, 0.3, 50.0, 0.5, True),                                    # straight on it does not turn, whatever the match
+    (0.1, 0.3, 100.0, 0.0, True)])                                  # (the switch is off)
+def test_at_full_lock_a_weak_match_does_not_say_that_the_car_stands(deg, match, wheel, zero_match, counts, monkeypatch):
+    # 19 drives of 2026-12-26/27: false ones matched at 0.20 to 0.42, a car that stood at 0.82 to 1.0
+    d = Driver(dataclasses.replace(load_params("params/classic_circle_step17.json"), yaw_zero_match=zero_match), "car")
+    d.yaw.response = match
+    monkeypatch.setattr(d.yaw, "update", lambda frame, dt=None: deg)
+    frame = np.full((360, 640, 3), 128, np.uint8)
+    seen = []
+    for i in range(12):
+        seen.append(d.step(frame, 0.04 * i, draw=False).yaw_deg)
+        d.ran(Command(wheel, 11.3))
+    assert seen[3] == deg                                           # the wheels have not answered yet
+    assert seen[-1] == (deg if counts else None)

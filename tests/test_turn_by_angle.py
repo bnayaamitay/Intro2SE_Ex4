@@ -552,13 +552,30 @@ def test_a_turn_that_ends_ahead_of_time_is_fast_to_its_end():
     assert c.in_corner and c.last.speed == 8.07
 
 
-def one_edge(heading, p):
+# uturn_done_one_edge_then_deg: the car turns on until its wheels answer, and that counts too
+THEN = dataclasses.replace(AHEAD, corner_end_deg=3.0, uturn_done_one_edge_then_deg=180.0)
+
+
+def one_edge(heading, p=THEN):
     """The road ahead at that angle (deg, + right), one edge of it seen, on the inner side of a right turn."""
     return dataclasses.replace(ulane(0, x_cm=1.0, conf=Confidence.ONE_EDGE, p=p), heading_deg=heading)
 
 
-def test_a_fast_u_turn_on_one_edge_waits_for_its_angle():
-    p = dataclasses.replace(AHEAD, corner_end_deg=3.0)
+def test_a_fast_u_turn_may_end_on_one_edge_as_much_earlier_as_the_car_still_turns():
+    # step 15's one wide lap (run 20261227_001657, 54.2 s): at 130 deg/s the car turned 40 deg more until its wheels answered,
+    # the road read right on one edge from 143 deg on, and the lock went on to 157, waiting for 150
+    c = turn(THEN, yaw=0.0)
+    t = feed(c, one_edge(60.0), 5.2, 26)         # 135 deg, 43 to come: 178
+    assert c.in_corner
+    t = feed(c, one_edge(37.0), 5.2, 1, t0=t)
+    t = feed(c, one_edge(34.0), 5.2, 1, t0=t)
+    assert c.in_corner
+    feed(c, one_edge(29.0), 5.2, 1, t0=t)        # the third frame that agrees: 151 deg
+    assert not c.in_corner
+
+
+def test_without_it_the_same_u_turn_waits_for_its_angle():
+    p = dataclasses.replace(THEN, uturn_done_one_edge_then_deg=0.0)
     c = turn(p, yaw=0.0)
     t = feed(c, one_edge(60.0, p), 5.2, 26)
     for heading in (37.0, 34.0, 29.0, 23.0):     # the last two are past 150 deg
@@ -566,6 +583,98 @@ def test_a_fast_u_turn_on_one_edge_waits_for_its_angle():
     assert c.in_corner
     feed(c, one_edge(18.0, p), 5.2, 1, t0=t)
     assert not c.in_corner
+    assert Params().uturn_done_one_edge_then_deg == 0.0
+
+
+def test_a_slow_u_turn_waits_for_its_angle_as_ever():
+    # 25 deg/s: 8 deg to come at 149 deg turned. The false views of one edge (110-146 deg turned) are from such drives
+    c = turn(THEN, yaw=0.0)
+    t = feed(c, one_edge(5.0), 1.0, 149)
+    assert c.in_corner
+    feed(c, one_edge(5.0), 1.0, 3, t0=t)
+    assert not c.in_corner
+
+
+def test_a_corner_that_is_no_u_turn_does_not_end_by_the_u_turns_angle():
+    p = dataclasses.replace(THEN, uturn_done_one_edge_then_deg=60.0, corner_done_one_edge_right_deg=115.0)
+    c = turn(p, tip=False, yaw=0.0)
+    feed(c, one_edge(5.0, p), 1.0, 90)
+    assert c.in_corner
+
+
+# turn_leave_speed: the car speeds up again before its turn is over
+LEAVE = dataclasses.replace(AHEAD, turn_fast_to_deg=180.0, uturn_fast_to_deg=200.0,
+                            turn_leave_speed=9.24, turn_leave_deg=45.0, uturn_leave_deg=120.0)
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+@pytest.mark.parametrize("tip, from_deg", [(False, 45), (True, 120)])
+def test_the_last_part_of_a_turn_is_faster(tip, from_deg, side):
+    c = turn(LEAVE, side=side, tip=tip, yaw=0.0)
+    t = feed(c, LOST, side * 1.0, from_deg - 1)
+    assert (c.last.wheel, c.last.speed) == (50 + 50 * side, 8.07)
+    feed(c, LOST, side * 1.0, 1, t0=t)
+    assert (c.last.wheel, c.last.speed) == (50 + 50 * side, 9.24)
+
+
+def test_a_turn_speeds_up_only_while_the_camera_reads_its_angle():
+    c = turn(LEAVE, tip=False, yaw=0.0)
+    t = feed(c, LOST, 1.0, 60)
+    assert c.last.speed == 9.24
+    feed(c, LOST, None, 1, t0=t)
+    assert c.last.speed == LEAVE.corner_speed
+
+
+def test_without_a_speed_for_leaving_a_turn_nothing_changes():
+    c = turn(dataclasses.replace(LEAVE, turn_leave_speed=0.0), tip=False, yaw=0.0)
+    feed(c, LOST, 1.0, 60)
+    assert c.last.speed == 8.07
+    assert Params().turn_leave_speed == 0.0      # off by default
+
+
+@pytest.mark.parametrize("first, side, pause_s, cm_s, speeds", [
+    (-1, -1, 0.2, 20.0, (6.05, 6.05)),      # the pink mat's second left turn, on the way into its second U-turn
+    (-1, -1, 1.0, 9.0, (6.05, 6.05)),       # ...where the car only crept (run 20261225_134705: 0.9 and 1.0 s for 9 and 6 cm)
+    (1, -1, 0.2, 20.0, (8.07, 9.24)),       # its first one, after the U-turn before it
+    (-1, -1, 1.0, 22.0, (8.07, 9.24))])     # a road in between
+def test_the_second_of_two_turns_the_same_way_may_have_a_speed_of_its_own(first, side, pause_s, cm_s, speeds):
+    # taped flat to the floor (2026-12-27) the mat let the car drive that turn at 25-29 cm/s, and the U-turn behind it began too
+    # late or too early in every lap (runs 20261227_122811 and _123008)
+    p = dataclasses.replace(LEAVE, turn_again_speed=6.05, corner_rest_s=0.0)
+    c = turn(p, side=first, tip=False, yaw=0.0)
+    t = feed(c, LOST, first * 1.0, 80)
+    while c.in_corner:
+        t = feed(c, ulane(0, p=p), first * 1.0, 1, t0=t)
+    c.take_speed(cm_s, cm_s * DT, cm_s)
+    t = feed(c, ulane(0, p=p), 0.0, round(pause_s / DT), t0=t)
+    c.take_yaw(0.0)
+    c.step(ulane(0, corner_cm=p.corner_turn_cm - 1.0, corner_side=side, p=p), t)
+    assert c.in_corner and not c.in_uturn and c.corner_side == side
+    t = feed(c, LOST, side * 1.0, 20, t0=t + DT)
+    now = c.last.speed
+    feed(c, LOST, side * 1.0, 50, t0=t)
+    assert (now, c.last.speed) == speeds
+    assert Params().turn_again_speed == 0.0
+
+
+@pytest.mark.parametrize("pause_s, speeds", [(0.2, (7.06, 7.06)), (1.0, (8.07, 9.24))])     # at 22 cm/s
+def test_a_u_turn_right_after_a_turn_the_other_way_may_be_slower(pause_s, speeds):
+    # the pink mat's second U-turn: its circle fills both roads (1.3 cm to spare at 15 cm/s, 0.8 at 24)
+    p = dataclasses.replace(LEAVE, uturn_after_turn_speed=7.06, corner_rest_s=0.0)
+    c = turn(p, side=-1, tip=False, yaw=0.0)
+    t = feed(c, LOST, -1.0, 80)
+    while c.in_corner:
+        t = feed(c, ulane(0, p=p), -1.0, 1, t0=t)
+    c.take_speed(22.0, 22.0 * DT, 22.0)
+    t = feed(c, ulane(0, p=p), 0.0, round(pause_s / DT), t0=t)
+    c.take_yaw(0.0)
+    c.step(ulane(1, corner_cm=p.corner_turn_cm - 1.0, corner_side=1, p=p), t)
+    assert c.in_uturn and c.corner_side == 1
+    t = feed(c, LOST, 1.0, 20, t0=t + DT)
+    now = c.last.speed
+    feed(c, LOST, 1.0, 110, t0=t)
+    assert (now, c.last.speed) == speeds
+    assert Params().uturn_after_turn_speed == 0.0
 
 
 # corner_min_deg: a fast lock may be over before corner_min_s

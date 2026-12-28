@@ -78,6 +78,19 @@ PAST_DEG = 45.0         # the middle must be seen where the road has turned this
                         # nothing about the road after it
 RIGHT_TURN_DEG = 50.0   # a right corner is read from this much of its bend in view on (MIN_TURN_DEG is for the lock
                         # that begins by the path alone; this only makes one wait)
+SAME_TURNS = 3          # LapMemory: this turn and the two before it are the place
+MEMORY_TURNS = 24       # ...so many turns are kept (six a lap on the first pink mat)
+SAME_ROAD_CM = 8.0      # LapMemory.road_cm: the road before a turn is as long as in the last lap, to within this much...
+LAP_DEG = 75.0          # ...and the car has turned a whole circle since, to within this much (304-375 deg a lap in six drives)
+ROAD_LAPS = 3           # ...the shortest of so many laps counts
+AT_ONCE_CM = 18.0       # a turn follows another at once: after this much road at most. On the pink mats 2-15 cm lie between the two left
+                        # turns and between them and the second U-turn, 22-53 cm before the corners (77 pairs in four drives). The time
+                        # does not tell them apart: 0.1-1.0 s and 0.9-2.6 (sometimes the car crept from one left turn to the next)
+UTURN_MIN_DEG = 135.0   # a turn of this much was a U-turn: 171-191 deg on the pink mats, their corners 78-117
+STRAIGHT_OFF_CM = 2.0   # a path that stays this near to its chord goes straight on (runs_straight)...
+STRAIGHT_NEAR_CM, STRAIGHT_NOSE_DEG = 4.5, 12.0     # ...and the car drives along it: the middle is this near beside the camera, the nose
+                        # turned from it by no more. On the pink mat's long straight 0-4.5 cm and 0-9 deg; right after its
+                        # first corner 6-25 deg (runs 20261227_122811, _123156, _123336)
 # An island's tip is believed once the car has driven this far with it in view: for a left lock or a tip the
 # car has passed to be a U-turn's, and for the way into a U-turn (UturnApproach) to end a turn. In ten
 # drives of 2026-12-22/23 it was 2.9-28 cm for the true ones (in the turn before the U-turn 5-16.5) and
@@ -143,6 +156,23 @@ def turn_end(path: Optional[Path], side: int, turned_deg: float, params: Params)
 def tip_lock_end(tip_cm: float, road_cm: float, side: int, lag_cm: float, params: Params) -> float:
     """lock_end by the island's tip, tip_cm ahead of the camera: the road's middle goes around it half a road beyond it."""
     return lock_radius_cm(side, params) + lag_cm - params.camera_to_rear_axle_cm - (tip_cm + road_cm / 2)
+
+
+def runs_straight(path: Optional[Path], to_cm: float) -> bool:
+    """Whether the car drives along a road that goes straight on to to_cm ahead of the camera: this frame's lines show the
+    path that far, up to there it stays within STRAIGHT_OFF_CM of the straight line between its ends, and that line begins
+    near the car and goes where the nose points (STRAIGHT_NEAR_CM, STRAIGHT_NOSE_DEG)."""
+    if path is None:
+        return False
+    ahead, far = np.flatnonzero(path.xy[:, 1] > 0), np.flatnonzero((path.xy[:, 1] >= to_cm) & path.seen)
+    if len(ahead) == 0 or len(far) == 0 or far[0] <= ahead[0]:
+        return False
+    near_cm = path.xy[ahead[0], 0]
+    part = path.xy[ahead[0]:far[0] + 1] - path.xy[ahead[0]]
+    if abs(near_cm) > STRAIGHT_NEAR_CM or abs(math.degrees(math.atan2(*part[-1]))) > STRAIGHT_NOSE_DEG:
+        return False
+    off = np.abs(part[-1, 0] * part[:, 1] - part[-1, 1] * part[:, 0]) / np.hypot(*part[-1])
+    return bool(off.max() <= STRAIGHT_OFF_CM)
 
 
 def _beside(path: Path, points: Points, kind: int, near_cm: float) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -265,6 +295,79 @@ class LockPlan:
                 and self.end_cm >= wanted_cm and (line or self.end_cm <= wanted_cm + LATE_CM))
 
 
+class LapMemory:
+    """The full locks of this drive, one after the other: what followed this turn the last time the car came to it. A
+    lap is the same turns again, and SAME_TURNS of them in a row (to which side, a corner or a U-turn) tell one place of the
+    pink mats from any other. (On one of 94 boards, random:15, they do not: a corner there waits as if a U-turn followed.)"""
+
+    def __init__(self):
+        self.clear()
+
+    def clear(self) -> None:
+        """The car was put down somewhere, or went back: it does not come to the next turn as in the last lap."""
+        # side, cm of road before it, deg turned in all, whether an island's place ended it
+        self._turns: Deque[Tuple[int, float, float, bool]] = deque(maxlen=MEMORY_TURNS)
+        self._heads: Deque[float] = deque(maxlen=MEMORY_TURNS)      # which way the car pointed when each began (deg, all turning added up)
+
+    def begins(self, side: int, after_cm: float, heading_deg: float = 0.0) -> None:
+        """A turn to side begins, after_cm of road since the last one's end; heading_deg: all that the car has turned so far."""
+        self._turns.append((side, after_cm, 0.0, False))
+        self._heads.append(heading_deg)
+
+    def ends(self, turned_deg: float, by_place: bool = False) -> None:
+        """...and is over: it will have turned the car so many degrees when its wheels answer. by_place: the place of the
+        next U-turn's island ended it (UturnApproach)."""
+        if self._turns:
+            self._turns[-1] = self._turns[-1][:2] + (turned_deg, by_place)
+
+    def road_cm(self) -> Optional[float]:
+        """The last turn is over: how long was the road from here to the next one in the last laps? None = not known.
+
+            from the newest turn before this one back: was it this turn, in a lap before?
+                it went to the same side, a corner or a U-turn as this one, and so did the one before it
+                the road between the two was as long (SAME_ROAD_CM)
+                since then the car has turned a whole circle, or several (LAP_DEG)
+            then the road after it is an answer. Of the last ROAD_LAPS of them the shortest counts: a turn that begins
+            sooner than the car expects costs more than one that begins later
+        """
+        turns, heads = list(self._turns), list(self._heads)
+        kinds = [(side, turned_deg >= UTURN_MIN_DEG) for side, _, turned_deg, _ in turns]
+        roads: List[float] = []
+        for k in range(len(turns) - 2, 0, -1):
+            turned_deg = abs(heads[-1] - heads[k])
+            circles = max(1, round(turned_deg / 360.0))
+            if (len(roads) < ROAD_LAPS and kinds[k - 1:k + 1] == kinds[-2:] and abs(turns[k][1] - turns[-1][1]) <= SAME_ROAD_CM
+                    and abs(turned_deg - 360.0 * circles) <= LAP_DEG):
+                roads.append(turns[k + 1][1])
+        return min(roads, default=None)
+
+    def after_uturn(self) -> bool:
+        """Whether the last turn was a U-turn."""
+        return bool(self._turns) and self._turns[-1][2] >= UTURN_MIN_DEG
+
+    def last_time(self) -> Tuple[int, Optional[float]]:
+        """For a corner (a U-turn is never followed at once by another one to its own side, and is not asked about): the
+        side of the U-turn that followed it at once the last time it came (0 = none did, or not known), and how far this
+        turn turned the car the last time the island's place ended it (None = it never did).
+
+            from the newest turn before this one back: was it a corner to this side, and were the SAME_TURNS - 1 before it
+                the same as those before this one? Then it was this turn in a lap before
+                the turn after it was no U-turn, or did not begin at once: no more laps are asked
+                else its side is the answer, and with the island's place this turn's angle too
+        """
+        turns, uturn = list(self._turns), 0
+        kinds = [(side, turned_deg >= UTURN_MIN_DEG) for side, _, turned_deg, _ in turns]
+        for k in range(len(turns) - 2, SAME_TURNS - 2, -1):
+            if kinds[k] == (turns[-1][0], False) and kinds[k - SAME_TURNS + 1:k] == kinds[len(turns) - SAME_TURNS:-1]:
+                side, after_cm, turned_deg, _ = turns[k + 1]
+                if after_cm > AT_ONCE_CM or turned_deg < UTURN_MIN_DEG:
+                    break
+                uturn = uturn or side
+                if turns[k][3]:
+                    return uturn, turns[k][2]
+        return uturn, None
+
+
 class UturnApproach:
     """The way out of a turn into a U-turn the other way: where that U-turn's circle would lie if this
     turn ended now. The circle fills both roads, so its center belongs on the island's axis; the car
@@ -279,6 +382,7 @@ class UturnApproach:
         self.center_cm: Optional[float] = None      # the circle's center beside the axis, + = away from the island
         self._ways: List[float] = []                # the road's direction, from where the nose was at the turn's start
         self._seen_cm, self._held_cm = 0.0, 0.0     # driven with the tip in view: in all, and by the last frame
+        self.known_frames = 0                       # so many frames have passed since enough was seen (ready)
         self._turned = 0.0
         self._at: Optional[Tuple[float, float]] = None      # the rear axle: beside the axis, before the tip (cm)
         self._radius_cm, self._turn_cm = lock_radius_cm(side, params), lock_radius_cm(-side, params)
@@ -321,6 +425,7 @@ class UturnApproach:
                 self._ways.append(way)
         if not self.ready:
             return
+        self.known_frames += 1
         self.past_deg = float(np.median(self._ways)) + turned_deg
         past, was = math.radians(self.past_deg), math.radians(self.past_deg - (turned_deg - self._turned))
         self._turned = turned_deg
